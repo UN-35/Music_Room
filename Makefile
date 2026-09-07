@@ -1,0 +1,103 @@
+SHELL := /bin/sh
+.DEFAULT_GOAL := help
+
+COMPOSE := docker compose --env-file .env -f infra/compose.yaml
+MOBILE_API_BASE_URL ?= http://10.0.2.2:3000
+FLUTTER ?= flutter
+DART ?= dart
+
+.PHONY: help setup bootstrap env install backend-install mobile-install \
+	infra-up infra-down infra-logs backend-dev backend-test backend-lint \
+	backend-typecheck backend-format-check backend-build backend-check \
+	migration-run migration-revert migration-show migration-generate \
+	openapi-generate openapi-check mobile-run mobile-analyze mobile-test \
+	mobile-format-check mobile-check repository-check check
+
+help: ## Show available commands.
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-24s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+setup: env install ## Create local configuration and install all dependencies.
+
+bootstrap: setup ## Alias for setup, matching the architecture documentation.
+
+env: ## Create an ignored .env with generated local development secrets.
+	@./scripts/setup-env.sh
+
+install: backend-install mobile-install ## Install backend and mobile dependencies.
+
+backend-install: ## Restore exact backend dependencies from package-lock.json.
+	cd apps/api && npm ci
+
+mobile-install: ## Restore mobile dependencies from pubspec.lock.
+	@MUSIC_ROOM_FLUTTER_COMMAND="$(FLUTTER)" ./scripts/ensure-android-wrapper.sh
+	cd apps/mobile && $(FLUTTER) pub get --enforce-lockfile
+
+infra-up: ## Start PostgreSQL, Redis, and Mailpit.
+	@test -f .env || (printf '%s\n' 'Run make env first.' && exit 1)
+	$(COMPOSE) up -d --wait
+
+infra-down: ## Stop local infrastructure without deleting its data.
+	@test -f .env || (printf '%s\n' 'Run make env first.' && exit 1)
+	$(COMPOSE) down
+
+infra-logs: ## Follow local infrastructure logs.
+	@test -f .env || (printf '%s\n' 'Run make env first.' && exit 1)
+	$(COMPOSE) logs -f
+
+backend-dev: ## Run the API in watch mode.
+	cd apps/api && npm run start:dev
+
+backend-test: ## Run backend unit and HTTP e2e tests.
+	cd apps/api && npm test
+
+backend-lint: ## Run backend ESLint checks.
+	cd apps/api && npm run lint
+
+backend-typecheck: ## Run strict backend TypeScript checks.
+	cd apps/api && npm run typecheck
+
+backend-format-check: ## Check backend formatting without modifying files.
+	cd apps/api && npm run format:check
+
+backend-build: ## Compile the backend.
+	cd apps/api && npm run build
+
+backend-check: backend-format-check backend-lint backend-typecheck backend-test backend-build openapi-check ## Validate the backend foundation.
+
+migration-run: ## Apply pending TypeORM migrations.
+	cd apps/api && npm run migration:run
+
+migration-revert: ## Revert the latest applied TypeORM migration.
+	cd apps/api && npm run migration:revert
+
+migration-show: ## Show applied and pending TypeORM migrations.
+	cd apps/api && npm run migration:show
+
+migration-generate: ## Generate a migration; usage: make migration-generate NAME=DescriptiveName.
+	@test -n "$(NAME)" || (printf '%s\n' 'NAME is required.' && exit 1)
+	cd apps/api && npm run migration:generate -- src/infrastructure/database/migrations/$(NAME)
+
+openapi-generate: ## Regenerate the committed OpenAPI contract.
+	cd apps/api && npm run openapi:generate
+
+openapi-check: ## Fail when the committed OpenAPI contract is stale.
+	cd apps/api && npm run openapi:check
+
+mobile-run: ## Run Flutter; override with MOBILE_API_BASE_URL=http://host:port.
+	cd apps/mobile && $(FLUTTER) run --dart-define=API_BASE_URL=$(MOBILE_API_BASE_URL)
+
+mobile-analyze: ## Run strict Flutter static analysis.
+	cd apps/mobile && $(FLUTTER) analyze
+
+mobile-test: ## Run Flutter unit and widget tests.
+	cd apps/mobile && $(FLUTTER) test
+
+mobile-format-check: ## Check Dart formatting without modifying files.
+	cd apps/mobile && $(DART) format --output=none --set-exit-if-changed lib test
+
+mobile-check: mobile-format-check mobile-analyze mobile-test ## Validate the mobile foundation.
+
+repository-check: ## Check tracked-file policy and whitespace.
+	@./scripts/check-repository.sh
+
+check: repository-check backend-check mobile-check ## Run all local foundation checks.

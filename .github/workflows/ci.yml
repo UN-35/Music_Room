@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  repository:
+    name: Repository hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check tracked files and whitespace
+        run: ./scripts/check-repository.sh
+      - name: Scan committed history for secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate Compose configuration
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          docker compose --env-file .env.example -f infra/compose.yaml config --quiet
+
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.11-alpine3.24
+        env:
+          POSTGRES_DB: music_room
+          POSTGRES_USER: music_room
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U music_room -d music_room"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7.4.9-alpine3.21
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      APP_VERSION: 0.1.0
+      API_HOST: 127.0.0.1
+      API_PORT: 3000
+      API_PUBLIC_URL: http://127.0.0.1:3000
+      DATABASE_URL: postgresql://music_room@127.0.0.1:5432/music_room
+      DATABASE_SSL: "false"
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - name: Install locked dependencies
+        working-directory: apps/api
+        run: npm ci
+      - name: Format, lint, typecheck, test, and build
+        working-directory: apps/api
+        run: npm run validate
+      - name: Verify migration mechanism and OpenAPI contract
+        working-directory: apps/api
+        run: |
+          npm run migration:run
+          npm run openapi:check
+      - name: Smoke-test runtime health and Swagger
+        working-directory: apps/api
+        run: |
+          npm start > /tmp/music-room-api.log 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/v1/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3000/v1/health
+          curl --fail --silent http://127.0.0.1:3000/v1/health/ready
+          curl --fail --silent http://127.0.0.1:3000/openapi.json > /dev/null
+          curl --fail --silent http://127.0.0.1:3000/docs/ > /dev/null
+
+  mobile:
+    name: Flutter Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.2
+          cache: true
+      - name: Install locked dependencies
+        run: make mobile-install
+      - name: Format, analyze, and test
+        working-directory: apps/mobile
+        run: |
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze
+          flutter test
+      - name: Build Android debug APK
+        working-directory: apps/mobile
+        run: flutter build apk --debug --no-pub
