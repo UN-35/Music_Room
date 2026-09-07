@@ -38,6 +38,19 @@ Exact dependency versions will be selected and locked in Milestone 2, not guesse
 architecture documentation. Lockfiles are committed; downloaded libraries and build
 outputs are not.
 
+Milestone 2 selected this tested baseline:
+
+| Component | Locked baseline |
+|---|---|
+| Node.js / npm | Node `>=22 <25` (developed with 24.14.1), npm 11 lockfile |
+| Backend | NestJS 11.2.3, TypeScript 5.9.3, TypeORM 0.3.31 |
+| Mobile | Flutter 3.47.2, Dart 3.13.2, Android application ID `com.musicroom.app` |
+| Local services | PostgreSQL 17.11, Redis 7.4.9, Mailpit 1.30.0 |
+
+These versions are implementation evidence, not a reason for automatic upgrades.
+Updates require passing the same lockfile, analysis, test, build, migration, and
+OpenAPI checks.
+
 ## 3. System context and trust boundaries
 
 ```mermaid
