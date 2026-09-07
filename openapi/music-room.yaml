@@ -1,0 +1,97 @@
+openapi: 3.0.0
+paths:
+  /v1/health:
+    get:
+      operationId: HealthController_getLiveness_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponseDto"
+      summary: Check whether the API process is alive
+      tags: &a1
+        - health
+  /v1/health/ready:
+    get:
+      operationId: HealthController_getReadiness_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessResponseDto"
+        "503":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessResponseDto"
+      summary: Check required infrastructure dependencies
+      tags: *a1
+info:
+  title: Music Room API
+  description: Authoritative HTTP API for Music Room clients and integrations.
+  version: 0.1.0
+  contact: {}
+tags: []
+servers:
+  - url: http://localhost:3000
+components:
+  schemas:
+    HealthResponseDto:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+        service:
+          type: string
+          example: music-room-api
+        version:
+          type: string
+          example: 0.1.0
+        timestamp:
+          type: string
+          example: 2026-09-07T12:00:00.000Z
+      required:
+        - status
+        - service
+        - version
+        - timestamp
+    DependencyChecksDto:
+      type: object
+      properties:
+        postgres:
+          type: string
+          enum:
+            - up
+            - down
+          example: up
+        redis:
+          type: string
+          enum:
+            - up
+            - down
+          example: up
+      required:
+        - postgres
+        - redis
+    ReadinessResponseDto:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - degraded
+          example: ok
+        checks:
+          $ref: "#/components/schemas/DependencyChecksDto"
+      required:
+        - status
+        - checks

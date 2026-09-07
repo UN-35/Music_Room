@@ -38,6 +38,7 @@ Thumbs.db
 tmp/
 reports/
 artifacts/
+openapi/*.tmp
 
 # Local subject copy (provided separately by 42)
 music_room.pdf
