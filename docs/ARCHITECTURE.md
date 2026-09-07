@@ -1,0 +1,513 @@
+# Architecture
+
+## 1. Architectural goal
+
+Music Room will be a production-minded **modular monolith** with one authoritative
+backend and one Android-first mobile client. This shape preserves clear module
+boundaries and transactional correctness without imposing distributed-system overhead
+on a student team. It can be split later only if measured load proves a need.
+
+The primary design rules are:
+
+1. PostgreSQL commits define domain truth.
+2. Every authorization decision is made on the backend.
+3. REST commands/queries are the documented integration contract.
+4. Real-time messages announce committed state; they do not bypass REST or invent state.
+5. Concurrent writes either serialize safely or return an explicit conflict.
+6. External music providers are replaceable adapters, never the domain model.
+7. The complete mandatory demo works without external credentials.
+
+## 2. Chosen technology stack
+
+| Concern | Choice | Defensible reason |
+|---|---|---|
+| Mobile | Flutter/Dart, Android mandatory | One coherent UI codebase, strong Android tooling, widget/integration testing, and a path to iOS/web after the mandatory gate. |
+| Mobile architecture | Feature-first modules, Riverpod state, generated OpenAPI client, secure token storage | Keeps UI, application state, and transport separable; generated transport prevents API drift. |
+| Backend | Current Node.js LTS, TypeScript, NestJS modular monolith | Strong validation/OpenAPI/WebSocket support and one language/runtime for the backend, jobs, tests, and tooling. Nest modules provide boundaries without network hops. |
+| HTTP runtime | NestJS default Express adapter | Lowest integration risk and widest Nest middleware compatibility; switch adapters only if load evidence shows HTTP overhead is material. |
+| Persistence | PostgreSQL with TypeORM migrations | Transactions, constraints, row/advisory locks, indexes, JSON where justified, and explicit pessimistic-lock support. |
+| Ephemeral coordination | Redis | Shared rate-limit counters and Socket.IO fan-out when multiple API processes run. Redis loss degrades live delivery/rate-limit precision, not source data. |
+| Real time | Socket.IO over WebSocket with authenticated rooms | Reconnection, acknowledgements, room fan-out, and Flutter support. Domain writes remain REST operations. |
+| API contract | REST + JSON + OpenAPI 3/Swagger UI | Matches the subject, is easy for third-party developers to inspect, and supports generated clients and contract tests. |
+| Email | SMTP adapter; Mailpit locally | Realistic verification/reset flow without sending external email during development. Production SMTP is configuration only. |
+| Local runtime | Docker Compose plus a Makefile | A clean clone can restore dependencies and start PostgreSQL, Redis, Mailpit, API, and development tooling predictably. |
+| Load test | k6 scripts/container | Versionable scenarios, thresholds, and machine-readable reports for all three services. |
+| CI | GitHub Actions | Natural fit for the configured GitHub remote and reproducible lint, test, build, migration, OpenAPI, and secret checks. |
+
+Exact dependency versions will be selected and locked in Milestone 2, not guessed in
+architecture documentation. Lockfiles are committed; downloaded libraries and build
+outputs are not.
+
+## 3. System context and trust boundaries
+
+```mermaid
+flowchart LR
+    M[Flutter Android app] -->|HTTPS REST/JSON| A[NestJS API]
+    M <-->|WSS committed events| A
+    A -->|transactions| P[(PostgreSQL)]
+    A -->|rate limits / fan-out| R[(Redis)]
+    A -->|SMTP| E[Mailpit or SMTP service]
+    A -->|OIDC verification| G[Google Identity]
+    A -->|provider adapter| S[Demo provider or Spotify]
+```
+
+Trust boundaries:
+
+- The mobile device and all request metadata are untrusted input.
+- PostgreSQL is the source of truth for Music Room domain state.
+- Redis is disposable and must never be the only copy of a vote, edit, grant, or log.
+- Google proves an external identity; it does not issue Music Room sessions directly.
+- A music provider reports catalog/device/playback facts but cannot authorize a Music
+  Room user or mutate collaborative domain state on its own.
+
+## 4. Backend module boundaries
+
+The deployable API is one process initially, with an optional worker process from the
+same codebase. Modules expose application services, not each other's database tables.
+
+| Module | Responsibility |
+|---|---|
+| `auth` | Registration, verification, login, Google exchange/link, access and refresh sessions, password reset. |
+| `users` | Account state, public/friends/private profile sections, privacy filtering. |
+| `friends` | Requests, acceptance, removal/blocking, symmetric accepted relationship checks. |
+| `preferences` | Provider-neutral genre, artist, and track preferences; taste similarity query. |
+| `catalog` | Canonical tracks and provider references; search/resolve through adapters. |
+| `events` | Track Vote events, invitations, visibility, voting policy, proposals, votes, queue advancement. |
+| `playlists` | Collaborative playlists, invitations, visibility, edit policy, revisioned item operations. |
+| `devices` | Registered mobile installations and provider playback devices. These are distinct concepts. |
+| `delegation` | Per-playback-device control grants and serialized control commands. |
+| `providers` | Demo and Spotify adapters, encrypted provider tokens, retries/circuit breaking. |
+| `realtime` | Authenticated connections, room authorization, post-commit event publication. |
+| `audit` | Immutable action/audit records and sanitized mobile telemetry. |
+| `notifications` | Transactional outbox, verification/reset email delivery, in-app notifications. |
+| `health` | Liveness, readiness, version, dependency checks, and operational metrics. |
+
+No module may send a WebSocket update before its database transaction commits.
+
+## 5. Data ownership and conceptual model
+
+Identifiers are UUIDs generated server-side. Timestamps are stored as UTC. Mutable
+resources expose an integer `version`. Important conceptual tables are:
+
+- `users`, `password_credentials`, `external_identities`
+- `sessions`, `email_verification_tokens`, `password_reset_tokens`
+- `user_public_profiles`, `user_friend_profiles`, `user_private_profiles`
+- `friendships`, `music_preferences`
+- `mobile_installations`, `provider_connections`, `playback_devices`
+- `tracks`, `track_provider_refs`
+- `vote_events`, `event_invitations`, `event_candidates`, `event_votes`
+- `playlists`, `playlist_invitations`, `playlist_items`, `playlist_operations`
+- `control_grants`, `control_commands`
+- `audit_logs`, `outbox_events`
+
+Database constraints carry business invariants where possible: unique external
+identity `(provider, subject)`, normalized email uniqueness, one accepted vote per
+`(event, candidate, user)`, one candidate per `(event, canonical track)`, unique
+operation IDs, and foreign keys for every owned resource.
+
+Sensitive provider refresh tokens and private fields that need recovery are encrypted
+at the application layer. Passwords and one-time tokens are not encrypted; they are
+one-way hashed. Audit logs never contain passwords, bearer tokens, reset tokens, raw
+OAuth assertions, or full private profile payloads.
+
+## 6. API and real-time contract
+
+### REST conventions
+
+- Prefix all endpoints with `/v1`.
+- Use nouns and HTTP semantics: `GET`, `POST`, `PATCH`, and `DELETE`.
+- Exchange UTF-8 JSON with explicit schemas; use RFC 3339 UTC timestamps.
+- Return a common problem document with stable error code, human message, field
+  errors, request ID, and optional current resource version.
+- Use cursor pagination for growing collections.
+- Require `Idempotency-Key` UUIDs on retriable commands such as proposals, votes,
+  playlist operations, and control commands.
+- Use `ETag`/resource version or request `baseVersion` for optimistic concurrency.
+- Document success and error responses in generated OpenAPI 3 and serve Swagger UI
+  only in development/evaluation or behind administrator protection.
+
+REST is selected because resources and commands need a stable, inspectable contract
+for mobile and third-party integrations. JSON is selected for broad tooling and direct
+OpenAPI schema support. WebSocket frames also use versioned JSON envelopes, but they
+are a live-delivery optimization rather than a second mutation API.
+
+### Real-time rules
+
+1. The client authenticates the Socket.IO connection with a short-lived access token.
+2. Room joins are authorized against current visibility/invitation rules.
+3. Mutations arrive through REST and commit in PostgreSQL.
+4. An outbox record is committed in the same transaction as the domain change.
+5. A publisher emits `{eventId, type, aggregateId, aggregateVersion, occurredAt}`.
+6. Clients ignore duplicate/older versions and refetch through REST after a gap or
+   reconnect.
+
+This makes reconnects and dropped messages safe. Redis can fan messages between API
+instances, but a client can always reconstruct state from PostgreSQL through REST.
+
+## 7. Authentication and account lifecycle
+
+### Email/password
+
+- Normalize email for lookup and hash passwords with Argon2id using measured parameters.
+- Registration creates an unverified account and sends a random, single-use,
+  short-lived verification token. Only its hash is stored.
+- Login responses do not reveal whether an email exists. Unverified users receive only
+  enough authorization to verify, resend with throttling, or sign out.
+- Password-reset requests always return the same public response. A valid single-use,
+  expiring token changes the password and revokes existing refresh-token families.
+
+### Google and account linking
+
+- The mobile app performs Google's native authorization flow.
+- The backend validates token signature/JWKS, `iss`, intended `aud`, expiry, nonce/code
+  binding where applicable, and uses stable Google `sub` as the external key.
+- A social registration creates `user` plus `external_identity` transactionally.
+- Linking requires an already authenticated Music Room session, recent reauthentication,
+  and a fresh Google result. A Google identity already linked elsewhere is rejected.
+- Email equality is a hint only and never causes automatic linking.
+- Unlinking is refused if it would leave the account without any login method.
+
+### Sessions and device storage
+
+- Access token: signed, short lifetime (target 10-15 minutes), minimal claims.
+- Refresh token: high-entropy opaque value, hashed in PostgreSQL, rotated on every use,
+  grouped into a token family, and bound to a registered mobile installation.
+- Reuse of an already rotated refresh token revokes that family and creates an audit
+  alert. Users can list and revoke sessions/devices.
+- Flutter stores refresh material only in OS-backed secure storage, never preferences or
+  logs. Production traffic requires TLS.
+
+## 8. Privacy and authorization model
+
+All policies are default-deny and tested as owner, accepted friend, invited user,
+authenticated stranger, and unauthenticated caller.
+
+| Viewer | Public profile | Friends profile | Private profile | Preferences |
+|---|---:|---:|---:|---:|
+| Owner | Yes | Yes | Yes | Yes |
+| Accepted friend | Yes | Yes | No | Public subset only |
+| Other authenticated user | Yes | No | No | Public subset only |
+| Unauthenticated | No by default | No | No | No |
+
+The three profile sections have separate DTOs and persistence, avoiding accidental
+serialization of private columns. Friendship is symmetric only in `ACCEPTED` state.
+Blocking overrides friendship, invitations, and discovery.
+
+Music preferences use canonical, provider-neutral references: genres, artists, and
+tracks. A provider reference is attached separately so a user without Spotify can
+still store and compare tastes. Taste-based playlist discovery exposes a coarse score,
+not another user's private preference list.
+
+## 9. Service design and concurrency
+
+### 9.1 Music Track Vote
+
+Event state contains visibility (`PUBLIC` default or `PRIVATE`) and voting policy:
+
+- `EVERYONE` default
+- `INVITED_ONLY`
+- `LOCATION_AND_TIME` with latitude, longitude, radius, UTC start/end, maximum accepted
+  coordinate age, and accuracy threshold
+
+Effective permission is the intersection of visibility and voting policy. Owners can
+manage their event; private events remain invisible to non-invitees. Server time decides
+the time window. Device location is validated but documented as spoofable.
+
+Concurrency strategy:
+
+1. Proposal uses an idempotency key and unique `(event_id, track_id)`. Simultaneous
+   proposals for the same track converge on one candidate.
+2. Vote insertion uses unique `(event_id, candidate_id, user_id)`. Duplicate retries
+   return the existing result; different users can vote concurrently.
+3. Candidate count changes use an atomic SQL increment in the same transaction as the
+   vote row. A reconciliation test/query can derive counts from votes.
+4. Queue order is deterministic: `vote_count DESC, proposed_at ASC, candidate_id ASC`.
+5. Advancing to the next track locks the event row with `FOR UPDATE`, selects one top
+   queued candidate, marks it playing, advances event revision, and commits once.
+6. Socket.IO publishes the new revision after commit.
+
+Parallel tests will cover many users voting for one candidate, different candidates,
+duplicate requests, simultaneous proposal of one track, and vote/advance races.
+
+### 9.2 Music Playlist Editor
+
+Playlist state has visibility (`PUBLIC` default or `PRIVATE`) and edit policy
+(`EVERYONE` default or `INVITED_ONLY`). Visibility grants read/discovery; edit policy
+grants mutation. Both must allow the caller.
+
+Items have stable IDs independent of track ID, allowing duplicate tracks. Commands use
+stable item/anchor IDs rather than trusting a screen index. Every add, remove, or move
+contains `operationId` and `baseVersion`.
+
+Concurrency strategy:
+
+1. Begin a PostgreSQL transaction and lock the playlist row `FOR UPDATE`.
+2. Return the previous result if `operationId` already exists.
+3. If `baseVersion` differs, return `409 PLAYLIST_VERSION_CONFLICT` with the current
+   version; no partial change is made.
+4. Validate item and anchor IDs, apply one operation, normalize integer positions,
+   increment the playlist version, and store the operation/outbox record atomically.
+5. Broadcast the committed operation/version. A stale client refetches and may reissue
+   a still-valid user intent against the new version.
+
+This deliberately favors explainable serialization over a CRDT. Simultaneous moves of
+the same or different tracks cannot silently overwrite one another: one commits and the
+other receives an explicit conflict. Parallel database tests prove that behavior.
+
+### 9.3 Music Control Delegation
+
+A playback device belongs to one user and one provider connection. A `control_grant`
+is specific to that device and accepted friend, with allowed commands (play/pause,
+skip, seek, volume, queue), optional expiry, and revocation timestamp. The owner can
+grant different permissions to different friends and revoke immediately.
+
+Every command is authorized by the backend and assigned a monotonically increasing
+per-device sequence under a device-row lock. It is then persisted as `PENDING`. A
+worker processes only the earliest command for a device and marks that device busy with
+a renewable lease. This serializes provider calls per device without holding a database
+transaction open across the network. Success/failure and observed playback state are
+persisted, audited, and emitted live. Expired worker leases are safely recoverable;
+idempotency keys prevent duplicate command creation.
+
+Provider failure never rewrites history as success. The UI shows pending, applied, or
+failed state rather than claiming control optimistically.
+
+## 10. External music provider boundary
+
+Domain code depends on small capabilities rather than one large provider class:
+
+```text
+CatalogProvider: searchTracks, resolveTrack
+PlaybackProvider: listDevices, getState, executeCommand
+PlaylistExportProvider: createExport, applySnapshot
+```
+
+`DemoMusicProvider` is the mandatory default. It supplies a seeded catalog, simulated
+playback devices, deterministic state transitions, controllable failures/latency, and
+no credentials. It makes all three services testable offline from external APIs. Any
+audio later committed for demos must be original or carry a compatible documented
+license; provider metadata alone is sufficient for backend concurrency tests.
+
+`SpotifyMusicProvider` is optional and isolated:
+
+- Spotify OAuth is a music-provider connection, separate from Google login.
+- User refresh tokens are encrypted server-side; least-privilege scopes are requested.
+- Provider calls use timeouts, bounded retry with jitter, circuit breaking, caching of
+  safe metadata, and explicit handling of `429`/`Retry-After` and quota errors.
+- Music Room playlists remain authoritative. Spotify snapshot IDs are adapter sync
+  cursors, not Music Room concurrency versions.
+- Device availability, Premium status, restrictions, and provider command failure are
+  normal states exposed to the user.
+
+### Spotify feasibility finding (verified 2026-09-07)
+
+Spotify cannot be the mandatory demo dependency:
+
+- Development Mode allows only five authenticated allowlisted users and requires the
+  app owner to have Premium. Extended quota applications are limited to qualifying
+  organizations and list a 250,000 monthly-active-user threshold.
+- Web API rate limits use a rolling 30-second window, while Development Mode also has
+  separate quota accounting.
+- Playback control requires Premium, relevant scopes, and a usable active device; the
+  API explicitly says ordering across Player API endpoints is not guaranteed.
+- The Android App Remote SDK requires the Spotify app on the device.
+- Spotify policy prohibits non-interactive broadcast and public/business playback use
+  cases. A party/event concept therefore needs legal review and cannot imply that one
+  Spotify stream is redistributed to participants.
+
+Primary sources:
+
+- [Spotify quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
+- [Spotify February 2026 Development Mode migration](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
+- [Spotify rate limits](https://developer.spotify.com/documentation/web-api/concepts/rate-limits)
+- [Spotify playback endpoint and policy notes](https://developer.spotify.com/documentation/web-api/reference/start-a-users-playback)
+- [Spotify Android App Remote prerequisites](https://developer.spotify.com/documentation/android/tutorials/getting-started)
+- [Spotify playlist snapshots](https://developer.spotify.com/documentation/web-api/concepts/playlists)
+- [Spotify Developer Policy](https://developer.spotify.com/policy)
+- [Google OpenID Connect reference](https://developers.google.com/identity/openid-connect/reference)
+
+Provider terms and endpoints are volatile. Recheck these sources before implementing
+the adapter and before every public demonstration.
+
+## 11. Mobile architecture and permissions
+
+The Flutter app uses feature directories with four inward layers: presentation,
+application/controller, domain model, and data/API adapter. It does not duplicate
+backend policy. A generated OpenAPI client handles REST models; one real-time gateway
+merges versioned events into refetched server state.
+
+Expected navigation covers authentication, profile/privacy, friends, preferences,
+event discovery/detail/admin, playlist discovery/editor, device/grants/control, account
+sessions, and backend-address debug settings. Error, empty, loading, reconnecting,
+permission-denied, and conflict states are first-class UI states.
+
+Permissions are requested just in time:
+
+- Location only when entering/voting in a location-restricted event. Denial explains
+  that unrestricted features still work and offers system settings.
+- Notifications only when the user enables service updates; denial does not block core
+  service use.
+- Secure storage holds session material without a broad OS permission.
+- Spotify App Remote authorization is requested only when connecting that provider.
+
+`mobile_installation` records app installation ID, platform, manufacturer/model as
+reported by the OS, OS version, and application version. `playback_device` represents
+a controllable music endpoint and is separately provider-sourced. Conflating these two
+would make device-specific grants incorrect.
+
+The backend base URL has an environment/build default and a debug/evaluation override.
+Changing it clears environment-bound session state, validates HTTPS outside local mode,
+and reconnects REST/WebSocket clients consistently.
+
+## 12. Audit and device logs
+
+Every authenticated request carries installation ID, platform, device model, OS
+version, application version, and request ID. Backend middleware writes an outcome log
+for API actions even if authorization fails. The mobile telemetry endpoint records
+meaningful local actions that do not otherwise reach an API, in bounded batches.
+
+An audit record includes actor (nullable), installation, action code, target type/ID,
+outcome, request/correlation ID, safe metadata, IP hash/truncated address according to
+environment policy, and server timestamp. Security events, permission changes, votes,
+playlist edits, grants, control results, and authentication lifecycle have stable action
+codes. Logs are append-only to application roles and have a documented retention rule.
+
+Telemetry is allowlisted, size-limited, rate-limited, and redacted. It never accepts
+arbitrary raw objects from the mobile app and never records secrets or music-provider
+tokens.
+
+## 13. Security and abuse controls
+
+- Validate every DTO and reject unknown properties; cap body, page, and batch sizes.
+- Parameterize SQL through the ORM/query builder and use database constraints as a
+  second line of defense.
+- Apply endpoint-specific and identity/IP/device rate limits in Redis, with tighter
+  limits for login, resend, reset, search, vote, and telemetry.
+- Use generic account-recovery responses, progressive delays, and temporary targeted
+  lockouts without enabling trivial denial-of-service against an account.
+- Rotate refresh tokens, detect replay, support device/session revocation, and require
+  recent authentication for linking identities or destructive account changes.
+- Enforce TLS and secure headers in deployed environments; do not weaken TLS for a
+  configurable production URL.
+- Encrypt provider credentials/private recoverable fields and keep keys outside the
+  database. Redact logs and error responses.
+- Prevent horizontal privilege escalation with centralized object policy checks and
+  owner/friend/invite/stranger tests for every resource.
+- Bound WebSocket joins, validate each message, recheck room authorization on changes,
+  and disconnect revoked sessions.
+- Use timeouts, response-size limits, allowlisted provider hosts, and circuit breakers
+  around external calls.
+- Run dependency audit and secret scanning in CI. A leaked secret is rotated and removed
+  from use immediately; merely deleting it in a later commit is insufficient.
+
+Residual risks to present honestly: client location spoofing, rooted-device token theft,
+traffic floods beyond host capacity, provider outages/terms changes, SMTP deliverability,
+and metadata/content licensing mistakes. Mitigations reduce rather than erase them.
+
+## 14. Testing strategy
+
+| Layer | Required tests |
+|---|---|
+| Domain unit | Visibility/license matrices, friendship, token lifecycle, ranking/tie-break, playlist command validation, grant permissions. |
+| Database integration | Migrations/constraints, transactions, row locks, idempotency, outbox, concurrent vote/proposal/advance/edit cases. |
+| API e2e | Real PostgreSQL/Redis, authentication lifecycle, object authorization, schema/errors, audit metadata, all three workflows. |
+| Contract | Generate OpenAPI and fail CI on drift; validate representative responses; generate/compile Dart client. |
+| Provider contract | Run the same adapter suite against DemoProvider and a recorded/stub Spotify HTTP boundary; optional live tests are never CI-required. |
+| Real time | Authenticated joins, unauthorized denial, post-commit event, reconnect/gap refetch, duplicate event handling. |
+| Mobile | Dart unit tests, widget state tests, golden tests for stable screens, and Android integration tests against local API. |
+| Security | Rate-limit, token replay/revocation, account enumeration, ownership matrices, malformed input, log redaction. |
+| Load | k6 vote, playlist, control, and mixed scenarios with thresholds and named hardware. |
+
+Tests must be deterministic. Concurrency tests coordinate transactions with barriers;
+they do not rely on random sleeps and a lucky scheduler.
+
+## 15. Capacity and load-test method
+
+The project will not claim a user count before measurement. k6 scenarios will model:
+
+- Track Vote: public discovery plus burst votes on same/different tracks and queue reads.
+- Playlist Editor: room reads, concurrent non-conflicting/conflicting moves, and reconnects.
+- Control Delegation: authorization-heavy commands across many devices with the demo
+  provider configured for realistic latency.
+- Mixed workload: all three services plus login refresh, profile reads, and WebSockets.
+
+Each report records commit SHA, date, host/cloud type, CPU model/count, RAM, OS, Docker
+limits, API process count, PostgreSQL/Redis versions, database size, virtual-user model,
+duration, provider mode, and network placement. Initial SLO candidates are under 1%
+unexpected errors, p95 reads below 300 ms, p95 writes below 500 ms excluding simulated
+provider latency, no lost/duplicate accepted operations, and stable resource usage.
+These are hypotheses to validate, not promised results.
+
+Capacity is the highest sustained tested workload meeting correctness and latency/error
+thresholds with headroom. Conflict responses expected by playlist optimistic concurrency
+are reported separately from failures.
+
+## 16. CI and local bootstrap
+
+Planned clean-clone workflow:
+
+```sh
+cp .env.example .env
+make bootstrap
+make up
+make migrate
+make test
+```
+
+`make bootstrap` invokes package managers from lockfiles; it never downloads code into
+tracked vendor directories. Docker images are pinned deliberately. CI jobs will cover:
+
+1. tracked-file/secret scan and dependency lockfile integrity;
+2. backend format, lint, typecheck, unit, database integration, and e2e tests;
+3. migration from an empty PostgreSQL database;
+4. OpenAPI generation/drift and generated Dart client compilation;
+5. Flutter format, analyze, unit/widget tests, and Android debug build;
+6. container build and smoke test.
+
+Load tests run manually or on a scheduled dedicated runner so noisy shared CI hardware
+does not produce misleading capacity claims.
+
+## 17. Deployment and observability
+
+The first supported topology is one API process, one worker, PostgreSQL, Redis, and an
+SMTP service behind TLS termination. Health endpoints distinguish liveness from
+readiness. Structured JSON logs include request/correlation IDs but no secrets. Metrics
+cover request rate/latency/errors, connection count, transaction conflicts, queue depth,
+provider latency/errors, email delivery, and database pool saturation.
+
+PostgreSQL backups and restore rehearsal are required before a production claim.
+Horizontal API replicas can use Redis Socket.IO fan-out and shared limits; the database
+concurrency strategy remains correct across replicas. Scaling is a measured follow-up,
+not a reason to introduce microservices now.
+
+## 18. Proposed repository structure
+
+```text
+Music_Room/
+|-- apps/
+|   |-- api/                  # NestJS modular monolith
+|   `-- mobile/               # Flutter application (Android mandatory)
+|-- packages/
+|   |-- api-client-dart/      # OpenAPI-generated Flutter client
+|   `-- config/               # Shared backend lint/TypeScript config only
+|-- openapi/
+|   `-- music-room.yaml       # Generated and drift-checked API contract
+|-- tests/
+|   |-- load/                 # k6 scenarios and report template
+|   `-- fixtures/             # Legal, non-secret deterministic fixtures
+|-- infra/
+|   |-- compose.yaml
+|   `-- docker/               # Project-authored Dockerfiles/config
+|-- docs/
+|   |-- REQUIREMENTS.md
+|   |-- ARCHITECTURE.md
+|   |-- ROADMAP.md
+|   `-- DECISIONS.md
+|-- .env.example
+|-- .gitignore
+|-- Makefile
+`-- README.md
+```
+
+Directories are created only when their milestone contains working, tested content;
+the project will not add placeholder-heavy source trees.
