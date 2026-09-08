@@ -37,6 +37,14 @@ export class TokenDto {
   token!: string;
 }
 
+export class VerificationQueryDto {
+  @ApiProperty({ maxLength: TOKEN_MAX_LENGTH })
+  @IsString()
+  @MinLength(40)
+  @MaxLength(TOKEN_MAX_LENGTH)
+  token!: string;
+}
+
 export class ResetPasswordDto extends TokenDto {
   @ApiProperty({ minLength: 12, maxLength: 128, writeOnly: true })
   @IsString()

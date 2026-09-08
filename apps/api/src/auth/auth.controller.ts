@@ -43,6 +43,7 @@ import {
   TokenDto,
   UnlinkGoogleDto,
   UserIdentityDto,
+  VerificationQueryDto,
 } from "./dto/auth.dto";
 import { CurrentPrincipal, type AuthPrincipal } from "./guards/auth-principal";
 import { Public } from "./guards/public.decorator";
@@ -91,7 +92,7 @@ export class AuthController {
   @ApiOkResponse({ type: MessageResponseDto })
   @ApiBadRequestResponse({ type: ApiErrorDto })
   async verifyEmailLink(
-    @Query() input: TokenDto,
+    @Query() input: VerificationQueryDto,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<MessageResponseDto> {
     return { message: await this.auth.verifyEmail(input.token, client) };
