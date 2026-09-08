@@ -8,7 +8,7 @@ export function createDatabaseOptions(
     type: "postgres",
     url: databaseUrl,
     ssl: useSsl ? { rejectUnauthorized: true } : false,
-    entities: [],
+    entities: [__dirname + "/../../**/*.entity.{js,ts}"],
     synchronize: false,
     migrationsRun: false,
     migrations: [__dirname + "/migrations/*.{js,ts}"],

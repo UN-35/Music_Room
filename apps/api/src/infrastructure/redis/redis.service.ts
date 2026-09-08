@@ -41,6 +41,26 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     return this.client.ping();
   }
 
+  async incrementWithExpiry(
+    key: string,
+    windowSeconds: number,
+  ): Promise<number> {
+    await this.connect();
+    const result = await this.client.eval(
+      `
+        local value = redis.call('INCR', KEYS[1])
+        if value == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+        return value
+      `,
+      { keys: [key], arguments: [String(windowSeconds)] },
+    );
+
+    if (typeof result !== "number") {
+      throw new Error("Redis rate-limit operation returned an invalid result");
+    }
+    return result;
+  }
+
   async onApplicationShutdown(): Promise<void> {
     if (this.client.isOpen) {
       await this.client.close();
