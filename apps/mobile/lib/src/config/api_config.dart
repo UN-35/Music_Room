@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 class ApiConfig {
   const ApiConfig._();
 
@@ -21,7 +23,13 @@ class ApiConfig {
         'The backend URL cannot contain a query or fragment.',
       );
     }
-    return candidate;
+    if (kReleaseMode && candidate.scheme != 'https') {
+      throw const FormatException('Release builds require an HTTPS backend.');
+    }
+    if (candidate.path.isNotEmpty && candidate.path != '/') {
+      throw const FormatException('The backend URL cannot contain a path.');
+    }
+    return candidate.replace(path: '');
   }
 
   static Uri healthEndpoint(Uri baseUrl) {
