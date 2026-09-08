@@ -42,10 +42,7 @@ describe("health endpoint", () => {
       type: VersioningType.URI,
       defaultVersion: "1",
     });
-    setupOpenApi(app, {
-      serverUrl: "http://localhost:3000",
-      version: "0.1.0",
-    });
+    setupOpenApi(app);
     await app.init();
   });
 
@@ -69,6 +66,7 @@ describe("health endpoint", () => {
     expect(document).toMatchObject({
       openapi: "3.0.0",
       info: { title: "Music Room API", version: "0.1.0" },
+      servers: [{ url: "/" }],
     });
     expect(document.paths).toHaveProperty("/v1/health");
     expect(document.paths).toHaveProperty("/v1/health/ready");

@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import {
   ValidationPipe,
   VersioningType,
@@ -16,10 +19,23 @@ interface ApplicationOptions {
   preview?: boolean;
 }
 
-interface OpenApiMetadata {
-  serverUrl: string;
-  version: string;
+function readPackageVersion(): string {
+  const packagePath = path.resolve(__dirname, "../package.json");
+  const metadata = JSON.parse(fs.readFileSync(packagePath, "utf8")) as unknown;
+
+  if (
+    typeof metadata !== "object" ||
+    metadata === null ||
+    !("version" in metadata) ||
+    typeof metadata.version !== "string"
+  ) {
+    throw new Error("API package.json must contain a version");
+  }
+
+  return metadata.version;
 }
+
+const API_CONTRACT_VERSION = readPackageVersion();
 
 export async function createApplication(
   options: ApplicationOptions = {},
@@ -43,10 +59,7 @@ export async function createApplication(
   return app;
 }
 
-export function createOpenApiDocument(
-  app: INestApplication,
-  metadata: OpenApiMetadata,
-): OpenAPIObject {
+export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
   return SwaggerModule.createDocument(
     app,
     new DocumentBuilder()
@@ -54,17 +67,14 @@ export function createOpenApiDocument(
       .setDescription(
         "Authoritative HTTP API for Music Room clients and integrations.",
       )
-      .setVersion(metadata.version)
-      .addServer(metadata.serverUrl)
+      .setVersion(API_CONTRACT_VERSION)
+      .addServer("/")
       .build(),
   );
 }
 
-export function setupOpenApi(
-  app: INestApplication,
-  metadata: OpenApiMetadata,
-): void {
-  SwaggerModule.setup("docs", app, () => createOpenApiDocument(app, metadata), {
+export function setupOpenApi(app: INestApplication): void {
+  SwaggerModule.setup("docs", app, () => createOpenApiDocument(app), {
     jsonDocumentUrl: "openapi.json",
   });
 }
