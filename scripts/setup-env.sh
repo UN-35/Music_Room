@@ -16,6 +16,7 @@ cp "$template_file" "$environment_file"
 postgres_password=$(openssl rand -hex 24)
 access_key=$(openssl rand -hex 32)
 refresh_pepper=$(openssl rand -hex 32)
+action_pepper=$(openssl rand -hex 32)
 field_key=$(openssl rand -hex 32)
 
 sed -i \
@@ -24,6 +25,7 @@ sed -i \
   -e "s|^REDIS_URL=.*|REDIS_URL=redis://localhost:6379|" \
   -e "s|^ACCESS_TOKEN_SIGNING_KEY=.*|ACCESS_TOKEN_SIGNING_KEY=$access_key|" \
   -e "s|^REFRESH_TOKEN_PEPPER=.*|REFRESH_TOKEN_PEPPER=$refresh_pepper|" \
+  -e "s|^ACTION_TOKEN_PEPPER=.*|ACTION_TOKEN_PEPPER=$action_pepper|" \
   -e "s|^FIELD_ENCRYPTION_KEY=.*|FIELD_ENCRYPTION_KEY=$field_key|" \
   "$environment_file"
 

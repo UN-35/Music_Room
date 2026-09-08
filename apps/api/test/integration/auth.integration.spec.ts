@@ -1,0 +1,392 @@
+import { randomUUID } from "node:crypto";
+
+import { UnauthorizedException, type INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { DataSource } from "typeorm";
+import request, {
+  type Response as HttpResponse,
+  type Test as HttpTest,
+} from "supertest";
+
+import { AppModule } from "../../src/app.module";
+import type { AuthTokensDto } from "../../src/auth/dto/auth.dto";
+import { GoogleAuthIntent } from "../../src/auth/dto/auth.dto";
+import type {
+  GoogleIdentityVerifier,
+  VerifiedGoogleIdentity,
+} from "../../src/auth/google/google-identity-verifier";
+import { GOOGLE_IDENTITY_VERIFIER } from "../../src/auth/google/google-identity-verifier";
+import { configureApplication } from "../../src/bootstrap";
+import {
+  EMAIL_SENDER,
+  type EmailMessage,
+  type EmailSender,
+} from "../../src/notifications/email-sender";
+
+class CapturingEmailSender implements EmailSender {
+  messages: EmailMessage[] = [];
+
+  send(message: EmailMessage): Promise<void> {
+    this.messages.push(message);
+    return Promise.resolve();
+  }
+}
+
+class FakeGoogleVerifier implements GoogleIdentityVerifier {
+  identities = new Map<string, VerifiedGoogleIdentity>();
+
+  verify(idToken: string): Promise<VerifiedGoogleIdentity> {
+    const identity = this.identities.get(idToken);
+    if (!identity) {
+      return Promise.reject(new UnauthorizedException("Invalid Google token"));
+    }
+    return Promise.resolve(identity);
+  }
+}
+
+const clientHeaders = {
+  "x-installation-id": "integration-installation",
+  "x-client-platform": "android",
+  "x-client-device": "integration-device",
+  "x-client-app-version": "0.1.0-test",
+};
+
+function fromClient(test: HttpTest): HttpTest {
+  return test.set(clientHeaders);
+}
+
+function responseBody<T>(response: HttpResponse): T {
+  return JSON.parse(response.text) as T;
+}
+
+function extractOpaqueToken(message: EmailMessage): string {
+  const match = message.text.match(
+    /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[A-Za-z0-9_-]{40,}/i,
+  );
+  if (!match) throw new Error("Expected an opaque token in captured email");
+  return match[0];
+}
+
+describe("identity API with PostgreSQL", () => {
+  let app: INestApplication;
+  let server: Parameters<typeof request>[0];
+  let dataSource: DataSource;
+  let email: CapturingEmailSender;
+  let google: FakeGoogleVerifier;
+
+  beforeAll(async () => {
+    email = new CapturingEmailSender();
+    google = new FakeGoogleVerifier();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(EMAIL_SENDER)
+      .useValue(email)
+      .overrideProvider(GOOGLE_IDENTITY_VERIFIER)
+      .useValue(google)
+      .compile();
+    app = moduleRef.createNestApplication();
+    configureApplication(app);
+    await app.init();
+    server = app.getHttpServer() as Parameters<typeof request>[0];
+    dataSource = app.get(DataSource);
+  });
+
+  afterAll(async () => app.close());
+
+  beforeEach(async () => {
+    email.messages = [];
+    google.identities.clear();
+    await dataSource.query(
+      "TRUNCATE TABLE users, audit_logs RESTART IDENTITY CASCADE",
+    );
+  });
+
+  async function registerVerifyLogin(
+    userEmail = `${randomUUID()}@example.com`,
+    password = "correct-horse-battery-staple",
+  ): Promise<{ email: string; password: string; tokens: AuthTokensDto }> {
+    await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password })
+      .expect(202);
+    const verificationToken = extractOpaqueToken(email.messages.at(-1)!);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: verificationToken })
+      .expect(200);
+    const response = await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password })
+      .expect(200);
+    return {
+      email: userEmail,
+      password,
+      tokens: responseBody<AuthTokensDto>(response),
+    };
+  }
+
+  it("enforces verification, single-use tokens, sessions, logout, and reset", async () => {
+    const userEmail = `${randomUUID()}@example.com`;
+    const oldPassword = "correct-horse-battery-staple";
+    await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password: oldPassword })
+      .expect(202);
+    const verificationToken = extractOpaqueToken(email.messages[0]!);
+
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: oldPassword })
+      .expect(403)
+      .expect((response) => {
+        expect(responseBody<{ code: string }>(response).code).toBe(
+          "EMAIL_VERIFICATION_REQUIRED",
+        );
+      });
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: verificationToken })
+      .expect(200);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: verificationToken })
+      .expect(400);
+
+    const login = await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: oldPassword })
+      .expect(200);
+    const tokens = responseBody<AuthTokensDto>(login);
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${tokens.accessToken}`)
+      .expect(200)
+      .expect((response) =>
+        expect(responseBody<{ email: string }>(response).email).toBe(userEmail),
+      );
+
+    const unknownReset = await fromClient(
+      request(server).post("/v1/auth/password/request-reset"),
+    )
+      .send({ email: `${randomUUID()}@example.com` })
+      .expect(202);
+    const knownReset = await fromClient(
+      request(server).post("/v1/auth/password/request-reset"),
+    )
+      .send({ email: userEmail })
+      .expect(202);
+    expect(responseBody(knownReset)).toEqual(responseBody(unknownReset));
+    const resetToken = extractOpaqueToken(email.messages.at(-1)!);
+    const newPassword = "new-correct-horse-battery-staple";
+    await fromClient(request(server).post("/v1/auth/password/reset"))
+      .send({ token: resetToken, newPassword })
+      .expect(200);
+    await fromClient(request(server).post("/v1/auth/password/reset"))
+      .send({ token: resetToken, newPassword })
+      .expect(400);
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${tokens.accessToken}`)
+      .expect(401);
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: oldPassword })
+      .expect(401);
+    const newLogin = await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: newPassword })
+      .expect(200);
+    const newTokens = responseBody<AuthTokensDto>(newLogin);
+    await request(server)
+      .post("/v1/auth/logout")
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${newTokens.accessToken}`)
+      .expect(204);
+    await fromClient(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: newTokens.refreshToken })
+      .expect(401);
+  });
+
+  it("invalidates older verification tokens and rejects expired action tokens", async () => {
+    const userEmail = `${randomUUID()}@example.com`;
+    await fromClient(request(server).post("/v1/auth/register"))
+      .send({
+        email: userEmail,
+        password: "correct-horse-battery-staple",
+      })
+      .expect(202);
+    const firstToken = extractOpaqueToken(email.messages.at(-1)!);
+
+    await fromClient(request(server).post("/v1/auth/email/resend-verification"))
+      .send({ email: userEmail })
+      .expect(202);
+    const replacementToken = extractOpaqueToken(email.messages.at(-1)!);
+    expect(replacementToken).not.toBe(firstToken);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: firstToken })
+      .expect(400);
+
+    await dataSource.query(
+      "UPDATE email_verification_tokens SET expires_at = now() - interval '1 minute' WHERE id = $1",
+      [replacementToken.split(".")[0]],
+    );
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: replacementToken })
+      .expect(400);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: "malformed" })
+      .expect(400);
+  });
+
+  it("serializes simultaneous refresh and revokes the family on replay", async () => {
+    const account = await registerVerifyLogin();
+    const responses = await Promise.all([
+      fromClient(request(server).post("/v1/auth/refresh")).send({
+        refreshToken: account.tokens.refreshToken,
+      }),
+      fromClient(request(server).post("/v1/auth/refresh")).send({
+        refreshToken: account.tokens.refreshToken,
+      }),
+    ]);
+
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 401]);
+    const successful = responses.find(({ status }) => status === 200)!;
+    const successfulTokens = responseBody<AuthTokensDto>(successful);
+    await fromClient(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: successfulTokens.refreshToken })
+      .expect(401);
+    const session = await dataSource.query<{ revoked_reason: string }[]>(
+      "SELECT revoked_reason FROM auth_sessions LIMIT 1",
+    );
+    expect(session[0]?.revoked_reason).toBe("refresh_replay");
+  });
+
+  it("binds refresh sessions to the installation that created them", async () => {
+    const account = await registerVerifyLogin();
+    await request(server)
+      .post("/v1/auth/refresh")
+      .set({ ...clientHeaders, "x-installation-id": "another-installation" })
+      .send({ refreshToken: account.tokens.refreshToken })
+      .expect(401);
+    await fromClient(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: account.tokens.refreshToken })
+      .expect(401);
+
+    const session = await dataSource.query<{ revoked_reason: string }[]>(
+      "SELECT revoked_reason FROM auth_sessions LIMIT 1",
+    );
+    expect(session[0]?.revoked_reason).toBe("installation_mismatch");
+  });
+
+  it("converges concurrent registration on one normalized email", async () => {
+    const userEmail = `${randomUUID()}@example.com`;
+    const requests = [0, 1].map(() =>
+      fromClient(request(server).post("/v1/auth/register")).send({
+        email: userEmail.toUpperCase(),
+        password: "correct-horse-battery-staple",
+      }),
+    );
+    const responses = await Promise.all(requests);
+
+    expect(responses.map(({ status }) => status)).toEqual([202, 202]);
+    const rows = await dataSource.query<{ count: string }[]>(
+      "SELECT count(*) FROM users WHERE email_normalized = $1",
+      [userEmail],
+    );
+    expect(rows[0]?.count).toBe("1");
+  });
+
+  it("requires explicit Google linking and enforces subject ownership", async () => {
+    const account = await registerVerifyLogin();
+    const googleToken = "google-token-for-existing-account";
+    google.identities.set(googleToken, {
+      subject: "google-subject-one",
+      email: account.email,
+      emailVerified: true,
+    });
+    await fromClient(request(server).post("/v1/auth/google"))
+      .send({ idToken: googleToken, intent: GoogleAuthIntent.Register })
+      .expect(409)
+      .expect((response) =>
+        expect(responseBody<{ code: string }>(response).code).toBe(
+          "EXPLICIT_LINK_REQUIRED",
+        ),
+      );
+
+    const linked = await request(server)
+      .post("/v1/auth/google/link")
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .send({ idToken: googleToken, currentPassword: account.password })
+      .expect(201);
+    expect(responseBody<{ googleLinked: boolean }>(linked).googleLinked).toBe(
+      true,
+    );
+
+    const second = await registerVerifyLogin();
+    await request(server)
+      .post("/v1/auth/google/link")
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${second.tokens.accessToken}`)
+      .send({ idToken: googleToken, currentPassword: second.password })
+      .expect(409);
+    await request(server)
+      .delete("/v1/auth/google/link")
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .send({ currentPassword: account.password })
+      .expect(200)
+      .expect((response) =>
+        expect(
+          responseBody<{ googleLinked: boolean }>(response).googleLinked,
+        ).toBe(false),
+      );
+  });
+
+  it("creates Google accounts by subject and prevents unlinking the last method", async () => {
+    const googleToken = "google-token-for-new-account";
+    google.identities.set(googleToken, {
+      subject: "google-subject-new",
+      email: `${randomUUID()}@example.com`,
+      emailVerified: true,
+    });
+    const registration = await fromClient(
+      request(server).post("/v1/auth/google"),
+    )
+      .send({ idToken: googleToken, intent: GoogleAuthIntent.Register })
+      .expect(200);
+    const tokens = responseBody<AuthTokensDto>(registration);
+    await fromClient(request(server).post("/v1/auth/google"))
+      .send({ idToken: googleToken, intent: GoogleAuthIntent.SignIn })
+      .expect(200);
+    await request(server)
+      .delete("/v1/auth/google/link")
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${tokens.accessToken}`)
+      .send({ currentPassword: "not-a-real-password" })
+      .expect(409)
+      .expect((response) =>
+        expect(responseBody<{ code: string }>(response).code).toBe(
+          "LAST_LOGIN_METHOD",
+        ),
+      );
+  });
+
+  it("rejects unverified Google assertions at the verifier boundary", async () => {
+    await fromClient(request(server).post("/v1/auth/google"))
+      .send({
+        idToken: "unknown-google-token",
+        intent: GoogleAuthIntent.SignIn,
+      })
+      .expect(401);
+  });
+
+  it("rate limits abuse and never persists request secrets in audit logs", async () => {
+    const userEmail = `${randomUUID()}@example.com`;
+    const password = "sensitive-password-value";
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await fromClient(
+        request(server).post("/v1/auth/login"),
+      ).send({ email: userEmail, password });
+      statuses.push(response.status);
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+
+    const auditRows = await dataSource.query<{ payload: string }[]>(
+      "SELECT row_to_json(audit_logs)::text AS payload FROM audit_logs",
+    );
+    const auditPayload = JSON.stringify(auditRows);
+    expect(auditPayload).not.toContain(password);
+    expect(auditPayload).not.toContain(userEmail);
+  });
+});

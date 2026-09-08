@@ -1,5 +1,383 @@
 openapi: 3.0.0
 paths:
+  /v1/auth/register:
+    post:
+      operationId: AuthController_register_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailPasswordDto"
+      responses:
+        "202":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponseDto"
+        "429":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Create an email/password account
+      tags: &a1
+        - identity
+  /v1/auth/email/verify:
+    post:
+      operationId: AuthController_verifyEmail_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponseDto"
+        "400":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Verify an email with a single-use token
+      tags: *a1
+    get:
+      operationId: AuthController_verifyEmailLink_v1
+      parameters:
+        - name: token
+          required: true
+          in: query
+          writeOnly: true
+          schema:
+            maxLength: 512
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponseDto"
+        "400":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Development-friendly email verification link
+      tags: *a1
+  /v1/auth/email/resend-verification:
+    post:
+      operationId: AuthController_resendVerification_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailOnlyDto"
+      responses:
+        "202":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponseDto"
+        "429":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Request another verification email
+      tags: *a1
+  /v1/auth/login:
+    post:
+      operationId: AuthController_login_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailPasswordDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensDto"
+        "401":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+        "403":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+        "429":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Sign in with verified email and password
+      tags: *a1
+  /v1/auth/refresh:
+    post:
+      operationId: AuthController_refresh_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensDto"
+        "401":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+        "429":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Rotate a refresh token and issue a new access token
+      tags: *a1
+  /v1/auth/password/request-reset:
+    post:
+      operationId: AuthController_requestPasswordReset_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailOnlyDto"
+      responses:
+        "202":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponseDto"
+        "429":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Request a non-enumerating password reset email
+      tags: *a1
+  /v1/auth/password/reset:
+    post:
+      operationId: AuthController_resetPassword_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponseDto"
+        "400":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+        "429":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Complete a single-use password reset
+      tags: *a1
+  /v1/auth/google:
+    post:
+      operationId: AuthController_googleAuthenticate_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleAuthDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensDto"
+        "401":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+        "409":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Register or sign in with a verified Google identity
+      tags: *a1
+  /v1/auth/me:
+    get:
+      operationId: AuthController_me_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserIdentityDto"
+        "401":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      security:
+        - bearer: []
+      summary: Return the authenticated identity
+      tags: *a1
+  /v1/auth/logout:
+    post:
+      operationId: AuthController_logout_v1
+      parameters: []
+      responses:
+        "204":
+          description: ""
+      security:
+        - bearer: []
+      summary: Revoke the current session
+      tags: *a1
+  /v1/auth/sessions:
+    get:
+      operationId: AuthController_listSessions_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListDto"
+      security:
+        - bearer: []
+      summary: List the current user's session families
+      tags: *a1
+  /v1/auth/sessions/{sessionId}:
+    delete:
+      operationId: AuthController_revokeSession_v1
+      parameters:
+        - name: sessionId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+        "409":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      security:
+        - bearer: []
+      summary: Revoke one owned session family
+      tags: *a1
+  /v1/auth/google/link:
+    post:
+      operationId: AuthController_linkGoogle_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LinkGoogleDto"
+      responses:
+        "201":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserIdentityDto"
+        "409":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      security:
+        - bearer: []
+      summary: Explicitly link Google after password confirmation
+      tags: *a1
+    delete:
+      operationId: AuthController_unlinkGoogle_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnlinkGoogleDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserIdentityDto"
+        "409":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      security:
+        - bearer: []
+      summary: Unlink Google while retaining password login
+      tags: *a1
   /v1/health:
     get:
       operationId: HealthController_getLiveness_v1
@@ -12,7 +390,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/HealthResponseDto"
       summary: Check whether the API process is alive
-      tags: &a1
+      tags: &a2
         - health
   /v1/health/ready:
     get:
@@ -32,7 +410,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ReadinessResponseDto"
       summary: Check required infrastructure dependencies
-      tags: *a1
+      tags: *a2
 info:
   title: Music Room API
   description: Authoritative HTTP API for Music Room clients and integrations.
@@ -43,6 +421,218 @@ servers:
   - url: /
 components:
   schemas:
+    EmailPasswordDto:
+      type: object
+      properties:
+        email:
+          type: string
+          example: listener@example.com
+          maxLength: 320
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+          writeOnly: true
+      required:
+        - email
+        - password
+    MessageResponseDto:
+      type: object
+      properties:
+        message:
+          type: string
+          example: If the account can be processed, an email will be sent.
+      required:
+        - message
+    ApiErrorDto:
+      type: object
+      properties:
+        statusCode:
+          type: number
+          example: 401
+        code:
+          type: string
+          example: INVALID_CREDENTIALS
+        message:
+          type: string
+          example: Email or password is incorrect.
+      required:
+        - statusCode
+        - code
+        - message
+    TokenDto:
+      type: object
+      properties:
+        token:
+          type: string
+          writeOnly: true
+          maxLength: 512
+      required:
+        - token
+    EmailOnlyDto:
+      type: object
+      properties:
+        email:
+          type: string
+          example: listener@example.com
+          maxLength: 320
+      required:
+        - email
+    UserIdentityDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          example: listener@example.com
+        emailVerified:
+          type: boolean
+        status:
+          type: string
+          enum:
+            - active
+            - disabled
+        hasPassword:
+          type: boolean
+        googleLinked:
+          type: boolean
+      required:
+        - id
+        - email
+        - emailVerified
+        - status
+        - hasPassword
+        - googleLinked
+    AuthTokensDto:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          writeOnly: true
+        refreshToken:
+          type: string
+          writeOnly: true
+        expiresIn:
+          type: number
+          example: 900
+        user:
+          $ref: "#/components/schemas/UserIdentityDto"
+      required:
+        - accessToken
+        - refreshToken
+        - expiresIn
+        - user
+    RefreshDto:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+          writeOnly: true
+          maxLength: 512
+      required:
+        - refreshToken
+    ResetPasswordDto:
+      type: object
+      properties:
+        token:
+          type: string
+          writeOnly: true
+          maxLength: 512
+        newPassword:
+          type: string
+          minLength: 12
+          maxLength: 128
+          writeOnly: true
+      required:
+        - token
+        - newPassword
+    GoogleAuthDto:
+      type: object
+      properties:
+        idToken:
+          type: string
+          writeOnly: true
+          description: Google-issued ID token
+        intent:
+          type: string
+          enum:
+            - sign_in
+            - register
+      required:
+        - idToken
+        - intent
+    SessionDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        installationId:
+          type: string
+        platform:
+          type: string
+        device:
+          type: string
+        appVersion:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        lastUsedAt:
+          format: date-time
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        revokedAt:
+          type: object
+          format: date-time
+          nullable: true
+      required:
+        - id
+        - installationId
+        - platform
+        - device
+        - appVersion
+        - createdAt
+        - lastUsedAt
+        - expiresAt
+    SessionListDto:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionDto"
+      required:
+        - sessions
+    LinkGoogleDto:
+      type: object
+      properties:
+        idToken:
+          type: string
+          writeOnly: true
+          description: Fresh Google-issued ID token
+        currentPassword:
+          type: string
+          minLength: 12
+          maxLength: 128
+          writeOnly: true
+      required:
+        - idToken
+        - currentPassword
+    UnlinkGoogleDto:
+      type: object
+      properties:
+        currentPassword:
+          type: string
+          minLength: 12
+          maxLength: 128
+          writeOnly: true
+      required:
+        - currentPassword
     HealthResponseDto:
       type: object
       properties:

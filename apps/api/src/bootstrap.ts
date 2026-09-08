@@ -44,6 +44,11 @@ export async function createApplication(
     AppModule,
     options.preview ? { logger: false, preview: true } : {},
   );
+  configureApplication(app);
+  return app;
+}
+
+export function configureApplication(app: INestApplication): void {
   app.enableShutdownHooks();
   app.enableVersioning({
     type: VersioningType.URI,
@@ -56,7 +61,6 @@ export async function createApplication(
       whitelist: true,
     }),
   );
-  return app;
 }
 
 export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
