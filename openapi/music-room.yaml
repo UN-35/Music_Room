@@ -57,7 +57,6 @@ paths:
         - name: token
           required: true
           in: query
-          writeOnly: true
           schema:
             maxLength: 512
             type: string
