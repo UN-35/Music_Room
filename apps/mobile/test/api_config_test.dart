@@ -11,6 +11,10 @@ void main() {
         ApiConfig.healthEndpoint(uri),
         Uri.parse('http://127.0.0.1:4100/v1/health'),
       );
+      expect(
+        ApiConfig.parseBaseUrl('http://127.0.0.1:4100/'),
+        Uri.parse('http://127.0.0.1:4100'),
+      );
     });
 
     test('rejects unsafe or incomplete backend URLs', () {
@@ -24,6 +28,10 @@ void main() {
       );
       expect(
         () => ApiConfig.parseBaseUrl('https://example.com?token=value'),
+        throwsFormatException,
+      );
+      expect(
+        () => ApiConfig.parseBaseUrl('https://example.com/api'),
         throwsFormatException,
       );
     });

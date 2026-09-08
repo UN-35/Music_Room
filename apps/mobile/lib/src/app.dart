@@ -1,39 +1,35 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'config/api_config.dart';
-import 'health/health_client.dart';
-import 'health/health_screen.dart';
+import 'auth/application/auth_controller.dart';
+import 'auth/application/auth_providers.dart';
+import 'auth/presentation/auth_screens.dart';
 
 class MusicRoomApp extends StatelessWidget {
-  const MusicRoomApp({
-    super.key,
-    this.healthGateway,
-    this.initialBaseUrl = ApiConfig.configuredBaseUrl,
-  });
+  const MusicRoomApp({required this.authController, super.key});
 
-  final HealthGateway? healthGateway;
-  final String initialBaseUrl;
+  final AuthController authController;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Music Room',
-      theme: ThemeData(
-        brightness: Brightness.light,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF087F8C),
-          surface: const Color(0xFFF7F8F8),
+    return ProviderScope(
+      overrides: [authControllerProvider.overrideWith((ref) => authController)],
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'Music Room',
+        theme: ThemeData(
+          brightness: Brightness.light,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF087F8C),
+            surface: const Color(0xFFF7F8F8),
+          ),
+          inputDecorationTheme: const InputDecorationTheme(
+            border: OutlineInputBorder(),
+          ),
+          scaffoldBackgroundColor: const Color(0xFFF1F3F3),
+          useMaterial3: true,
         ),
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF1F3F3),
-        useMaterial3: true,
-      ),
-      home: HealthScreen(
-        gateway: healthGateway ?? HttpHealthGateway(),
-        initialBaseUrl: initialBaseUrl,
+        home: const AuthRoot(),
       ),
     );
   }
