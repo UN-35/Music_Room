@@ -4,8 +4,8 @@ Music Room is an Android-first, connected, collaborative music application for t
 curriculum. The planned product implements Music Track Vote, Music Playlist Editor, and
 Music Control Delegation.
 
-**Current status:** Milestone 2 provides the reproducible technical foundation only.
-There is no authentication or Music Room domain functionality yet.
+**Current status:** Milestone 3 provides identity and secure sessions. Profiles, friends,
+music preferences, providers, and Music Room services remain intentionally unimplemented.
 
 ## Foundation stack
 
@@ -14,6 +14,7 @@ There is no authentication or Music Room domain functionality yet.
 - TypeORM 0.3 with explicit PostgreSQL migrations and synchronization disabled
 - PostgreSQL 17.11, Redis 7.4.9, and Mailpit 1.30.0 through Docker Compose
 - REST/JSON with committed OpenAPI and Swagger UI
+- Argon2id password hashing, PostgreSQL-backed rotating sessions, and Google OIDC boundary
 - GitHub Actions for repository, backend, and Flutter Android validation
 
 PostgreSQL is the required authoritative store. Redis is non-authoritative and may only
@@ -52,6 +53,31 @@ Once the API starts:
 Mailpit receives local SMTP on port `1025`; its browser UI is
 `http://localhost:8025`.
 
+## Identity development flow
+
+Email/password registration returns a generic response and sends a single-use,
+short-lived verification link. With the API running, open Mailpit, copy the token from
+the message, and paste it into the mobile verification screen. The API also exposes the
+development-friendly link at `GET /v1/auth/email/verify?token=...`.
+
+Password reset uses the same Mailpit workflow. A successful reset revokes every existing
+session and makes all previous reset tokens unusable. Refresh tokens are opaque, rotated
+on every use, stored only as hashes in PostgreSQL, and persisted on Android only through
+`flutter_secure_storage`; access tokens remain memory-only. Reuse of a rotated refresh
+token revokes its complete session family.
+
+Google sign-in is enabled only when the mobile build receives
+`--dart-define=GOOGLE_SERVER_CLIENT_ID=...` and the backend has matching
+`GOOGLE_WEB_CLIENT_ID` or `GOOGLE_ANDROID_CLIENT_ID` configuration. CI uses a verifier
+stub and never bypasses production verification. Google accounts are identified by the
+verified provider `sub`; an email match never links accounts automatically. Linking an
+existing account requires a current password and recent authenticated session.
+
+The backend records sanitized authentication audit metadata from
+`x-installation-id`, `x-client-platform`, `x-client-device`, `x-client-app-version`, and
+request ID headers. Passwords, access tokens, refresh tokens, action tokens, and raw
+Google ID tokens are not stored in audit records.
+
 ## Mobile health check
 
 Start an Android emulator, then run:
@@ -82,7 +108,8 @@ allowed only in the Android debug manifest; deployed environments must use HTTPS
 | `make migration-run` | Apply pending TypeORM migrations. |
 | `make migration-generate NAME=Name` | Generate a reviewed schema migration. |
 | `make openapi-generate` | Regenerate `openapi/music-room.yaml`. |
-| `make mobile-check` | Format-check, analyze, and test Flutter. |
+| `make mobile-api-check` | Verify the generated Dart client matches OpenAPI. |
+| `make mobile-check` | Verify the generated client, format, analyze, and test Flutter. |
 | `make check` | Run every local foundation check. |
 
 Docker execution is intentionally limited to infrastructure. Flutter development runs
@@ -92,7 +119,8 @@ on the host so emulators, devices, and hot reload work normally.
 
 ```text
 apps/api/                  NestJS modular monolith foundation
-apps/mobile/               Flutter Android application shell
+apps/mobile/               Flutter Android application and identity flow
+packages/api-client-dart/  OpenAPI-generated Dart transport/models
 infra/compose.yaml         PostgreSQL, Redis, and Mailpit
 openapi/music-room.yaml    Generated API contract
 scripts/                   Environment and repository checks

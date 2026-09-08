@@ -55,11 +55,13 @@ workflow.
 **Acceptance criteria:** Email users cannot enter collaborative features before
 verification; reset is non-enumerating and single-use; token replay revokes its family;
 Google `sub` is unique; email matching never silently links accounts; users retain at
-least one login method.
+least one login method; refresh sessions are installation-bound; the real local flow
+can be demonstrated through Mailpit without Google credentials.
 
-**Tests required:** Domain/unit tests, real-database token lifecycle tests, API e2e for
-every happy/error path, Google boundary contract stubs, brute-force/rate-limit checks,
-mobile widget/integration flows, and log-redaction tests.
+**Tests required:** Domain/unit tests, real-database token lifecycle tests including
+barrier-controlled refresh races, API e2e for happy/error paths, Google boundary
+contract stubs, brute-force/rate-limit checks, mobile widget/API adapter flows, and
+log-redaction tests. A local Mailpit smoke test covers verification and reset.
 
 **Dependencies:** Milestone 2.
 

@@ -86,6 +86,12 @@ jobs:
       - name: Format, lint, typecheck, test, and build
         working-directory: apps/api
         run: npm run validate
+      - name: Check dependency advisories
+        working-directory: apps/api
+        run: npm audit --audit-level=high
+      - name: Run PostgreSQL identity integration tests
+        working-directory: apps/api
+        run: npm run test:integration
       - name: Verify migration mechanism and OpenAPI contract
         working-directory: apps/api
         run: |
@@ -124,6 +130,8 @@ jobs:
           cache: true
       - name: Install locked dependencies
         run: make mobile-install
+      - name: Verify generated Dart API client
+        run: make mobile-api-check
       - name: Format, analyze, and test
         working-directory: apps/mobile
         run: |
