@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, type EntityManager, type Repository } from "typeorm";
+import { DataSource, type Repository } from "typeorm";
 
 import { AuditService } from "../../audit/audit.service";
 import type { ClientMetadata } from "../../common/request/client-metadata";
@@ -17,12 +17,13 @@ import { AccountStatus, ExternalIdentityProvider } from "../auth.constants";
 import {
   GoogleAuthIntent,
   type AuthTokensDto,
+  type RegistrationResponseDto,
   type UserIdentityDto,
 } from "../dto/auth.dto";
-import { EmailVerificationTokenEntity } from "../entities/email-verification-token.entity";
 import { ExternalIdentityEntity } from "../entities/external-identity.entity";
 import { PasswordCredentialEntity } from "../entities/password-credential.entity";
 import { PasswordResetTokenEntity } from "../entities/password-reset-token.entity";
+import { RegistrationAttemptEntity } from "../entities/registration-attempt.entity";
 import { UserEntity } from "../entities/user.entity";
 import type { AuthPrincipal } from "../guards/auth-principal";
 import {
@@ -72,7 +73,7 @@ export class AuthService {
     email: string,
     password: string,
     client: ClientMetadata,
-  ): Promise<string> {
+  ): Promise<RegistrationResponseDto> {
     const normalized = this.normalizeEmail(email);
     await this.rateLimits.consume({
       scope: "register",
@@ -81,70 +82,52 @@ export class AuthService {
       windowSeconds: 3_600,
     });
     const passwordHash = await this.passwords.hash(password);
-    let delivery: { email: string; token: string } | null;
+    let delivery: { email: string; token: string; proof: string } | null;
 
     const persistRegistration = async (): Promise<{
       email: string;
       token: string;
+      proof: string;
     } | null> =>
       this.dataSource.transaction(async (manager) => {
-        const existing = await manager
-          .getRepository(UserEntity)
-          .createQueryBuilder("user")
-          .setLock("pessimistic_write")
-          .where("user.email_normalized = :email", { email: normalized })
-          .getOne();
-        if (existing) {
-          const credential = await manager
-            .getRepository(PasswordCredentialEntity)
-            .findOneBy({ userId: existing.id });
-          if (credential && !existing.emailVerifiedAt) {
-            // The newest unverified attempt owns the pending credential.
-            // Row locking also makes concurrent attempts serialize.
-            credential.passwordHash = passwordHash;
-            credential.passwordChangedAt = new Date();
-            await manager
-              .getRepository(PasswordCredentialEntity)
-              .save(credential);
-            await this.audit.record({
-              actorUserId: existing.id,
-              action: "auth.register",
-              outcome: "credential_replaced",
-              client,
-              manager,
-            });
-            return this.createVerificationToken(manager, existing);
-          }
-          return null;
-        }
-
-        const userRepository = manager.getRepository(UserEntity);
-        const user = await userRepository.save(
-          userRepository.create({
+        const existing = await manager.getRepository(UserEntity).findOneBy({
+          emailNormalized: normalized,
+        });
+        if (existing?.emailVerifiedAt) return null;
+        const proof = this.opaqueTokens.issueAction(
+          this.verificationTtlSeconds,
+        );
+        const verification = this.opaqueTokens.issueAction(
+          this.verificationTtlSeconds,
+        );
+        const attemptRepository = manager.getRepository(
+          RegistrationAttemptEntity,
+        );
+        const attempt = await attemptRepository.save(
+          attemptRepository.create({
+            id: proof.id,
             email: email.trim(),
             emailNormalized: normalized,
-            status: AccountStatus.Active,
-            emailVerifiedAt: null,
-          }),
-        );
-        const credentialRepository = manager.getRepository(
-          PasswordCredentialEntity,
-        );
-        await credentialRepository.save(
-          credentialRepository.create({
-            userId: user.id,
             passwordHash,
-            passwordChangedAt: new Date(),
+            proofHash: proof.hash,
+            verificationTokenId: verification.id,
+            verificationTokenHash: verification.hash,
+            expiresAt: verification.expiresAt,
+            consumedAt: null,
           }),
         );
         await this.audit.record({
-          actorUserId: user.id,
+          actorUserId: existing?.id ?? null,
           action: "auth.register",
           outcome: "success",
           client,
           manager,
         });
-        return this.createVerificationToken(manager, user);
+        return {
+          email: attempt.email,
+          token: verification.raw,
+          proof: proof.raw,
+        };
       });
 
     try {
@@ -157,61 +140,94 @@ export class AuthService {
       delivery = await persistRegistration();
     }
 
-    if (delivery) await this.sendVerificationSafely(delivery);
-    return GENERIC_EMAIL_MESSAGE;
+    if (!delivery) {
+      return { message: GENERIC_EMAIL_MESSAGE, registrationProof: "" };
+    }
+    await this.sendVerificationSafely(delivery);
+    return {
+      message: GENERIC_EMAIL_MESSAGE,
+      registrationProof: delivery.proof,
+    };
   }
 
-  async verifyEmail(rawToken: string, client: ClientMetadata): Promise<string> {
+  async verifyEmail(
+    rawToken: string,
+    rawProof: string,
+    client: ClientMetadata,
+  ): Promise<string> {
     const tokenId = this.opaqueTokens.parseId(rawToken);
-    if (!tokenId) throw this.invalidActionToken();
+    const proofId = this.opaqueTokens.parseId(rawProof);
+    if (!tokenId || !proofId) throw this.invalidActionToken();
 
-    const user = await this.dataSource.transaction(async (manager) => {
-      const token = await manager
-        .getRepository(EmailVerificationTokenEntity)
-        .createQueryBuilder("token")
-        .setLock("pessimistic_write")
-        .where("token.id = :tokenId", { tokenId })
-        .getOne();
-      if (
-        !token ||
-        token.usedAt ||
-        token.expiresAt <= new Date() ||
-        !this.opaqueTokens.matchesAction(rawToken, token.tokenHash)
-      ) {
-        throw this.invalidActionToken();
-      }
-      const user = await manager.getRepository(UserEntity).findOneBy({
-        id: token.userId,
+    const user = await this.dataSource
+      .transaction(async (manager) => {
+        const attempt = await manager
+          .getRepository(RegistrationAttemptEntity)
+          .createQueryBuilder("token")
+          .setLock("pessimistic_write")
+          .where(
+            "token.verification_token_id = :tokenId AND token.id = :proofId",
+            { tokenId, proofId },
+          )
+          .getOne();
+        if (
+          !attempt ||
+          attempt.consumedAt ||
+          attempt.expiresAt <= new Date() ||
+          !this.opaqueTokens.matchesAction(
+            rawToken,
+            attempt.verificationTokenHash,
+          ) ||
+          !this.opaqueTokens.matchesAction(rawProof, attempt.proofHash)
+        ) {
+          throw this.invalidActionToken();
+        }
+        const existing = await manager.getRepository(UserEntity).findOneBy({
+          emailNormalized: attempt.emailNormalized,
+        });
+        if (existing) {
+          attempt.consumedAt = new Date();
+          await manager.getRepository(RegistrationAttemptEntity).save(attempt);
+          throw this.invalidActionToken();
+        }
+        const userRepository = manager.getRepository(UserEntity);
+        const user = await userRepository.save(
+          userRepository.create({
+            email: attempt.email,
+            emailNormalized: attempt.emailNormalized,
+            status: AccountStatus.Active,
+            emailVerifiedAt: new Date(),
+          }),
+        );
+        await manager.getRepository(PasswordCredentialEntity).save(
+          manager.getRepository(PasswordCredentialEntity).create({
+            userId: user.id,
+            passwordHash: attempt.passwordHash,
+            passwordChangedAt: new Date(),
+          }),
+        );
+        const now = new Date();
+        attempt.consumedAt = now;
+        await manager.getRepository(RegistrationAttemptEntity).save(attempt);
+        await this.audit.record({
+          actorUserId: user.id,
+          action: "auth.email_verify",
+          outcome: "success",
+          client,
+          manager,
+        });
+        return user;
+      })
+      .catch((error: unknown) => {
+        if (this.isUniqueViolation(error)) throw this.invalidActionToken();
+        throw error;
       });
-      if (!user || user.status !== AccountStatus.Active) {
-        throw this.invalidActionToken();
-      }
-      const now = new Date();
-      token.usedAt = now;
-      user.emailVerifiedAt ??= now;
-      await manager.getRepository(EmailVerificationTokenEntity).save(token);
-      await manager.getRepository(UserEntity).save(user);
-      await manager
-        .getRepository(EmailVerificationTokenEntity)
-        .createQueryBuilder()
-        .update()
-        .set({ usedAt: now })
-        .where("user_id = :userId AND used_at IS NULL", { userId: user.id })
-        .execute();
-      await this.audit.record({
-        actorUserId: user.id,
-        action: "auth.email_verify",
-        outcome: "success",
-        client,
-        manager,
-      });
-      return user;
-    });
     return `Email verified for ${user.email}. You may return to Music Room.`;
   }
 
   async resendVerification(
     email: string,
+    rawProof: string,
     client: ClientMetadata,
   ): Promise<string> {
     const normalized = this.normalizeEmail(email);
@@ -222,28 +238,43 @@ export class AuthService {
       windowSeconds: 900,
     });
     const delivery = await this.dataSource.transaction(async (manager) => {
-      const user = await manager.getRepository(UserEntity).findOneBy({
-        emailNormalized: normalized,
-      });
+      const proofId = this.opaqueTokens.parseId(rawProof);
+      if (!proofId) return null;
+      const attempt = await manager
+        .getRepository(RegistrationAttemptEntity)
+        .createQueryBuilder("attempt")
+        .setLock("pessimistic_write")
+        .where("attempt.id = :proofId AND attempt.email_normalized = :email", {
+          proofId,
+          email: normalized,
+        })
+        .getOne();
       if (
-        !user ||
-        user.emailVerifiedAt ||
-        user.status !== AccountStatus.Active
+        !attempt ||
+        attempt.consumedAt ||
+        attempt.expiresAt <= new Date() ||
+        !this.opaqueTokens.matchesAction(rawProof, attempt.proofHash)
       ) {
         return null;
       }
-      const credential = await manager
-        .getRepository(PasswordCredentialEntity)
-        .findOneBy({ userId: user.id });
-      if (!credential) return null;
+      const verification = this.opaqueTokens.issueAction(
+        this.verificationTtlSeconds,
+      );
+      attempt.verificationTokenId = verification.id;
+      attempt.verificationTokenHash = verification.hash;
+      attempt.expiresAt = verification.expiresAt;
+      await manager.getRepository(RegistrationAttemptEntity).save(attempt);
       await this.audit.record({
-        actorUserId: user.id,
         action: "auth.verification_resend",
         outcome: "accepted",
         client,
         manager,
       });
-      return this.createVerificationToken(manager, user);
+      return {
+        email: attempt.email,
+        token: verification.raw,
+        proof: rawProof,
+      };
     });
     if (delivery) await this.sendVerificationSafely(delivery);
     return GENERIC_EMAIL_MESSAGE;
@@ -605,32 +636,6 @@ export class AuthService {
       });
       return this.sessions.describeUser(manager, user);
     });
-  }
-
-  private async createVerificationToken(
-    manager: EntityManager,
-    user: UserEntity,
-  ): Promise<{ email: string; token: string }> {
-    const now = new Date();
-    await manager
-      .getRepository(EmailVerificationTokenEntity)
-      .createQueryBuilder()
-      .update()
-      .set({ usedAt: now })
-      .where("user_id = :userId AND used_at IS NULL", { userId: user.id })
-      .execute();
-    const issued = this.opaqueTokens.issueAction(this.verificationTtlSeconds);
-    const repository = manager.getRepository(EmailVerificationTokenEntity);
-    await repository.save(
-      repository.create({
-        id: issued.id,
-        userId: user.id,
-        tokenHash: issued.hash,
-        expiresAt: issued.expiresAt,
-        usedAt: null,
-      }),
-    );
-    return { email: user.email, token: issued.raw };
   }
 
   private async sendVerificationSafely(delivery: {

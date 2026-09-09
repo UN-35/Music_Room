@@ -29,6 +29,13 @@ class UserIdentity {
   final bool googleLinked;
 }
 
+class RegistrationResult {
+  const RegistrationResult({required this.message, required this.proof});
+
+  final String message;
+  final String proof;
+}
+
 class AuthTokens {
   const AuthTokens({
     required this.accessToken,

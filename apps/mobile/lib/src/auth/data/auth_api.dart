@@ -8,9 +8,9 @@ import 'client_metadata.dart';
 abstract interface class AuthApi {
   Uri get baseUrl;
   set baseUrl(Uri value);
-  Future<String> register(String email, String password);
-  Future<String> resendVerification(String email);
-  Future<String> verifyEmail(String token);
+  Future<RegistrationResult> register(String email, String password);
+  Future<String> resendVerification(String email, String proof);
+  Future<String> verifyEmail(String token, String proof);
   Future<AuthTokens> login(String email, String password);
   Future<AuthTokens> refresh(String refreshToken);
   Future<void> logout(String accessToken, String refreshToken);
@@ -35,26 +35,33 @@ class HttpAuthApi implements AuthApi {
   final http.Client _client;
 
   @override
-  Future<String> register(String email, String password) async =>
+  Future<RegistrationResult> register(String email, String password) async {
+    final response = await _request(
+      'POST',
+      '/v1/auth/register',
+      body: {'email': email, 'password': password},
+    );
+    return RegistrationResult(
+      message: response.message,
+      proof: response.json['registrationProof'] as String? ?? '',
+    );
+  }
+
+  @override
+  Future<String> resendVerification(String email, String proof) async =>
       (await _request(
         'POST',
-        '/v1/auth/register',
-        body: {'email': email, 'password': password},
+        '/v1/auth/email/resend-verification',
+        body: {'email': email, 'registrationProof': proof},
       )).message;
 
   @override
-  Future<String> resendVerification(String email) async => (await _request(
-    'POST',
-    '/v1/auth/email/resend-verification',
-    body: {'email': email},
-  )).message;
-
-  @override
-  Future<String> verifyEmail(String token) async => (await _request(
-    'POST',
-    '/v1/auth/email/verify',
-    body: {'token': token},
-  )).message;
+  Future<String> verifyEmail(String token, String proof) async =>
+      (await _request(
+        'POST',
+        '/v1/auth/email/verify',
+        body: {'token': token, 'registrationProof': proof},
+      )).message;
 
   @override
   Future<AuthTokens> login(String email, String password) async =>

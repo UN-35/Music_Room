@@ -104,12 +104,19 @@ describe("identity API with PostgreSQL", () => {
     userEmail = `${randomUUID()}@example.com`,
     password = "correct-horse-battery-staple",
   ): Promise<{ email: string; password: string; tokens: AuthTokensDto }> {
-    await fromClient(request(server).post("/v1/auth/register"))
+    const registration = await fromClient(
+      request(server).post("/v1/auth/register"),
+    )
       .send({ email: userEmail, password })
       .expect(202);
     const verificationToken = extractOpaqueToken(email.messages.at(-1)!);
     await fromClient(request(server).post("/v1/auth/email/verify"))
-      .send({ token: verificationToken })
+      .send({
+        token: verificationToken,
+        registrationProof: responseBody<{ registrationProof: string }>(
+          registration,
+        ).registrationProof,
+      })
       .expect(200);
     const response = await fromClient(request(server).post("/v1/auth/login"))
       .send({ email: userEmail, password })
@@ -124,21 +131,21 @@ describe("identity API with PostgreSQL", () => {
   it("enforces verification, single-use tokens, sessions, logout, and reset", async () => {
     const userEmail = `${randomUUID()}@example.com`;
     const oldPassword = "correct-horse-battery-staple";
-    await fromClient(request(server).post("/v1/auth/register"))
+    const registration = await fromClient(
+      request(server).post("/v1/auth/register"),
+    )
       .send({ email: userEmail, password: oldPassword })
       .expect(202);
     const verificationToken = extractOpaqueToken(email.messages[0]!);
+    const registrationProof = responseBody<{ registrationProof: string }>(
+      registration,
+    ).registrationProof;
 
     await fromClient(request(server).post("/v1/auth/login"))
       .send({ email: userEmail, password: oldPassword })
-      .expect(403)
-      .expect((response) => {
-        expect(responseBody<{ code: string }>(response).code).toBe(
-          "EMAIL_VERIFICATION_REQUIRED",
-        );
-      });
+      .expect(401);
     await fromClient(request(server).post("/v1/auth/email/verify"))
-      .send({ token: verificationToken })
+      .send({ token: verificationToken, registrationProof })
       .expect(200);
     await fromClient(request(server).post("/v1/auth/email/verify"))
       .send({ token: verificationToken })
@@ -204,17 +211,18 @@ describe("identity API with PostgreSQL", () => {
       .send({ email: userEmail, password: attackerPassword })
       .expect(202);
     const attackerToken = extractOpaqueToken(email.messages.at(-1)!);
-
-    await fromClient(request(server).post("/v1/auth/register"))
+    const victimRegistration = await fromClient(
+      request(server).post("/v1/auth/register"),
+    )
       .send({ email: userEmail, password: victimPassword })
       .expect(202);
     const victimToken = extractOpaqueToken(email.messages.at(-1)!);
+    const victimProof = responseBody<{ registrationProof: string }>(
+      victimRegistration,
+    ).registrationProof;
     expect(victimToken).not.toBe(attackerToken);
     await fromClient(request(server).post("/v1/auth/email/verify"))
-      .send({ token: attackerToken })
-      .expect(400);
-    await fromClient(request(server).post("/v1/auth/email/verify"))
-      .send({ token: victimToken })
+      .send({ token: victimToken, registrationProof: victimProof })
       .expect(200);
 
     await fromClient(request(server).post("/v1/auth/login"))
@@ -223,6 +231,81 @@ describe("identity API with PostgreSQL", () => {
     await fromClient(request(server).post("/v1/auth/login"))
       .send({ email: userEmail, password: victimPassword })
       .expect(200);
+  });
+
+  it("keeps independent attempts bound when the attacker registers second", async () => {
+    const userEmail = `${randomUUID()}@example.com`;
+    const victimPassword = "victim-password-value";
+    const attackerPassword = "attacker-password-value";
+    const victimRegistration = await fromClient(
+      request(server).post("/v1/auth/register"),
+    )
+      .send({ email: userEmail, password: victimPassword })
+      .expect(202);
+    const victimToken = extractOpaqueToken(email.messages.at(-1)!);
+    const victimProof = responseBody<{ registrationProof: string }>(
+      victimRegistration,
+    ).registrationProof;
+    const attackerRegistration = await fromClient(
+      request(server).post("/v1/auth/register"),
+    )
+      .send({ email: userEmail, password: attackerPassword })
+      .expect(202);
+    const attackerToken = extractOpaqueToken(email.messages.at(-1)!);
+    const attackerProof = responseBody<{ registrationProof: string }>(
+      attackerRegistration,
+    ).registrationProof;
+
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: victimToken, registrationProof: victimProof })
+      .expect(200);
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: victimPassword })
+      .expect(200);
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: attackerPassword })
+      .expect(401);
+
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: attackerToken, registrationProof: attackerProof })
+      .expect(400);
+  });
+
+  it("rejects mixed attempt credentials and preserves verified accounts", async () => {
+    const userEmail = `${randomUUID()}@example.com`;
+    const first = await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password: "first-password-value" })
+      .expect(202);
+    const firstToken = extractOpaqueToken(email.messages.at(-1)!);
+    const firstProof = responseBody<{ registrationProof: string }>(
+      first,
+    ).registrationProof;
+    const second = await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password: "second-password-value" })
+      .expect(202);
+    const secondToken = extractOpaqueToken(email.messages.at(-1)!);
+    const secondProof = responseBody<{ registrationProof: string }>(
+      second,
+    ).registrationProof;
+
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: firstToken, registrationProof: secondProof })
+      .expect(400);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: secondToken, registrationProof: secondProof })
+      .expect(200);
+    await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password: "overwrite-password-value" })
+      .expect(202);
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: "second-password-value" })
+      .expect(200);
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: "overwrite-password-value" })
+      .expect(401);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: firstToken, registrationProof: firstProof })
+      .expect(400);
   });
 
   it("revokes a session through its refresh credential", async () => {
@@ -237,32 +320,37 @@ describe("identity API with PostgreSQL", () => {
 
   it("invalidates older verification tokens and rejects expired action tokens", async () => {
     const userEmail = `${randomUUID()}@example.com`;
-    await fromClient(request(server).post("/v1/auth/register"))
+    const registration = await fromClient(
+      request(server).post("/v1/auth/register"),
+    )
       .send({
         email: userEmail,
         password: "correct-horse-battery-staple",
       })
       .expect(202);
     const firstToken = extractOpaqueToken(email.messages.at(-1)!);
+    const proof = responseBody<{ registrationProof: string }>(
+      registration,
+    ).registrationProof;
 
     await fromClient(request(server).post("/v1/auth/email/resend-verification"))
-      .send({ email: userEmail })
+      .send({ email: userEmail, registrationProof: proof })
       .expect(202);
     const replacementToken = extractOpaqueToken(email.messages.at(-1)!);
     expect(replacementToken).not.toBe(firstToken);
     await fromClient(request(server).post("/v1/auth/email/verify"))
-      .send({ token: firstToken })
+      .send({ token: firstToken, registrationProof: proof })
       .expect(400);
 
     await dataSource.query(
-      "UPDATE email_verification_tokens SET expires_at = now() - interval '1 minute' WHERE id = $1",
+      "UPDATE registration_attempts SET expires_at = now() - interval '1 minute' WHERE verification_token_id = $1",
       [replacementToken.split(".")[0]],
     );
     await fromClient(request(server).post("/v1/auth/email/verify"))
-      .send({ token: replacementToken })
+      .send({ token: replacementToken, registrationProof: proof })
       .expect(400);
     await fromClient(request(server).post("/v1/auth/email/verify"))
-      .send({ token: "malformed" })
+      .send({ token: "malformed", registrationProof: proof })
       .expect(400);
   });
 
@@ -318,10 +406,10 @@ describe("identity API with PostgreSQL", () => {
 
     expect(responses.map(({ status }) => status)).toEqual([202, 202]);
     const rows = await dataSource.query<{ count: string }[]>(
-      "SELECT count(*) FROM users WHERE email_normalized = $1",
+      "SELECT count(*) FROM registration_attempts WHERE email_normalized = $1",
       [userEmail],
     );
-    expect(rows[0]?.count).toBe("1");
+    expect(rows[0]?.count).toBe("2");
   });
 
   it("requires explicit Google linking and enforces subject ownership", async () => {

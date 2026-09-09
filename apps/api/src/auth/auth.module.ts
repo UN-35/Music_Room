@@ -7,11 +7,11 @@ import { RedisModule } from "../infrastructure/redis/redis.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { AuthController } from "./auth.controller";
 import { AuthSessionEntity } from "./entities/auth-session.entity";
-import { EmailVerificationTokenEntity } from "./entities/email-verification-token.entity";
 import { ExternalIdentityEntity } from "./entities/external-identity.entity";
 import { PasswordCredentialEntity } from "./entities/password-credential.entity";
 import { PasswordResetTokenEntity } from "./entities/password-reset-token.entity";
 import { RefreshTokenEntity } from "./entities/refresh-token.entity";
+import { RegistrationAttemptEntity } from "./entities/registration-attempt.entity";
 import { UserEntity } from "./entities/user.entity";
 import { AccessTokenGuard } from "./guards/access-token.guard";
 import { GOOGLE_IDENTITY_VERIFIER } from "./google/google-identity-verifier";
@@ -29,7 +29,7 @@ const entities = [
   ExternalIdentityEntity,
   AuthSessionEntity,
   RefreshTokenEntity,
-  EmailVerificationTokenEntity,
+  RegistrationAttemptEntity,
   PasswordResetTokenEntity,
 ];
 

@@ -56,9 +56,11 @@ Mailpit receives local SMTP on port `1025`; its browser UI is
 ## Identity development flow
 
 Email/password registration returns a generic response and sends a single-use,
-short-lived verification link. With the API running, open Mailpit, copy the token from
-the message, and paste it into the mobile verification screen. The API also exposes the
-development-friendly link at `GET /v1/auth/email/verify?token=...`.
+short-lived verification token. The app keeps a separate opaque registration proof for
+that attempt in temporary state; both the proof and the email token are required to
+activate the exact attempt. With the API running, open Mailpit, copy the token from the
+message, and paste it into the mobile verification screen. Verification is POST-only;
+there is no state-changing GET shortcut.
 
 Password reset uses the same Mailpit workflow. A successful reset revokes every existing
 session and makes all previous reset tokens unusable. Refresh tokens are opaque, rotated
