@@ -81,18 +81,38 @@ export class AuthService {
       windowSeconds: 3_600,
     });
     const passwordHash = await this.passwords.hash(password);
-    let delivery: { email: string; token: string } | null = null;
+    let delivery: { email: string; token: string } | null;
 
-    try {
-      delivery = await this.dataSource.transaction(async (manager) => {
-        const existing = await manager.getRepository(UserEntity).findOneBy({
-          emailNormalized: normalized,
-        });
+    const persistRegistration = async (): Promise<{
+      email: string;
+      token: string;
+    } | null> =>
+      this.dataSource.transaction(async (manager) => {
+        const existing = await manager
+          .getRepository(UserEntity)
+          .createQueryBuilder("user")
+          .setLock("pessimistic_write")
+          .where("user.email_normalized = :email", { email: normalized })
+          .getOne();
         if (existing) {
           const credential = await manager
             .getRepository(PasswordCredentialEntity)
             .findOneBy({ userId: existing.id });
           if (credential && !existing.emailVerifiedAt) {
+            // The newest unverified attempt owns the pending credential.
+            // Row locking also makes concurrent attempts serialize.
+            credential.passwordHash = passwordHash;
+            credential.passwordChangedAt = new Date();
+            await manager
+              .getRepository(PasswordCredentialEntity)
+              .save(credential);
+            await this.audit.record({
+              actorUserId: existing.id,
+              action: "auth.register",
+              outcome: "credential_replaced",
+              client,
+              manager,
+            });
             return this.createVerificationToken(manager, existing);
           }
           return null;
@@ -126,8 +146,15 @@ export class AuthService {
         });
         return this.createVerificationToken(manager, user);
       });
+
+    try {
+      delivery = await persistRegistration();
     } catch (error: unknown) {
+      // A concurrent insert can win the unique email race. Retry against the
+      // now-existing row so the losing request is handled by the same locked
+      // replacement path instead of leaving an ambiguous credential behind.
       if (!this.isUniqueViolation(error)) throw error;
+      delivery = await persistRegistration();
     }
 
     if (delivery) await this.sendVerificationSafely(delivery);
@@ -520,6 +547,11 @@ export class AuthService {
             providerEmailVerified: verified.emailVerified,
           }),
         );
+      } else if (ownIdentity.subject !== verified.subject) {
+        throw new ConflictException({
+          code: "GOOGLE_IDENTITY_ALREADY_LINKED",
+          message: "A different Google identity is already linked.",
+        });
       }
       await this.audit.record({
         actorUserId: principal.userId,

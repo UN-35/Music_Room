@@ -232,6 +232,60 @@ export class SessionService {
     });
   }
 
+  async logoutByRefresh(
+    rawToken: string,
+    client: ClientMetadata,
+  ): Promise<void> {
+    const tokenId = this.opaqueTokens.parseId(rawToken);
+    if (!tokenId) return;
+
+    await this.dataSource.transaction(async (manager) => {
+      const token = await manager
+        .getRepository(RefreshTokenEntity)
+        .createQueryBuilder("token")
+        .setLock("pessimistic_write")
+        .where("token.id = :tokenId", { tokenId })
+        .getOne();
+      if (
+        !token ||
+        !this.opaqueTokens.matchesRefresh(rawToken, token.tokenHash)
+      ) {
+        return;
+      }
+      const session = await manager
+        .getRepository(AuthSessionEntity)
+        .createQueryBuilder("session")
+        .setLock("pessimistic_write")
+        .where("session.id = :sessionId", { sessionId: token.sessionId })
+        .getOne();
+      if (!session) return;
+      if (token.status === RefreshTokenStatus.Rotated) {
+        await this.revokeSessionRecord(manager, session, "refresh_replay");
+        await this.audit.record({
+          actorUserId: session.userId,
+          action: "auth.refresh_replay",
+          outcome: "denied",
+          client,
+          manager,
+          metadata: { sessionId: session.id },
+        });
+        return;
+      }
+      if (token.status !== RefreshTokenStatus.Active || session.revokedAt) {
+        return;
+      }
+      await this.revokeSessionRecord(manager, session, "logout");
+      await this.audit.record({
+        actorUserId: session.userId,
+        action: "auth.logout",
+        outcome: "success",
+        client,
+        manager,
+        metadata: { sessionId: session.id, via: "refresh" },
+      });
+    });
+  }
+
   async list(userId: string): Promise<SessionDto[]> {
     return this.sessions.find({
       where: { userId },

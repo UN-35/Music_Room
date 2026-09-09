@@ -287,6 +287,27 @@ paths:
         - bearer: []
       summary: Revoke the current session
       tags: *a1
+  /v1/auth/logout/refresh:
+    post:
+      operationId: AuthController_logoutWithRefresh_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutRefreshDto"
+      responses:
+        "204":
+          description: ""
+        "400":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorDto"
+      summary: Revoke a session using its current refresh token
+      tags: *a1
   /v1/auth/sessions:
     get:
       operationId: AuthController_listSessions_v1
@@ -562,6 +583,15 @@ components:
       required:
         - idToken
         - intent
+    LogoutRefreshDto:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+          writeOnly: true
+          maxLength: 512
+      required:
+        - refreshToken
     SessionDto:
       type: object
       properties:

@@ -196,6 +196,45 @@ describe("identity API with PostgreSQL", () => {
       .expect(401);
   });
 
+  it("replaces a pending password instead of activating an earlier attempt", async () => {
+    const userEmail = `${randomUUID()}@example.com`;
+    const attackerPassword = "attacker-password-value";
+    const victimPassword = "victim-password-value";
+    await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password: attackerPassword })
+      .expect(202);
+    const attackerToken = extractOpaqueToken(email.messages.at(-1)!);
+
+    await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password: victimPassword })
+      .expect(202);
+    const victimToken = extractOpaqueToken(email.messages.at(-1)!);
+    expect(victimToken).not.toBe(attackerToken);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: attackerToken })
+      .expect(400);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: victimToken })
+      .expect(200);
+
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: attackerPassword })
+      .expect(401);
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: victimPassword })
+      .expect(200);
+  });
+
+  it("revokes a session through its refresh credential", async () => {
+    const account = await registerVerifyLogin();
+    await fromClient(request(server).post("/v1/auth/logout/refresh"))
+      .send({ refreshToken: account.tokens.refreshToken })
+      .expect(204);
+    await fromClient(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: account.tokens.refreshToken })
+      .expect(401);
+  });
+
   it("invalidates older verification tokens and rejects expired action tokens", async () => {
     const userEmail = `${randomUUID()}@example.com`;
     await fromClient(request(server).post("/v1/auth/register"))
@@ -319,6 +358,26 @@ describe("identity API with PostgreSQL", () => {
       .set("authorization", `Bearer ${second.tokens.accessToken}`)
       .send({ idToken: googleToken, currentPassword: second.password })
       .expect(409);
+    const differentGoogleToken = "google-token-for-different-subject";
+    google.identities.set(differentGoogleToken, {
+      subject: "google-subject-two",
+      email: account.email,
+      emailVerified: true,
+    });
+    await request(server)
+      .post("/v1/auth/google/link")
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .send({
+        idToken: differentGoogleToken,
+        currentPassword: account.password,
+      })
+      .expect(409)
+      .expect((response) =>
+        expect(responseBody<{ code: string }>(response).code).toBe(
+          "GOOGLE_IDENTITY_ALREADY_LINKED",
+        ),
+      );
     await request(server)
       .delete("/v1/auth/google/link")
       .set(clientHeaders)
