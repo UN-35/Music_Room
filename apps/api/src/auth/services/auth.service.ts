@@ -141,7 +141,12 @@ export class AuthService {
     }
 
     if (!delivery) {
-      return { message: GENERIC_EMAIL_MESSAGE, registrationProof: "" };
+      return {
+        message: GENERIC_EMAIL_MESSAGE,
+        registrationProof: this.opaqueTokens.issueAction(
+          this.verificationTtlSeconds,
+        ).raw,
+      };
     }
     await this.sendVerificationSafely(delivery);
     return {
@@ -209,6 +214,16 @@ export class AuthService {
         const now = new Date();
         attempt.consumedAt = now;
         await manager.getRepository(RegistrationAttemptEntity).save(attempt);
+        await manager
+          .getRepository(RegistrationAttemptEntity)
+          .createQueryBuilder()
+          .update()
+          .set({ consumedAt: now })
+          .where(
+            "email_normalized = :email AND id <> :attemptId AND consumed_at IS NULL",
+            { email: attempt.emailNormalized, attemptId: attempt.id },
+          )
+          .execute();
         await this.audit.record({
           actorUserId: user.id,
           action: "auth.email_verify",

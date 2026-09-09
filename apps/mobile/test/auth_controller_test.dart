@@ -6,6 +6,54 @@ import 'package:music_room/src/auth/domain/auth_models.dart';
 import 'support/auth_fakes.dart';
 
 void main() {
+  test('restores pending registration proof after app restart', () async {
+    final storage = MemorySessionStorage()
+      ..registration = const StoredRegistration(
+        email: 'pending@example.com',
+        proof: 'pending-registration-proof',
+        baseUrl: 'http://10.0.2.2:3000',
+      );
+    final controller = AuthController(
+      FakeAuthApi(),
+      storage,
+      FakeGoogleIdentityGateway(),
+    );
+
+    await controller.restore();
+
+    expect(controller.phase, AuthPhase.verificationRequired);
+    expect(controller.pendingEmail, 'pending@example.com');
+    expect(await storage.readRegistration(), isNotNull);
+  });
+
+  test('clears pending registration when cancelled or authenticated', () async {
+    final storage = MemorySessionStorage()
+      ..registration = const StoredRegistration(
+        email: 'pending@example.com',
+        proof: 'pending-registration-proof',
+        baseUrl: 'http://10.0.2.2:3000',
+      );
+    final controller = AuthController(
+      FakeAuthApi(),
+      storage,
+      FakeGoogleIdentityGateway(),
+    );
+
+    await controller.restore();
+    await controller.cancelVerification();
+    expect(storage.registration, isNull);
+
+    await storage.writeRegistration(
+      const StoredRegistration(
+        email: 'pending@example.com',
+        proof: 'pending-registration-proof',
+        baseUrl: 'http://10.0.2.2:3000',
+      ),
+    );
+    await controller.login('listener@example.com', 'password');
+    expect(storage.registration, isNull);
+  });
+
   test('restores a session by rotating the secure refresh token', () async {
     final storage = MemorySessionStorage()
       ..session = const StoredSession(
