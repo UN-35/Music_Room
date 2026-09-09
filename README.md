@@ -108,8 +108,7 @@ allowed only in the Android debug manifest; deployed environments must use HTTPS
 | `make migration-run` | Apply pending TypeORM migrations. |
 | `make migration-generate NAME=Name` | Generate a reviewed schema migration. |
 | `make openapi-generate` | Regenerate `openapi/music-room.yaml`. |
-| `make mobile-api-check` | Verify the generated Dart client matches OpenAPI. |
-| `make mobile-check` | Verify the generated client, format, analyze, and test Flutter. |
+| `make mobile-check` | Verify Dart format, analysis, and Flutter tests. |
 | `make check` | Run every local foundation check. |
 
 Docker execution is intentionally limited to infrastructure. Flutter development runs
@@ -120,7 +119,8 @@ on the host so emulators, devices, and hot reload work normally.
 ```text
 apps/api/                  NestJS modular monolith foundation
 apps/mobile/               Flutter Android application and identity flow
-packages/api-client-dart/  OpenAPI-generated Dart transport/models
+apps/mobile/lib/src/auth/data/auth_api.dart
+                           First-party typed HTTP transport over `http`
 infra/compose.yaml         PostgreSQL, Redis, and Mailpit
 openapi/music-room.yaml    Generated API contract
 scripts/                   Environment and repository checks

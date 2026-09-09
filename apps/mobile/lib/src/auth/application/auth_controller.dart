@@ -124,10 +124,13 @@ class AuthController extends ChangeNotifier {
 
   Future<void> logout() async {
     final accessToken = _accessToken;
+    final storedSession = await _storage.readSession();
     busy = true;
     notifyListeners();
     try {
-      if (accessToken != null) await _api.logout(accessToken);
+      if (accessToken != null && storedSession != null) {
+        await _api.logout(accessToken, storedSession.refreshToken);
+      }
     } on Object {
       // Local credentials are removed even when the backend is unavailable.
     } finally {

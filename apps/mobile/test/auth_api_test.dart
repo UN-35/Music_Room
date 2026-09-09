@@ -18,6 +18,30 @@ class FixedMetadata implements ClientMetadataProvider {
 }
 
 void main() {
+  test(
+    'logout falls back to refresh-backed revocation after access expiry',
+    () async {
+      var calls = 0;
+      final api = HttpAuthApi(
+        Uri.parse('http://localhost:3000'),
+        FixedMetadata(),
+        client: MockClient((request) async {
+          calls += 1;
+          if (calls == 1) return http.Response('{"message":"expired"}', 401);
+          expect(request.url.path, '/v1/auth/logout/refresh');
+          expect(request.body, contains('refresh-secret'));
+          return http.Response('', 204);
+        }),
+      );
+
+      await api.logout(
+        'expired-access',
+        'refresh-secret-token-value-long-enough',
+      );
+      expect(calls, 2);
+    },
+  );
+
   test('login sends client metadata and parses a typed session', () async {
     final client = MockClient((request) async {
       expect(request.url, Uri.parse('http://localhost:3000/v1/auth/login'));

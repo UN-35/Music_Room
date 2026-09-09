@@ -22,7 +22,7 @@ The primary design rules are:
 | Concern | Choice | Defensible reason |
 |---|---|---|
 | Mobile | Flutter/Dart, Android mandatory | One coherent UI codebase, strong Android tooling, widget/integration testing, and a path to iOS/web after the mandatory gate. |
-| Mobile architecture | Feature-first modules, Riverpod state, generated OpenAPI client, secure token storage | Keeps UI, application state, and transport separable; generated transport prevents API drift. |
+| Mobile architecture | Feature-first modules, Riverpod state, first-party typed HTTP adapter over `http`, secure token storage | Keeps UI, application state, and transport separable without committing generated third-party source. The backend OpenAPI contract remains drift-checked. |
 | Backend | Current Node.js LTS, TypeScript, NestJS modular monolith | Strong validation/OpenAPI/WebSocket support and one language/runtime for the backend, jobs, tests, and tooling. Nest modules provide boundaries without network hops. |
 | HTTP runtime | NestJS default Express adapter | Lowest integration risk and widest Nest middleware compatibility; switch adapters only if load evidence shows HTTP overhead is material. |
 | Persistence | PostgreSQL with TypeORM migrations | Transactions, constraints, row/advisory locks, indexes, JSON where justified, and explicit pessimistic-lock support. |
@@ -346,7 +346,7 @@ the adapter and before every public demonstration.
 
 The Flutter app uses feature directories with four inward layers: presentation,
 application/controller, domain model, and data/API adapter. It does not duplicate
-backend policy. A generated OpenAPI client handles REST models; one real-time gateway
+backend policy. A first-party HTTP adapter handles the small current REST surface; one real-time gateway
 merges versioned events into refetched server state.
 
 Expected navigation covers authentication, profile/privacy, friends, preferences,
@@ -424,7 +424,7 @@ and metadata/content licensing mistakes. Mitigations reduce rather than erase th
 | Domain unit | Visibility/license matrices, friendship, token lifecycle, ranking/tie-break, playlist command validation, grant permissions. |
 | Database integration | Migrations/constraints, transactions, row locks, idempotency, outbox, concurrent vote/proposal/advance/edit cases. |
 | API e2e | Real PostgreSQL/Redis, authentication lifecycle, object authorization, schema/errors, audit metadata, all three workflows. |
-| Contract | Generate OpenAPI and fail CI on drift; validate representative responses; generate/compile Dart client. |
+| Contract | Generate OpenAPI and fail CI on drift; validate representative responses; maintain a first-party typed mobile adapter. |
 | Provider contract | Run the same adapter suite against DemoProvider and a recorded/stub Spotify HTTP boundary; optional live tests are never CI-required. |
 | Real time | Authenticated joins, unauthorized denial, post-commit event, reconnect/gap refetch, duplicate event handling. |
 | Mobile | Dart unit tests, widget state tests, golden tests for stable screens, and Android integration tests against local API. |
@@ -473,7 +473,7 @@ tracked vendor directories. Docker images are pinned deliberately. CI jobs will 
 1. tracked-file/secret scan and dependency lockfile integrity;
 2. backend format, lint, typecheck, unit, database integration, and e2e tests;
 3. migration from an empty PostgreSQL database;
-4. OpenAPI generation/drift and generated Dart client compilation;
+4. OpenAPI generation and drift validation;
 5. Flutter format, analyze, unit/widget tests, and Android debug build;
 6. container build and smoke test.
 
@@ -500,9 +500,7 @@ Music_Room/
 |-- apps/
 |   |-- api/                  # NestJS modular monolith
 |   `-- mobile/               # Flutter application (Android mandatory)
-|-- packages/
-|   |-- api-client-dart/      # OpenAPI-generated Flutter client
-|   `-- config/               # Shared backend lint/TypeScript config only
+|-- packages/                 # Shared backend configuration packages
 |-- openapi/
 |   `-- music-room.yaml       # Generated and drift-checked API contract
 |-- tests/

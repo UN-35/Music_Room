@@ -11,7 +11,7 @@ DART ?= dart
 	backend-typecheck backend-format-check backend-build backend-check \
 	migration-run migration-revert migration-show migration-generate \
 	openapi-generate openapi-check mobile-run mobile-analyze mobile-test \
-	mobile-format-check mobile-api-generate mobile-api-check mobile-check \
+	mobile-format-check mobile-check \
 	repository-check check
 
 help: ## Show available commands.
@@ -84,12 +84,6 @@ openapi-generate: ## Regenerate the committed OpenAPI contract.
 openapi-check: ## Fail when the committed OpenAPI contract is stale.
 	cd apps/api && npm run openapi:check
 
-mobile-api-generate: ## Regenerate the typed Dart client from OpenAPI.
-	@./scripts/mobile-api-client.sh generate
-
-mobile-api-check: ## Fail when the generated Dart client is stale.
-	@./scripts/mobile-api-client.sh check
-
 mobile-run: ## Run Flutter; override with MOBILE_API_BASE_URL=http://host:port.
 	cd apps/mobile && $(FLUTTER) run --dart-define=API_BASE_URL=$(MOBILE_API_BASE_URL)
 
@@ -102,7 +96,7 @@ mobile-test: ## Run Flutter unit and widget tests.
 mobile-format-check: ## Check Dart formatting without modifying files.
 	cd apps/mobile && $(DART) format --output=none --set-exit-if-changed lib test
 
-mobile-check: mobile-api-check mobile-format-check mobile-analyze mobile-test ## Validate the mobile application.
+mobile-check: mobile-format-check mobile-analyze mobile-test ## Validate the mobile application.
 
 repository-check: ## Check tracked-file policy and whitespace.
 	@./scripts/check-repository.sh
