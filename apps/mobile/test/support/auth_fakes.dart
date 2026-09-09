@@ -105,9 +105,12 @@ class FakeAuthApi implements AuthApi {
   }
 
   @override
-  Future<String> register(String email, String password) async {
+  Future<RegistrationResult> register(String email, String password) async {
     registeredEmail = email;
-    return 'Check your email.';
+    return const RegistrationResult(
+      message: 'Check your email.',
+      proof: 'registration-proof-for-test',
+    );
   }
 
   @override
@@ -117,7 +120,7 @@ class FakeAuthApi implements AuthApi {
   }
 
   @override
-  Future<String> resendVerification(String email) async {
+  Future<String> resendVerification(String email, String proof) async {
     return 'If the account can be processed, an email will be sent.';
   }
 
@@ -133,5 +136,6 @@ class FakeAuthApi implements AuthApi {
   ) async => tokens.user;
 
   @override
-  Future<String> verifyEmail(String token) async => 'Email verified.';
+  Future<String> verifyEmail(String token, String proof) async =>
+      'Email verified.';
 }

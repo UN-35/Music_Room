@@ -16,7 +16,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/MessageResponseDto"
+                $ref: "#/components/schemas/RegistrationResponseDto"
         "429":
           description: ""
           content:
@@ -35,7 +35,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TokenDto"
+              $ref: "#/components/schemas/RegistrationVerificationDto"
       responses:
         "200":
           description: ""
@@ -51,30 +51,6 @@ paths:
                 $ref: "#/components/schemas/ApiErrorDto"
       summary: Verify an email with a single-use token
       tags: *a1
-    get:
-      operationId: AuthController_verifyEmailLink_v1
-      parameters:
-        - name: token
-          required: true
-          in: query
-          schema:
-            maxLength: 512
-            type: string
-      responses:
-        "200":
-          description: ""
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MessageResponseDto"
-        "400":
-          description: ""
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorDto"
-      summary: Development-friendly email verification link
-      tags: *a1
   /v1/auth/email/resend-verification:
     post:
       operationId: AuthController_resendVerification_v1
@@ -84,7 +60,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/EmailOnlyDto"
+              $ref: "#/components/schemas/ResendVerificationDto"
       responses:
         "202":
           description: ""
@@ -456,14 +432,18 @@ components:
       required:
         - email
         - password
-    MessageResponseDto:
+    RegistrationResponseDto:
       type: object
       properties:
         message:
           type: string
-          example: If the account can be processed, an email will be sent.
+        registrationProof:
+          type: string
+          readOnly: true
+          description: Temporary proof for this registration attempt
       required:
         - message
+        - registrationProof
     ApiErrorDto:
       type: object
       properties:
@@ -480,24 +460,42 @@ components:
         - statusCode
         - code
         - message
-    TokenDto:
+    RegistrationVerificationDto:
       type: object
       properties:
         token:
           type: string
           writeOnly: true
           maxLength: 512
+        registrationProof:
+          type: string
+          writeOnly: true
+          maxLength: 512
       required:
         - token
-    EmailOnlyDto:
+        - registrationProof
+    MessageResponseDto:
+      type: object
+      properties:
+        message:
+          type: string
+          example: If the account can be processed, an email will be sent.
+      required:
+        - message
+    ResendVerificationDto:
       type: object
       properties:
         email:
           type: string
           example: listener@example.com
           maxLength: 320
+        registrationProof:
+          type: string
+          writeOnly: true
+          maxLength: 512
       required:
         - email
+        - registrationProof
     UserIdentityDto:
       type: object
       properties:
@@ -553,6 +551,15 @@ components:
           maxLength: 512
       required:
         - refreshToken
+    EmailOnlyDto:
+      type: object
+      properties:
+        email:
+          type: string
+          example: listener@example.com
+          maxLength: 320
+      required:
+        - email
     ResetPasswordDto:
       type: object
       properties:

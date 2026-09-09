@@ -8,7 +8,6 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
-  Query,
 } from "@nestjs/common";
 import {
   ApiAcceptedResponse,
@@ -39,12 +38,13 @@ import {
   LogoutRefreshDto,
   MessageResponseDto,
   RefreshDto,
+  RegistrationResponseDto,
+  RegistrationVerificationDto,
+  ResendVerificationDto,
   ResetPasswordDto,
   SessionListDto,
-  TokenDto,
   UnlinkGoogleDto,
   UserIdentityDto,
-  VerificationQueryDto,
 } from "./dto/auth.dto";
 import { CurrentPrincipal, type AuthPrincipal } from "./guards/auth-principal";
 import { Public } from "./guards/public.decorator";
@@ -63,15 +63,13 @@ export class AuthController {
   @Post("register")
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: "Create an email/password account" })
-  @ApiAcceptedResponse({ type: MessageResponseDto })
+  @ApiAcceptedResponse({ type: RegistrationResponseDto })
   @ApiTooManyRequestsResponse({ type: ApiErrorDto })
   async register(
     @Body() input: EmailPasswordDto,
     @ClientMetadataParameter() client: ClientMetadata,
-  ): Promise<MessageResponseDto> {
-    return {
-      message: await this.auth.register(input.email, input.password, client),
-    };
+  ): Promise<RegistrationResponseDto> {
+    return this.auth.register(input.email, input.password, client);
   }
 
   @Public()
@@ -81,22 +79,16 @@ export class AuthController {
   @ApiOkResponse({ type: MessageResponseDto })
   @ApiBadRequestResponse({ type: ApiErrorDto })
   async verifyEmail(
-    @Body() input: TokenDto,
+    @Body() input: RegistrationVerificationDto,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<MessageResponseDto> {
-    return { message: await this.auth.verifyEmail(input.token, client) };
-  }
-
-  @Public()
-  @Get("email/verify")
-  @ApiOperation({ summary: "Development-friendly email verification link" })
-  @ApiOkResponse({ type: MessageResponseDto })
-  @ApiBadRequestResponse({ type: ApiErrorDto })
-  async verifyEmailLink(
-    @Query() input: VerificationQueryDto,
-    @ClientMetadataParameter() client: ClientMetadata,
-  ): Promise<MessageResponseDto> {
-    return { message: await this.auth.verifyEmail(input.token, client) };
+    return {
+      message: await this.auth.verifyEmail(
+        input.token,
+        input.registrationProof,
+        client,
+      ),
+    };
   }
 
   @Public()
@@ -106,11 +98,15 @@ export class AuthController {
   @ApiAcceptedResponse({ type: MessageResponseDto })
   @ApiTooManyRequestsResponse({ type: ApiErrorDto })
   async resendVerification(
-    @Body() input: EmailOnlyDto,
+    @Body() input: ResendVerificationDto,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<MessageResponseDto> {
     return {
-      message: await this.auth.resendVerification(input.email, client),
+      message: await this.auth.resendVerification(
+        input.email,
+        input.registrationProof,
+        client,
+      ),
     };
   }
 

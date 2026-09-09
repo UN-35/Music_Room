@@ -15,12 +15,12 @@ export class AuthEmailService {
   }
 
   async sendVerification(email: string, token: string): Promise<void> {
-    const url = `${this.apiPublicUrl}/v1/auth/email/verify?token=${encodeURIComponent(token)}`;
+    const url = `${this.apiPublicUrl}/v1/auth/email/verify`;
     await this.sender.send({
       to: email,
       subject: "Verify your Music Room email",
-      text: `Verify your Music Room account: ${url}\n\nThis link expires soon and can be used once.`,
-      html: `<p>Verify your Music Room account:</p><p><a href="${url}">Verify email</a></p><p>This link expires soon and can be used once.</p>`,
+      text: `Verify your Music Room account by entering this token in the app:\n${token}\n\nEndpoint: ${url}\nThis token expires soon and can be used once.`,
+      html: `<p>Verify your Music Room account by entering this token in the app:</p><p><code>${token}</code></p><p>Endpoint: ${url}</p><p>This token expires soon and can be used once.</p>`,
     });
   }
 

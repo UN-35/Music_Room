@@ -103,7 +103,7 @@ Identifiers are UUIDs generated server-side. Timestamps are stored as UTC. Mutab
 resources expose an integer `version`. Important conceptual tables are:
 
 - `users`, `password_credentials`, `external_identities`
-- `sessions`, `email_verification_tokens`, `password_reset_tokens`
+- `sessions`, `registration_attempts`, `password_reset_tokens`
 - `user_public_profiles`, `user_friend_profiles`, `user_private_profiles`
 - `friendships`, `music_preferences`
 - `mobile_installations`, `provider_connections`, `playback_devices`

@@ -22,6 +22,31 @@ export class EmailPasswordDto {
   password!: string;
 }
 
+export class RegistrationResponseDto {
+  @ApiProperty()
+  message!: string;
+
+  @ApiProperty({
+    readOnly: true,
+    description: "Temporary proof for this registration attempt",
+  })
+  registrationProof!: string;
+}
+
+export class RegistrationVerificationDto {
+  @ApiProperty({ writeOnly: true, maxLength: TOKEN_MAX_LENGTH })
+  @IsString()
+  @MinLength(40)
+  @MaxLength(TOKEN_MAX_LENGTH)
+  token!: string;
+
+  @ApiProperty({ writeOnly: true, maxLength: TOKEN_MAX_LENGTH })
+  @IsString()
+  @MinLength(40)
+  @MaxLength(TOKEN_MAX_LENGTH)
+  registrationProof!: string;
+}
+
 export class EmailOnlyDto {
   @ApiProperty({ example: "listener@example.com", maxLength: 320 })
   @IsEmail()
@@ -29,16 +54,16 @@ export class EmailOnlyDto {
   email!: string;
 }
 
-export class TokenDto {
+export class ResendVerificationDto extends EmailOnlyDto {
   @ApiProperty({ writeOnly: true, maxLength: TOKEN_MAX_LENGTH })
   @IsString()
   @MinLength(40)
   @MaxLength(TOKEN_MAX_LENGTH)
-  token!: string;
+  registrationProof!: string;
 }
 
-export class VerificationQueryDto {
-  @ApiProperty({ maxLength: TOKEN_MAX_LENGTH })
+export class TokenDto {
+  @ApiProperty({ writeOnly: true, maxLength: TOKEN_MAX_LENGTH })
   @IsString()
   @MinLength(40)
   @MaxLength(TOKEN_MAX_LENGTH)

@@ -23,6 +23,7 @@ class AuthController extends ChangeNotifier {
   String? _errorCode;
   bool busy = false;
   String? _accessToken;
+  String? _registrationProof;
 
   Uri get baseUrl => _api.baseUrl;
 
@@ -48,7 +49,9 @@ class AuthController extends ChangeNotifier {
 
   Future<bool> register(String email, String password) async {
     return _perform(() async {
-      message = await _api.register(email, password);
+      final result = await _api.register(email, password);
+      message = result.message;
+      _registrationProof = result.proof;
       pendingEmail = email.trim();
       phase = AuthPhase.verificationRequired;
     });
@@ -57,14 +60,19 @@ class AuthController extends ChangeNotifier {
   Future<bool> resendVerification() async {
     final email = pendingEmail;
     if (email == null) return false;
+    final proof = _registrationProof;
+    if (proof == null || proof.isEmpty) return false;
     return _perform(() async {
-      message = await _api.resendVerification(email);
+      message = await _api.resendVerification(email, proof);
     });
   }
 
   Future<bool> verifyEmail(String token) async {
+    final proof = _registrationProof;
+    if (proof == null || proof.isEmpty) return false;
     return _perform(() async {
-      message = await _api.verifyEmail(token);
+      message = await _api.verifyEmail(token, proof);
+      _registrationProof = null;
       phase = AuthPhase.signedOut;
     });
   }
@@ -137,6 +145,7 @@ class AuthController extends ChangeNotifier {
       _accessToken = null;
       user = null;
       pendingEmail = null;
+      _registrationProof = null;
       busy = false;
       phase = AuthPhase.signedOut;
       await _clearSessionSafely();
@@ -169,6 +178,7 @@ class AuthController extends ChangeNotifier {
   void cancelVerification() {
     phase = AuthPhase.signedOut;
     pendingEmail = null;
+    _registrationProof = null;
     error = null;
     _errorCode = null;
     notifyListeners();
