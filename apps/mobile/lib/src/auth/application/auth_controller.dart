@@ -34,14 +34,14 @@ class AuthController extends ChangeNotifier {
       final stored = await _storage.readSession();
       if (stored == null || stored.baseUrl != baseUrl.toString()) {
         if (stored != null) await _storage.clearSession();
-        phase = AuthPhase.signedOut;
+        await _restorePendingOrSignOut();
         return;
       }
       final tokens = await _api.refresh(stored.refreshToken);
       await _acceptTokens(tokens);
     } on Object {
       await _clearSessionSafely();
-      phase = AuthPhase.signedOut;
+      await _restorePendingOrSignOut();
     } finally {
       notifyListeners();
     }
@@ -53,6 +53,13 @@ class AuthController extends ChangeNotifier {
       message = result.message;
       _registrationProof = result.proof;
       pendingEmail = email.trim();
+      await _storage.writeRegistration(
+        StoredRegistration(
+          email: pendingEmail!,
+          proof: result.proof,
+          baseUrl: baseUrl.toString(),
+        ),
+      );
       phase = AuthPhase.verificationRequired;
     });
   }
@@ -73,6 +80,7 @@ class AuthController extends ChangeNotifier {
     return _perform(() async {
       message = await _api.verifyEmail(token, proof);
       _registrationProof = null;
+      await _clearRegistrationSafely();
       phase = AuthPhase.signedOut;
     });
   }
@@ -99,6 +107,7 @@ class AuthController extends ChangeNotifier {
     return _perform(() async {
       message = await _api.resetPassword(token, newPassword);
       await _clearSessionSafely();
+      await _clearRegistrationSafely();
       _accessToken = null;
       user = null;
       phase = AuthPhase.signedOut;
@@ -149,6 +158,7 @@ class AuthController extends ChangeNotifier {
       busy = false;
       phase = AuthPhase.signedOut;
       await _clearSessionSafely();
+      await _clearRegistrationSafely();
       notifyListeners();
     }
   }
@@ -157,6 +167,7 @@ class AuthController extends ChangeNotifier {
     final parsed = ApiConfig.parseBaseUrl(value);
     if (parsed == baseUrl) return;
     await _clearSessionSafely();
+    await _clearRegistrationSafely();
     _accessToken = null;
     user = null;
     pendingEmail = null;
@@ -175,10 +186,11 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void cancelVerification() {
+  Future<void> cancelVerification() async {
     phase = AuthPhase.signedOut;
     pendingEmail = null;
     _registrationProof = null;
+    await _clearRegistrationSafely();
     error = null;
     _errorCode = null;
     notifyListeners();
@@ -195,6 +207,8 @@ class AuthController extends ChangeNotifier {
     user = tokens.user;
     phase = AuthPhase.authenticated;
     pendingEmail = null;
+    _registrationProof = null;
+    await _clearRegistrationSafely();
   }
 
   Future<void> _clearSessionSafely() async {
@@ -203,6 +217,30 @@ class AuthController extends ChangeNotifier {
     } on Object {
       // Authentication remains fail-closed even if platform storage is unavailable.
     }
+  }
+
+  Future<void> _clearRegistrationSafely() async {
+    try {
+      await _storage.clearRegistration();
+    } on Object {
+      // Authentication remains fail-closed if secure storage is unavailable.
+    }
+  }
+
+  Future<void> _restorePendingOrSignOut() async {
+    try {
+      final pending = await _storage.readRegistration();
+      if (pending != null && pending.baseUrl == baseUrl.toString()) {
+        pendingEmail = pending.email;
+        _registrationProof = pending.proof;
+        phase = AuthPhase.verificationRequired;
+        return;
+      }
+      if (pending != null) await _storage.clearRegistration();
+    } on Object {
+      // Ignore unavailable pending state and remain signed out.
+    }
+    phase = AuthPhase.signedOut;
   }
 
   Future<bool> _perform(Future<void> Function() action) async {

@@ -23,6 +23,7 @@ class MemorySessionStorage implements SessionStorage {
   StoredSession? session;
   String installation = 'test-installation-id';
   int clearCount = 0;
+  StoredRegistration? registration;
 
   @override
   Future<void> clearSession() async {
@@ -38,6 +39,16 @@ class MemorySessionStorage implements SessionStorage {
 
   @override
   Future<void> writeSession(StoredSession value) async => session = value;
+
+  @override
+  Future<StoredRegistration?> readRegistration() async => registration;
+
+  @override
+  Future<void> writeRegistration(StoredRegistration value) async =>
+      registration = value;
+
+  @override
+  Future<void> clearRegistration() async => registration = null;
 }
 
 class FakeGoogleIdentityGateway implements GoogleIdentityGateway {

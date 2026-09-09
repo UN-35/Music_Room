@@ -233,6 +233,74 @@ describe("identity API with PostgreSQL", () => {
       .expect(200);
   });
 
+  it("does not enumerate verified accounts in registration responses", async () => {
+    const existing = await registerVerifyLogin();
+    const unknownEmail = `${randomUUID()}@example.com`;
+    const unknown = await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: unknownEmail, password: "unknown-password-value" })
+      .expect(202);
+    const known = await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: existing.email, password: "duplicate-password-value" })
+      .expect(202);
+    const unknownBody = responseBody<{
+      message: string;
+      registrationProof: string;
+    }>(unknown);
+    const knownBody = responseBody<{
+      message: string;
+      registrationProof: string;
+    }>(known);
+    expect(knownBody.message).toBe(unknownBody.message);
+    expect(knownBody.registrationProof).toMatch(
+      /^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/i,
+    );
+    expect(unknownBody.registrationProof).toMatch(
+      /^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/i,
+    );
+    expect(knownBody.registrationProof.length).toBe(
+      unknownBody.registrationProof.length,
+    );
+  });
+
+  it("consumes sibling attempts after one attempt verifies", async () => {
+    const userEmail = `${randomUUID()}@example.com`;
+    const first = await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password: "first-password-value" })
+      .expect(202);
+    const firstToken = extractOpaqueToken(email.messages.at(-1)!);
+    const firstProof = responseBody<{ registrationProof: string }>(
+      first,
+    ).registrationProof;
+    const second = await fromClient(request(server).post("/v1/auth/register"))
+      .send({ email: userEmail, password: "second-password-value" })
+      .expect(202);
+    const secondToken = extractOpaqueToken(email.messages.at(-1)!);
+    const secondProof = responseBody<{ registrationProof: string }>(
+      second,
+    ).registrationProof;
+
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: firstToken, registrationProof: firstProof })
+      .expect(200);
+    const rows = await dataSource.query<{ pending: string }[]>(
+      "SELECT count(*) FILTER (WHERE consumed_at IS NULL)::text AS pending FROM registration_attempts WHERE email_normalized = $1",
+      [userEmail],
+    );
+    expect(rows[0]?.pending).toBe("0");
+    await fromClient(request(server).post("/v1/auth/email/resend-verification"))
+      .send({ email: userEmail, registrationProof: secondProof })
+      .expect(202);
+    await fromClient(request(server).post("/v1/auth/email/verify"))
+      .send({ token: secondToken, registrationProof: secondProof })
+      .expect(400);
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: "first-password-value" })
+      .expect(200);
+    await fromClient(request(server).post("/v1/auth/login"))
+      .send({ email: userEmail, password: "second-password-value" })
+      .expect(401);
+  });
+
   it("keeps independent attempts bound when the attacker registers second", async () => {
     const userEmail = `${randomUUID()}@example.com`;
     const victimPassword = "victim-password-value";

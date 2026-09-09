@@ -8,10 +8,25 @@ class StoredSession {
   final String baseUrl;
 }
 
+class StoredRegistration {
+  const StoredRegistration({
+    required this.email,
+    required this.proof,
+    required this.baseUrl,
+  });
+
+  final String email;
+  final String proof;
+  final String baseUrl;
+}
+
 abstract interface class SessionStorage {
   Future<StoredSession?> readSession();
   Future<void> writeSession(StoredSession session);
   Future<void> clearSession();
+  Future<StoredRegistration?> readRegistration();
+  Future<void> writeRegistration(StoredRegistration registration);
+  Future<void> clearRegistration();
   Future<String> installationId();
 }
 
@@ -22,6 +37,9 @@ class SecureSessionStorage implements SessionStorage {
   static const _refreshTokenKey = 'auth.refresh_token';
   static const _baseUrlKey = 'auth.base_url';
   static const _installationIdKey = 'client.installation_id';
+  static const _registrationEmailKey = 'auth.registration_email';
+  static const _registrationProofKey = 'auth.registration_proof';
+  static const _registrationBaseUrlKey = 'auth.registration_base_url';
 
   final FlutterSecureStorage _storage;
 
@@ -46,6 +64,39 @@ class SecureSessionStorage implements SessionStorage {
     await Future.wait([
       _storage.delete(key: _refreshTokenKey),
       _storage.delete(key: _baseUrlKey),
+    ]);
+  }
+
+  @override
+  Future<StoredRegistration?> readRegistration() async {
+    final values = await Future.wait([
+      _storage.read(key: _registrationEmailKey),
+      _storage.read(key: _registrationProofKey),
+      _storage.read(key: _registrationBaseUrlKey),
+    ]);
+    if (values.any((value) => value == null)) return null;
+    return StoredRegistration(
+      email: values[0]!,
+      proof: values[1]!,
+      baseUrl: values[2]!,
+    );
+  }
+
+  @override
+  Future<void> writeRegistration(StoredRegistration registration) async {
+    await Future.wait([
+      _storage.write(key: _registrationEmailKey, value: registration.email),
+      _storage.write(key: _registrationProofKey, value: registration.proof),
+      _storage.write(key: _registrationBaseUrlKey, value: registration.baseUrl),
+    ]);
+  }
+
+  @override
+  Future<void> clearRegistration() async {
+    await Future.wait([
+      _storage.delete(key: _registrationEmailKey),
+      _storage.delete(key: _registrationProofKey),
+      _storage.delete(key: _registrationBaseUrlKey),
     ]);
   }
 
