@@ -14,8 +14,6 @@ dependencies:
   flutter_secure_storage: 10.0.0
   google_sign_in: ^7.2.0
   http: ^1.0.0
-  music_room_api:
-    path: ../../packages/api-client-dart
   package_info_plus: ^10.2.1
   uuid: ^4.6.0
 

@@ -130,8 +130,6 @@ jobs:
           cache: true
       - name: Install locked dependencies
         run: make mobile-install
-      - name: Verify generated Dart API client
-        run: make mobile-api-check
       - name: Format, analyze, and test
         working-directory: apps/mobile
         run: |

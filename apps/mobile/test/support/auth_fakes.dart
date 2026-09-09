@@ -93,7 +93,8 @@ class FakeAuthApi implements AuthApi {
   }
 
   @override
-  Future<void> logout(String accessToken) async => logoutCount += 1;
+  Future<void> logout(String accessToken, String refreshToken) async =>
+      logoutCount += 1;
 
   @override
   Future<AuthTokens> refresh(String refreshToken) async {

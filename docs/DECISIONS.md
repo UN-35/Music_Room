@@ -181,3 +181,20 @@ model is proven.
 
 **Consequences:** Bonus ideas remain documented but unimplemented. The team prioritizes
 defects, evidence, and explainability over feature count.
+
+## ADR-013: First-party mobile API transport
+
+**Status:** Accepted, 2026-09-08
+
+**Decision:** Keep `openapi/music-room.yaml` and the backend OpenAPI drift check as
+the contract authority, but implement the small Flutter transport and DTO mapping in
+our own source over the existing `http` package. Do not commit an OpenAPI-generated
+Dart client or generator tooling.
+
+**Why:** The 42 subject prohibits committing libraries we did not write. The current
+identity surface is small enough for a typed adapter that is reviewable and testable
+with `MockClient`, without vendoring generated source.
+
+**Consequences:** Backend contract drift remains a CI failure, while mobile mappings
+must be updated deliberately when endpoints change. The adapter contains no authority
+or business policy and never persists access tokens.
