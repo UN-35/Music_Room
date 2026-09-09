@@ -19,6 +19,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
   List<Object?> discovery = <Object?>[];
   List<Object?> friends = <Object?>[];
   List<Object?> incoming = <Object?>[];
+  List<Object?> outgoing = <Object?>[];
+  List<Object?> blocked = <Object?>[];
   String? error;
   late SocialApi api;
 
@@ -42,6 +44,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         api.discovery(),
         api.friends(),
         api.incomingRequests(),
+        api.outgoingRequests(),
+        api.blockedUsers(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -50,6 +54,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         discovery = values[2] as List<Object?>;
         friends = values[3] as List<Object?>;
         incoming = values[4] as List<Object?>;
+        outgoing = values[5] as List<Object?>;
+        blocked = values[6] as List<Object?>;
       });
     } on Object catch (value) {
       if (mounted) setState(() => error = value.toString());
@@ -212,25 +218,46 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
               ),
             Text('Friends', style: Theme.of(context).textTheme.titleLarge),
             if (friends.isEmpty) const Text('No accepted friends yet.'),
-            ...friends.map((item) => _relationshipTile(item, false)),
+            ...friends.map((item) => _relationshipTile(item, 'friend')),
             if (incoming.isNotEmpty)
               Text(
                 'Incoming requests',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-            ...incoming.map((item) => _relationshipTile(item, true)),
+            ...incoming.map((item) => _relationshipTile(item, 'incoming')),
+            if (outgoing.isNotEmpty)
+              Text(
+                'Outgoing requests',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ...outgoing.map((item) => _relationshipTile(item, 'outgoing')),
+            if (blocked.isNotEmpty)
+              Text(
+                'Blocked users',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ...blocked.map((item) => _blockedTile(item)),
             const SizedBox(height: 16),
             Text(
               'My music preferences',
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            Text(
-              preferences.entries
-                  .map(
-                    (entry) =>
-                        '${entry.key}: ${(entry.value as List<Object?>?)?.join(', ') ?? ''}',
-                  )
-                  .join('\n'),
+            ...preferences.entries.map(
+              (entry) => Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('${entry.key}: '),
+                  ...((entry.value as List<Object?>?) ?? <Object?>[]).map(
+                    (value) => InputChip(
+                      label: Text(value as String),
+                      onDeleted: () => _removePreference(
+                        entry.key.substring(0, entry.key.length - 1),
+                        value,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 8),
             FilledButton.icon(
@@ -260,25 +287,111 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     );
   }
 
-  Widget _relationshipTile(Object? item, bool request) {
+  Widget _relationshipTile(Object? item, String state) {
     final row = item as Map<String, Object?>;
     final user = row['user'] as Map<String, Object?>? ?? <String, Object?>{};
     final public =
         user['public'] as Map<String, Object?>? ?? <String, Object?>{};
+    final id = row['otherUserId'] as String?;
+    final action = state == 'incoming'
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Accept friend request',
+                icon: const Icon(Icons.person_add_alt_1),
+                onPressed: id == null
+                    ? null
+                    : () => _relationshipAction(() => api.acceptFriend(id)),
+              ),
+              IconButton(
+                tooltip: 'Reject friend request',
+                icon: const Icon(Icons.person_remove_outlined),
+                onPressed: id == null
+                    ? null
+                    : () => _relationshipAction(() => api.rejectFriend(id)),
+              ),
+            ],
+          )
+        : IconButton(
+            tooltip: state == 'outgoing' ? 'Cancel request' : 'Remove friend',
+            icon: Icon(
+              state == 'outgoing' ? Icons.close : Icons.person_remove_outlined,
+            ),
+            onPressed: id == null
+                ? null
+                : () => _relationshipAction(
+                    state == 'outgoing'
+                        ? () => api.cancelFriend(id)
+                        : () => api.removeFriend(id),
+                  ),
+          );
+    return ListTile(
+      title: Text(public['displayName'] as String? ?? 'Music listener'),
+      onTap: id == null ? null : () => _viewProfile(id),
+      trailing: action,
+    );
+  }
+
+  Widget _blockedTile(Object? item) {
+    final row = item as Map<String, Object?>;
+    final public =
+        row['public'] as Map<String, Object?>? ?? <String, Object?>{};
     final id = row['id'] as String?;
     return ListTile(
       title: Text(public['displayName'] as String? ?? 'Music listener'),
-      trailing: request && id != null
-          ? IconButton(
-              tooltip: 'Accept friend request',
-              icon: const Icon(Icons.person_add_alt_1),
-              onPressed: () async {
-                await api.acceptFriend(id);
-                await _load();
-              },
-            )
-          : null,
+      trailing: IconButton(
+        tooltip: 'Unblock user',
+        icon: const Icon(Icons.lock_open_outlined),
+        onPressed: id == null
+            ? null
+            : () => _relationshipAction(() => api.unblock(id)),
+      ),
     );
+  }
+
+  Future<void> _relationshipAction(Future<void> Function() action) async {
+    try {
+      await action();
+      await _load();
+    } on Object catch (value) {
+      if (mounted) setState(() => error = value.toString());
+    }
+  }
+
+  Future<void> _viewProfile(String id) async {
+    try {
+      final viewed = await api.profile(id);
+      if (!mounted) return;
+      final public = viewed['public'] as Map<String, Object?>? ?? {};
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(public['displayName'] as String? ?? 'Profile'),
+          content: Text(public['bio'] as String? ?? ''),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(context);
+                await _relationshipAction(() => api.block(id));
+              },
+              child: const Text('Block'),
+            ),
+          ],
+        ),
+      );
+    } on Object catch (value) {
+      if (mounted) setState(() => error = value.toString());
+    }
+  }
+
+  Future<void> _removePreference(String kind, String value) async {
+    try {
+      await api.removePreference(kind, value);
+      await _load();
+    } on Object catch (caught) {
+      if (mounted) setState(() => error = caught.toString());
+    }
   }
 
   Future<void> _searchUsers() async {

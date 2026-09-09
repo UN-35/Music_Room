@@ -73,4 +73,25 @@ void main() {
     expect(results, hasLength(1));
     expect((results.single as Map)['id'], 'user-id');
   });
+
+  test('relationship actions use the other user ID contract', () async {
+    final client = MockClient((request) async {
+      expect(request.method, 'POST');
+      expect(
+        request.url,
+        Uri.parse(
+          'http://localhost:3000/v1/friends/requests/other-user-id/accept',
+        ),
+      );
+      return http.Response('', 204);
+    });
+    final api = SocialApi(
+      Uri.parse('http://localhost:3000'),
+      'access-token',
+      FixedMetadata(),
+      client: client,
+    );
+
+    await api.acceptFriend('other-user-id');
+  });
 }

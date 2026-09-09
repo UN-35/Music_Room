@@ -48,3 +48,52 @@ export class UserSearchQueryDto {
   @MaxLength(80)
   q!: string;
 }
+
+export class PublicProfileDto {
+  @ApiProperty() displayName!: string;
+  @ApiProperty() bio!: string;
+}
+
+export class FriendsProfileDto {
+  @ApiProperty() note!: string;
+}
+
+export class PrivateProfileDto {
+  @ApiProperty() note!: string;
+  @ApiProperty() email!: string;
+}
+
+export class ProfileResponseDto {
+  @ApiProperty() id!: string;
+  @ApiProperty({ type: PublicProfileDto }) public!: PublicProfileDto;
+  @ApiPropertyOptional({ type: FriendsProfileDto })
+  friends?: FriendsProfileDto;
+  @ApiPropertyOptional({ type: PrivateProfileDto })
+  private?: PrivateProfileDto;
+}
+
+export class PublicUserSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty({ type: PublicProfileDto }) public!: PublicProfileDto;
+}
+
+export class RelationshipResponseDto {
+  @ApiProperty() relationshipId!: string;
+  @ApiProperty() otherUserId!: string;
+  @ApiProperty({ type: ProfileResponseDto }) user!: ProfileResponseDto;
+  @ApiProperty({ enum: ["pending", "accepted"] })
+  status!: "pending" | "accepted";
+}
+
+export class PreferencesResponseDto {
+  @ApiProperty({ type: [String] }) genres!: string[];
+  @ApiProperty({ type: [String] }) artists!: string[];
+  @ApiProperty({ type: [String] }) tracks!: string[];
+}
+
+export class TasteDiscoveryResponseDto extends PublicUserSummaryDto {
+  @ApiProperty() overlapScore!: number;
+  @ApiProperty() sharedCount!: number;
+}
+
+export class BlockedUserResponseDto extends PublicUserSummaryDto {}

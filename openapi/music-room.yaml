@@ -414,8 +414,13 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileResponseDto"
       security: &a3
         - bearer: []
+      summary: Read my profile
       tags: &a4
         - profiles
         - friends
@@ -432,7 +437,12 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileResponseDto"
       security: *a3
+      summary: Update my profile sections
       tags: *a4
   /v1/users/{id}/profile:
     get:
@@ -446,7 +456,12 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileResponseDto"
       security: *a3
+      summary: Read a privacy-filtered profile
       tags: *a4
   /v1/users/search:
     get:
@@ -462,7 +477,14 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PublicUserSummaryDto"
       security: *a3
+      summary: Search public user summaries
       tags: *a4
   /v1/friends/requests/{id}:
     post:
@@ -477,19 +499,7 @@ paths:
         "204":
           description: ""
       security: *a3
-      tags: *a4
-    delete:
-      operationId: SocialController_cancel_v1
-      parameters:
-        - name: id
-          required: true
-          in: path
-          schema:
-            type: string
-      responses:
-        "204":
-          description: ""
-      security: *a3
+      summary: Send a friend request by other user ID
       tags: *a4
   /v1/friends/requests/{id}/accept:
     post:
@@ -504,6 +514,37 @@ paths:
         "204":
           description: ""
       security: *a3
+      summary: Accept an incoming request by other user ID
+      tags: *a4
+  /v1/friends/requests/{id}/reject:
+    post:
+      operationId: SocialController_reject_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a3
+      summary: Reject an incoming request by other user ID
+      tags: *a4
+  /v1/friends/requests/{id}/cancel:
+    delete:
+      operationId: SocialController_cancel_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a3
+      summary: Cancel an outgoing request by other user ID
       tags: *a4
   /v1/friends/{id}:
     delete:
@@ -518,6 +559,7 @@ paths:
         "204":
           description: ""
       security: *a3
+      summary: Remove an accepted friend by other user ID
       tags: *a4
   /v1/friends:
     get:
@@ -526,6 +568,12 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RelationshipResponseDto"
       security: *a3
       tags: *a4
   /v1/friends/requests/incoming:
@@ -535,6 +583,12 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RelationshipResponseDto"
       security: *a3
       tags: *a4
   /v1/friends/requests/outgoing:
@@ -544,6 +598,12 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RelationshipResponseDto"
       security: *a3
       tags: *a4
   /v1/friends/blocks/{id}:
@@ -559,6 +619,7 @@ paths:
         "204":
           description: ""
       security: *a3
+      summary: Block a user by user ID
       tags: *a4
     delete:
       operationId: SocialController_unblock_v1
@@ -572,6 +633,7 @@ paths:
         "204":
           description: ""
       security: *a3
+      summary: Unblock a user by user ID
       tags: *a4
   /v1/preferences:
     get:
@@ -580,6 +642,10 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreferencesResponseDto"
       security: *a3
       tags: *a4
     post:
@@ -594,7 +660,12 @@ paths:
       responses:
         "201":
           description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreferencesResponseDto"
       security: *a3
+      summary: Add a normalized music preference
       tags: *a4
     delete:
       operationId: SocialController_removePreference_v1
@@ -608,7 +679,12 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreferencesResponseDto"
       security: *a3
+      summary: Remove a music preference
       tags: *a4
   /v1/users/discovery/taste:
     get:
@@ -617,7 +693,29 @@ paths:
       responses:
         "200":
           description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TasteDiscoveryResponseDto"
       security: *a3
+      tags: *a4
+  /v1/friends/blocks:
+    get:
+      operationId: SocialController_blocked_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BlockedUserResponseDto"
+      security: *a3
+      summary: List users I blocked
       tags: *a4
 info:
   title: Music Room API
@@ -933,6 +1031,47 @@ components:
       required:
         - status
         - checks
+    PublicProfileDto:
+      type: object
+      properties:
+        displayName:
+          type: string
+        bio:
+          type: string
+      required:
+        - displayName
+        - bio
+    FriendsProfileDto:
+      type: object
+      properties:
+        note:
+          type: string
+      required:
+        - note
+    PrivateProfileDto:
+      type: object
+      properties:
+        note:
+          type: string
+        email:
+          type: string
+      required:
+        - note
+        - email
+    ProfileResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        public:
+          $ref: "#/components/schemas/PublicProfileDto"
+        friends:
+          $ref: "#/components/schemas/FriendsProfileDto"
+        private:
+          $ref: "#/components/schemas/PrivateProfileDto"
+      required:
+        - id
+        - public
     ProfilePatchDto:
       type: object
       properties:
@@ -948,6 +1087,54 @@ components:
         privateNote:
           type: string
           maxLength: 500
+    PublicUserSummaryDto:
+      type: object
+      properties:
+        id:
+          type: string
+        public:
+          $ref: "#/components/schemas/PublicProfileDto"
+      required:
+        - id
+        - public
+    RelationshipResponseDto:
+      type: object
+      properties:
+        relationshipId:
+          type: string
+        otherUserId:
+          type: string
+        user:
+          $ref: "#/components/schemas/ProfileResponseDto"
+        status:
+          type: string
+          enum:
+            - pending
+            - accepted
+      required:
+        - relationshipId
+        - otherUserId
+        - user
+        - status
+    PreferencesResponseDto:
+      type: object
+      properties:
+        genres:
+          type: array
+          items:
+            type: string
+        artists:
+          type: array
+          items:
+            type: string
+        tracks:
+          type: array
+          items:
+            type: string
+      required:
+        - genres
+        - artists
+        - tracks
     PreferenceDto:
       type: object
       properties:
@@ -963,3 +1150,29 @@ components:
       required:
         - kind
         - value
+    TasteDiscoveryResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        public:
+          $ref: "#/components/schemas/PublicProfileDto"
+        overlapScore:
+          type: number
+        sharedCount:
+          type: number
+      required:
+        - id
+        - public
+        - overlapScore
+        - sharedCount
+    BlockedUserResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        public:
+          $ref: "#/components/schemas/PublicProfileDto"
+      required:
+        - id
+        - public
