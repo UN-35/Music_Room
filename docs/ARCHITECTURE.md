@@ -81,9 +81,11 @@ same codebase. Modules expose application services, not each other's database ta
 | Module | Responsibility |
 |---|---|
 | `auth` | Registration, verification, login, Google exchange/link, access and refresh sessions, password reset. |
-| `users` | Account state, public/friends/private profile sections, privacy filtering. |
+| `users` | Account state and stable identity; profile values live in `profiles` and are filtered by policy. |
 | `friends` | Requests, acceptance, removal/blocking, symmetric accepted relationship checks. |
-| `preferences` | Provider-neutral genre, artist, and track preferences; taste similarity query. |
+| `profiles` | Small public (`display_name`, `bio`), friends (`note`), and private (`note`) sections. |
+| `friendships`, `user_blocks` | One canonical pair row for pending/accepted friendship and directional blocks. |
+| `music_preferences` | Provider-neutral normalized genre, artist, and track values; taste similarity query. |
 | `catalog` | Canonical tracks and provider references; search/resolve through adapters. |
 | `events` | Track Vote events, invitations, visibility, voting policy, proposals, votes, queue advancement. |
 | `playlists` | Collaborative playlists, invitations, visibility, edit policy, revisioned item operations. |
@@ -104,8 +106,7 @@ resources expose an integer `version`. Important conceptual tables are:
 
 - `users`, `password_credentials`, `external_identities`
 - `sessions`, `registration_attempts`, `password_reset_tokens`
-- `user_public_profiles`, `user_friend_profiles`, `user_private_profiles`
-- `friendships`, `music_preferences`
+- `profiles`, `friendships`, `user_blocks`, `music_preferences`
 - `mobile_installations`, `provider_connections`, `playback_devices`
 - `tracks`, `track_provider_refs`
 - `vote_events`, `event_invitations`, `event_candidates`, `event_votes`
@@ -202,14 +203,25 @@ authenticated stranger, and unauthenticated caller.
 | Other authenticated user | Yes | No | No | Public subset only |
 | Unauthenticated | No by default | No | No | No |
 
-The three profile sections have separate DTOs and persistence, avoiding accidental
-serialization of private columns. Friendship is symmetric only in `ACCEPTED` state.
+The three profile sections are separate serialized objects and are omitted entirely
+when unauthorized. The current policy is: owner receives public/friends/private;
+accepted friends receive public/friends; authenticated strangers receive public only;
+blocked users receive not-found; anonymous callers are not accepted by authenticated
+profile routes. Friendship is symmetric only in `ACCEPTED` state. A canonical pair
+constraint and row lock make mutual requests converge to accepted.
 Blocking overrides friendship, invitations, and discovery.
 
-Music preferences use canonical, provider-neutral references: genres, artists, and
-tracks. A provider reference is attached separately so a user without Spotify can
-still store and compare tastes. Taste-based playlist discovery exposes a coarse score,
-not another user's private preference list.
+Music preferences use canonical, provider-neutral text values: genres, artists, and
+tracks. Input is trimmed and case-folded for uniqueness. Taste discovery compares
+`kind:normalized_value` sets; `score = shared_count / max(own_count, other_count)`.
+Each user may keep at most 100 preferences across all three kinds. Results expose only
+a public summary, score, and shared count, never the matched values.
+
+Friendships use one canonical row per unordered pair. A pending request records its
+requester; the recipient may accept or reject, while the requester may cancel. A
+second request in the opposite direction atomically promotes the row to accepted.
+Blocking is directional, removes the canonical friendship row, and prevents further
+requests or discovery in either direction.
 
 ## 9. Service design and concurrency
 

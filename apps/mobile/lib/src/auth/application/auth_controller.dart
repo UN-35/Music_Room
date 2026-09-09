@@ -26,6 +26,7 @@ class AuthController extends ChangeNotifier {
   String? _registrationProof;
 
   Uri get baseUrl => _api.baseUrl;
+  String? get accessToken => _accessToken;
 
   Future<void> restore() async {
     phase = AuthPhase.restoring;

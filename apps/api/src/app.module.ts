@@ -7,6 +7,7 @@ import { ConfigModule } from "./config/config.module";
 import { HealthModule } from "./health/health.module";
 import { DatabaseModule } from "./infrastructure/database/database.module";
 import { RedisModule } from "./infrastructure/redis/redis.module";
+import { SocialModule } from "./social/social.module";
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { RedisModule } from "./infrastructure/redis/redis.module";
     RedisModule,
     AuthModule,
     HealthModule,
+    SocialModule,
   ],
   providers: [{ provide: APP_GUARD, useExisting: AccessTokenGuard }],
 })
