@@ -222,6 +222,9 @@ requester; the recipient may accept or reject, while the requester may cancel. A
 second request in the opposite direction atomically promotes the row to accepted.
 Blocking is directional, removes the canonical friendship row, and prevents further
 requests or discovery in either direction.
+Relationship list payloads use `relationshipId` for the database row and
+`otherUserId` for mutation routes; clients never need to guess which identifier an
+action endpoint expects.
 
 ## 9. Service design and concurrency
 

@@ -648,8 +648,20 @@ describe("identity API with PostgreSQL", () => {
       .post(`/v1/friends/requests/${alice.tokens.user.id}`)
       .set(auth(bob.tokens.accessToken))
       .expect(204);
+    const incoming = await request(server)
+      .get("/v1/friends/requests/incoming")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    const incomingBody = incoming.body as Array<{
+      otherUserId: string;
+      status: string;
+    }>;
+    expect(incomingBody[0]).toMatchObject({
+      otherUserId: bob.tokens.user.id,
+      status: "pending",
+    });
     await request(server)
-      .post(`/v1/friends/requests/${bob.tokens.user.id}/accept`)
+      .post(`/v1/friends/requests/${incomingBody[0]!.otherUserId}/accept`)
       .set(auth(alice.tokens.accessToken))
       .expect(204);
     const friend = await request(server)
@@ -667,6 +679,23 @@ describe("identity API with PostgreSQL", () => {
       .set(auth(alice.tokens.accessToken))
       .expect(200);
     expect(friends.body).toHaveLength(1);
+
+    await request(server)
+      .post(`/v1/friends/requests/${charlie.tokens.user.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(204);
+    await request(server)
+      .delete(`/v1/friends/requests/${charlie.tokens.user.id}/cancel`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(204);
+    await request(server)
+      .post(`/v1/friends/requests/${alice.tokens.user.id}`)
+      .set(auth(charlie.tokens.accessToken))
+      .expect(204);
+    await request(server)
+      .post(`/v1/friends/requests/${charlie.tokens.user.id}/reject`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(204);
 
     for (const value of [" Radiohead ", "rock"]) {
       await request(server)
@@ -715,5 +744,110 @@ describe("identity API with PostgreSQL", () => {
       .post(`/v1/friends/requests/${alice.tokens.user.id}`)
       .set(auth(charlie.tokens.accessToken))
       .expect(409);
+    const blocked = await request(server)
+      .get("/v1/friends/blocks")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    const blockedBody = blocked.body as Array<{ id: string }>;
+    expect(blockedBody[0]!.id).toBe(charlie.tokens.user.id);
+    await request(server)
+      .delete(`/v1/friends/blocks/${charlie.tokens.user.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(204);
+    await request(server)
+      .delete(`/v1/friends/${bob.tokens.user.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(204);
+    await request(server)
+      .get(`/v1/users/${alice.tokens.user.id}/profile`)
+      .expect(401);
+  });
+
+  it("serializes friendship and preference mutations per PostgreSQL user pair", async () => {
+    const alice = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const bob = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const auth = (token: string): Record<string, string> => ({
+      ...clientHeaders,
+      authorization: `Bearer ${token}`,
+    });
+    const [first, second] = await Promise.all([
+      request(server)
+        .post(`/v1/friends/requests/${bob.tokens.user.id}`)
+        .set(auth(alice.tokens.accessToken)),
+      request(server)
+        .post(`/v1/friends/requests/${alice.tokens.user.id}`)
+        .set(auth(bob.tokens.accessToken)),
+    ]);
+    expect([first.status, second.status].every((status) => status < 500)).toBe(
+      true,
+    );
+    const friendship = await request(server)
+      .get("/v1/friends")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    expect(friendship.body).toHaveLength(1);
+    const friendshipBody = friendship.body as Array<{ otherUserId: string }>;
+    expect(friendshipBody[0]!.otherUserId).toBe(bob.tokens.user.id);
+
+    const duplicateAdds = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        request(server)
+          .post("/v1/preferences")
+          .set(auth(alice.tokens.accessToken))
+          .send({
+            kind: "artist",
+            value: index === 0 ? "Radiohead" : " radiohead ",
+          }),
+      ),
+    );
+    expect(duplicateAdds.every((response) => response.status < 500)).toBe(true);
+    const preferences = await request(server)
+      .get("/v1/preferences")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    const preferenceBody = preferences.body as { artists: string[] };
+    expect(preferenceBody.artists).toEqual(["Radiohead"]);
+
+    const carol = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const dave = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const race = await Promise.all([
+      request(server)
+        .post(`/v1/friends/requests/${dave.tokens.user.id}`)
+        .set(auth(carol.tokens.accessToken)),
+      request(server)
+        .post(`/v1/friends/blocks/${carol.tokens.user.id}`)
+        .set(auth(dave.tokens.accessToken)),
+    ]);
+    expect(race.every((response) => response.status < 500)).toBe(true);
+    const postBlockFriends = await request(server)
+      .get("/v1/friends")
+      .set(auth(carol.tokens.accessToken))
+      .expect(200);
+    expect(postBlockFriends.body).toHaveLength(0);
+    await request(server)
+      .delete(`/v1/friends/blocks/${carol.tokens.user.id}`)
+      .set(auth(dave.tokens.accessToken))
+      .expect(204);
+    for (let index = 0; index < 100; index += 1)
+      await request(server)
+        .post("/v1/preferences")
+        .set(auth(bob.tokens.accessToken))
+        .send({ kind: "track", value: `track-${index}` })
+        .expect(201);
+    const limitAdds = await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        request(server)
+          .post("/v1/preferences")
+          .set(auth(bob.tokens.accessToken))
+          .send({ kind: "track", value: `overflow-${index}` }),
+      ),
+    );
+    expect(limitAdds.every((response) => response.status < 500)).toBe(true);
+    const limited = await request(server)
+      .get("/v1/preferences")
+      .set(auth(bob.tokens.accessToken))
+      .expect(200);
+    const limitedBody = limited.body as { tracks: string[] };
+    expect(limitedBody.tracks).toHaveLength(100);
   });
 });

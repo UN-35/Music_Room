@@ -10,7 +10,14 @@ import {
   Post,
   Query,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import {
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiNoContentResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from "@nestjs/swagger";
 import {
   ClientMetadataParameter,
   type ClientMetadata,
@@ -22,6 +29,12 @@ import {
 import {
   ProfilePatchDto,
   PreferenceDto,
+  PreferencesResponseDto,
+  ProfileResponseDto,
+  RelationshipResponseDto,
+  BlockedUserResponseDto,
+  PublicUserSummaryDto,
+  TasteDiscoveryResponseDto,
   UserSearchQueryDto,
 } from "./social.dto";
 import { SocialService } from "./social.service";
@@ -36,11 +49,15 @@ export class SocialController {
   constructor(private readonly social: SocialService) {}
 
   @Get("users/me/profile")
+  @ApiOperation({ summary: "Read my profile" })
+  @ApiOkResponse({ type: ProfileResponseDto })
   me(@CurrentPrincipal() principal: AuthPrincipal): Promise<JsonObject> {
     return this.social.profile(principal.userId, principal.userId);
   }
 
   @Get("users/:id/profile")
+  @ApiOperation({ summary: "Read a privacy-filtered profile" })
+  @ApiOkResponse({ type: ProfileResponseDto })
   other(
     @Param("id") id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
@@ -49,6 +66,8 @@ export class SocialController {
   }
 
   @Patch("users/me/profile")
+  @ApiOperation({ summary: "Update my profile sections" })
+  @ApiOkResponse({ type: ProfileResponseDto })
   update(
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() input: ProfilePatchDto,
@@ -58,6 +77,8 @@ export class SocialController {
   }
 
   @Get("users/search")
+  @ApiOperation({ summary: "Search public user summaries" })
+  @ApiOkResponse({ type: [PublicUserSummaryDto] })
   search(
     @Query() input: UserSearchQueryDto,
     @CurrentPrincipal() principal: AuthPrincipal,
@@ -67,6 +88,8 @@ export class SocialController {
   }
 
   @Post("friends/requests/:id")
+  @ApiOperation({ summary: "Send a friend request by other user ID" })
+  @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   request(
     @Param("id") id: string,
@@ -77,6 +100,8 @@ export class SocialController {
   }
 
   @Post("friends/requests/:id/accept")
+  @ApiOperation({ summary: "Accept an incoming request by other user ID" })
+  @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   accept(
     @Param("id") id: string,
@@ -86,7 +111,21 @@ export class SocialController {
     return this.social.friendAction(principal.userId, id, "accept", client);
   }
 
-  @Delete("friends/requests/:id")
+  @Post("friends/requests/:id/reject")
+  @ApiOperation({ summary: "Reject an incoming request by other user ID" })
+  @ApiNoContentResponse()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  reject(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @ClientMetadataParameter() client: ClientMetadata,
+  ): Promise<void> {
+    return this.social.friendAction(principal.userId, id, "reject", client);
+  }
+
+  @Delete("friends/requests/:id/cancel")
+  @ApiOperation({ summary: "Cancel an outgoing request by other user ID" })
+  @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   cancel(
     @Param("id") id: string,
@@ -97,6 +136,8 @@ export class SocialController {
   }
 
   @Delete("friends/:id")
+  @ApiOperation({ summary: "Remove an accepted friend by other user ID" })
+  @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(
     @Param("id") id: string,
@@ -107,21 +148,26 @@ export class SocialController {
   }
 
   @Get("friends")
+  @ApiOkResponse({ type: [RelationshipResponseDto] })
   friends(@CurrentPrincipal() principal: AuthPrincipal): Promise<JsonObjects> {
     return this.social.relationships(principal.userId, "accepted");
   }
 
   @Get("friends/requests/incoming")
+  @ApiOkResponse({ type: [RelationshipResponseDto] })
   incoming(@CurrentPrincipal() principal: AuthPrincipal): Promise<JsonObjects> {
     return this.social.relationships(principal.userId, "incoming");
   }
 
   @Get("friends/requests/outgoing")
+  @ApiOkResponse({ type: [RelationshipResponseDto] })
   outgoing(@CurrentPrincipal() principal: AuthPrincipal): Promise<JsonObjects> {
     return this.social.relationships(principal.userId, "outgoing");
   }
 
   @Post("friends/blocks/:id")
+  @ApiOperation({ summary: "Block a user by user ID" })
+  @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   block(
     @Param("id") id: string,
@@ -132,6 +178,8 @@ export class SocialController {
   }
 
   @Delete("friends/blocks/:id")
+  @ApiOperation({ summary: "Unblock a user by user ID" })
+  @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   unblock(
     @Param("id") id: string,
@@ -142,6 +190,7 @@ export class SocialController {
   }
 
   @Get("preferences")
+  @ApiOkResponse({ type: PreferencesResponseDto })
   preferences(
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<Record<string, string[]>> {
@@ -149,6 +198,8 @@ export class SocialController {
   }
 
   @Post("preferences")
+  @ApiOperation({ summary: "Add a normalized music preference" })
+  @ApiCreatedResponse({ type: PreferencesResponseDto })
   addPreference(
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() input: PreferenceDto,
@@ -158,6 +209,8 @@ export class SocialController {
   }
 
   @Delete("preferences")
+  @ApiOperation({ summary: "Remove a music preference" })
+  @ApiOkResponse({ type: PreferencesResponseDto })
   removePreference(
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() input: PreferenceDto,
@@ -167,7 +220,15 @@ export class SocialController {
   }
 
   @Get("users/discovery/taste")
+  @ApiOkResponse({ type: [TasteDiscoveryResponseDto] })
   taste(@CurrentPrincipal() principal: AuthPrincipal): Promise<JsonObjects> {
     return this.social.discovery(principal.userId);
+  }
+
+  @Get("friends/blocks")
+  @ApiOperation({ summary: "List users I blocked" })
+  @ApiOkResponse({ type: [BlockedUserResponseDto] })
+  blocked(@CurrentPrincipal() principal: AuthPrincipal): Promise<JsonObjects> {
+    return this.social.blockedUsers(principal.userId);
   }
 }

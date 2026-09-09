@@ -101,8 +101,10 @@ export class SocialService {
     const rows = await this.users
       .createQueryBuilder("u")
       .leftJoin(ProfileEntity, "p", "p.user_id = u.id")
-      .where("LOWER(COALESCE(p.public_display_name, '')) LIKE :term", { term })
-      .orWhere("LOWER(COALESCE(p.public_bio, '')) LIKE :term", { term })
+      .where(
+        "(LOWER(COALESCE(p.public_display_name, '')) LIKE :term OR LOWER(COALESCE(p.public_bio, '')) LIKE :term)",
+        { term },
+      )
       .andWhere("u.id <> :viewerId", { viewerId })
       .take(50)
       .getMany();
@@ -141,6 +143,7 @@ export class SocialService {
           code: "USER_NOT_FOUND",
           message: "User not found.",
         });
+      await this.lockUsers(manager, userId, targetId);
       if (
         await manager.getRepository(BlockEntity).exists({
           where: [
@@ -246,7 +249,8 @@ export class SocialService {
           );
     return Promise.all(
       filtered.map(async (row) => ({
-        id: row.id,
+        relationshipId: row.id,
+        otherUserId: row.userAId === userId ? row.userBId : row.userAId,
         user: await this.profile(
           row.userAId === userId ? row.userBId : row.userAId,
           userId,
@@ -273,6 +277,7 @@ export class SocialService {
           code: "USER_NOT_FOUND",
           message: "User not found.",
         });
+      await this.lockUsers(manager, userId, targetId);
       const blockRepo = manager.getRepository(BlockEntity);
       if (blocked) {
         if (
@@ -310,41 +315,45 @@ export class SocialService {
     client: ClientMetadata,
   ): Promise<Record<string, string[]>> {
     const normalized = input.value.trim().toLocaleLowerCase();
-    const repo = this.preferences;
-    if (add) {
-      const exists = await repo.existsBy({
-        userId,
-        kind: input.kind,
-        normalizedValue: normalized,
-      });
-      if (!exists && (await repo.countBy({ userId })) >= 100)
-        throw new ConflictException({
-          code: "PREFERENCE_LIMIT",
-          message: "Preference limit reached.",
+    return this.dataSource.transaction(async (manager) => {
+      await this.lockUsers(manager, userId);
+      const repo = manager.getRepository(PreferenceEntity);
+      if (add) {
+        const exists = await repo.existsBy({
+          userId,
+          kind: input.kind,
+          normalizedValue: normalized,
         });
-      if (!exists)
-        await repo.save(
-          repo.create({
-            userId,
-            kind: input.kind,
-            value: input.value.trim(),
-            normalizedValue: normalized,
-          }),
-        );
-    } else
-      await repo.delete({
-        userId,
-        kind: input.kind,
-        normalizedValue: normalized,
+        if (!exists && (await repo.countBy({ userId })) >= 100)
+          throw new ConflictException({
+            code: "PREFERENCE_LIMIT",
+            message: "Preference limit reached.",
+          });
+        if (!exists)
+          await repo.save(
+            repo.create({
+              userId,
+              kind: input.kind,
+              value: input.value.trim(),
+              normalizedValue: normalized,
+            }),
+          );
+      } else
+        await repo.delete({
+          userId,
+          kind: input.kind,
+          normalizedValue: normalized,
+        });
+      await this.audit.record({
+        actorUserId: userId,
+        action: `preference.${add ? "add" : "remove"}`,
+        outcome: "success",
+        client,
+        metadata: { kind: input.kind },
+        manager,
       });
-    await this.audit.record({
-      actorUserId: userId,
-      action: `preference.${add ? "add" : "remove"}`,
-      outcome: "success",
-      client,
-      metadata: { kind: input.kind },
+      return this.group(await repo.findBy({ userId }));
     });
-    return this.listPreferences(userId);
   }
 
   async discovery(userId: string): Promise<Record<string, unknown>[]> {
@@ -380,8 +389,36 @@ export class SocialService {
     );
   }
 
+  async blockedUsers(userId: string): Promise<Record<string, unknown>[]> {
+    const rows = await this.blocks.findBy({ blockerId: userId });
+    return Promise.all(
+      rows.map(async (row) => {
+        const profile = await this.profileRow(row.blockedId);
+        return {
+          id: row.blockedId,
+          public: {
+            displayName: profile.publicDisplayName,
+            bio: profile.publicBio,
+          },
+        };
+      }),
+    );
+  }
+
   private pair(a: string, b: string): { a: string; b: string } {
     return a < b ? { a, b } : { a: b, b: a };
+  }
+  private async lockUsers(
+    manager: import("typeorm").EntityManager,
+    ...userIds: string[]
+  ): Promise<void> {
+    const repository = manager.getRepository(UserEntity);
+    for (const id of [...new Set(userIds)].sort())
+      await repository
+        .createQueryBuilder("u")
+        .setLock("pessimistic_write")
+        .where("u.id = :id", { id })
+        .getOneOrFail();
   }
   private async profileRow(userId: string): Promise<ProfileEntity> {
     let row = await this.profiles.findOneBy({ userId });

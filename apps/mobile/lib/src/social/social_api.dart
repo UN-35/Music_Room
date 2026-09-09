@@ -36,6 +36,7 @@ class SocialApi {
       _list('GET', '/v1/friends/requests/incoming');
   Future<List<Object?>> outgoingRequests() =>
       _list('GET', '/v1/friends/requests/outgoing');
+  Future<List<Object?>> blockedUsers() => _list('GET', '/v1/friends/blocks');
   Future<List<Object?>> searchUsers(String query) =>
       _list('GET', '/v1/users/search?q=${Uri.encodeQueryComponent(query)}');
   Future<void> requestFriend(String id) =>
@@ -43,9 +44,9 @@ class SocialApi {
   Future<void> acceptFriend(String id) =>
       _empty('POST', '/v1/friends/requests/$id/accept');
   Future<void> rejectFriend(String id) =>
-      _empty('DELETE', '/v1/friends/requests/$id');
+      _empty('POST', '/v1/friends/requests/$id/reject');
   Future<void> cancelFriend(String id) =>
-      _empty('DELETE', '/v1/friends/requests/$id');
+      _empty('DELETE', '/v1/friends/requests/$id/cancel');
   Future<void> removeFriend(String id) => _empty('DELETE', '/v1/friends/$id');
   Future<void> block(String id) => _empty('POST', '/v1/friends/blocks/$id');
   Future<void> unblock(String id) => _empty('DELETE', '/v1/friends/blocks/$id');
