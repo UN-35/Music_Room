@@ -76,8 +76,8 @@ responses exactly match the privacy matrix; all fields update from mobile; prefe
 remain provider-neutral; blocked users gain no access through invitations.
 
 **Tests required:** Authorization matrix unit and API tests, horizontal-access e2e,
-serialization leak test, friendship transition tests, preference query tests, and mobile
-widget/integration tests.
+serialization leak test, friendship transition and race tests, preference normalization
+and limit tests, deterministic overlap tests, and mobile widget/API adapter tests.
 
 **Dependencies:** Milestone 3.
 

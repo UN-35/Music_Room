@@ -407,6 +407,218 @@ paths:
                 $ref: "#/components/schemas/ReadinessResponseDto"
       summary: Check required infrastructure dependencies
       tags: *a2
+  /v1/users/me/profile:
+    get:
+      operationId: SocialController_me_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+      security: &a3
+        - bearer: []
+      tags: &a4
+        - profiles
+        - friends
+        - preferences
+    patch:
+      operationId: SocialController_update_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfilePatchDto"
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/users/{id}/profile:
+    get:
+      operationId: SocialController_other_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/users/search:
+    get:
+      operationId: SocialController_search_v1
+      parameters:
+        - name: q
+          required: true
+          in: query
+          schema:
+            minLength: 2
+            maxLength: 80
+            type: string
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/friends/requests/{id}:
+    post:
+      operationId: SocialController_request_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a3
+      tags: *a4
+    delete:
+      operationId: SocialController_cancel_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/friends/requests/{id}/accept:
+    post:
+      operationId: SocialController_accept_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/friends/{id}:
+    delete:
+      operationId: SocialController_remove_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/friends:
+    get:
+      operationId: SocialController_friends_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/friends/requests/incoming:
+    get:
+      operationId: SocialController_incoming_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/friends/requests/outgoing:
+    get:
+      operationId: SocialController_outgoing_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/friends/blocks/{id}:
+    post:
+      operationId: SocialController_block_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a3
+      tags: *a4
+    delete:
+      operationId: SocialController_unblock_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/preferences:
+    get:
+      operationId: SocialController_preferences_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
+    post:
+      operationId: SocialController_addPreference_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreferenceDto"
+      responses:
+        "201":
+          description: ""
+      security: *a3
+      tags: *a4
+    delete:
+      operationId: SocialController_removePreference_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreferenceDto"
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
+  /v1/users/discovery/taste:
+    get:
+      operationId: SocialController_taste_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+      security: *a3
+      tags: *a4
 info:
   title: Music Room API
   description: Authoritative HTTP API for Music Room clients and integrations.
@@ -721,3 +933,33 @@ components:
       required:
         - status
         - checks
+    ProfilePatchDto:
+      type: object
+      properties:
+        publicDisplayName:
+          type: string
+          maxLength: 80
+        publicBio:
+          type: string
+          maxLength: 500
+        friendsNote:
+          type: string
+          maxLength: 500
+        privateNote:
+          type: string
+          maxLength: 500
+    PreferenceDto:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+            - genre
+            - artist
+            - track
+        value:
+          type: string
+          maxLength: 160
+      required:
+        - kind
+        - value

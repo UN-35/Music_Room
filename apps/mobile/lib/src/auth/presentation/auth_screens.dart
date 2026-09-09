@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/api_config.dart';
 import '../../health/health_client.dart';
+import '../../social/social_screen.dart';
 import '../application/auth_controller.dart';
 import '../application/auth_providers.dart';
 import '../domain/auth_models.dart';
@@ -418,6 +419,17 @@ class AccountScreen extends ConsumerWidget {
                   : null,
             ),
             const Divider(),
+            OutlinedButton.icon(
+              key: const Key('community-button'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const CommunityScreen(),
+                ),
+              ),
+              icon: const Icon(Icons.people_outline),
+              label: const Text('Profiles and preferences'),
+            ),
+            const SizedBox(height: 12),
             OutlinedButton.icon(
               key: const Key('logout-button'),
               onPressed: auth.busy ? null : auth.logout,

@@ -604,4 +604,116 @@ describe("identity API with PostgreSQL", () => {
     expect(auditPayload).not.toContain(password);
     expect(auditPayload).not.toContain(userEmail);
   });
+
+  it("enforces profile privacy, friendship transitions, blocking, and taste discovery", async () => {
+    const alice = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const bob = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const charlie = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const auth = (token: string): Record<string, string> => ({
+      ...clientHeaders,
+      authorization: `Bearer ${token}`,
+    });
+
+    await request(server)
+      .patch("/v1/users/me/profile")
+      .set(auth(alice.tokens.accessToken))
+      .send({
+        publicDisplayName: "Alice",
+        publicBio: "Public bio",
+        friendsNote: "Friends only",
+        privateNote: "Private note",
+      })
+      .expect(200);
+    const owner = await request(server)
+      .get("/v1/users/me/profile")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    const ownerBody = owner.body as { private?: unknown };
+    expect(ownerBody.private).toEqual({
+      note: "Private note",
+      email: alice.email,
+    });
+    const stranger = await request(server)
+      .get(`/v1/users/${alice.tokens.user.id}/profile`)
+      .set(auth(charlie.tokens.accessToken))
+      .expect(200);
+    expect(stranger.body).toEqual({
+      id: alice.tokens.user.id,
+      public: { displayName: "Alice", bio: "Public bio" },
+    });
+    expect(JSON.stringify(stranger.body)).not.toContain("Friends only");
+    expect(JSON.stringify(stranger.body)).not.toContain("Private note");
+
+    await request(server)
+      .post(`/v1/friends/requests/${alice.tokens.user.id}`)
+      .set(auth(bob.tokens.accessToken))
+      .expect(204);
+    await request(server)
+      .post(`/v1/friends/requests/${bob.tokens.user.id}/accept`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(204);
+    const friend = await request(server)
+      .get(`/v1/users/${alice.tokens.user.id}/profile`)
+      .set(auth(bob.tokens.accessToken))
+      .expect(200);
+    const friendBody = friend.body as {
+      friends?: unknown;
+      private?: unknown;
+    };
+    expect(friendBody.friends).toEqual({ note: "Friends only" });
+    expect(friendBody.private).toBeUndefined();
+    const friends = await request(server)
+      .get("/v1/friends")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    expect(friends.body).toHaveLength(1);
+
+    for (const value of [" Radiohead ", "rock"]) {
+      await request(server)
+        .post("/v1/preferences")
+        .set(auth(alice.tokens.accessToken))
+        .send({ kind: value === "rock" ? "genre" : "artist", value })
+        .expect(201);
+    }
+    await request(server)
+      .post("/v1/preferences")
+      .set(auth(alice.tokens.accessToken))
+      .send({ kind: "artist", value: "radiohead" })
+      .expect(201);
+    const alicePreferences = await request(server)
+      .get("/v1/preferences")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    const preferenceBody = alicePreferences.body as { artists?: unknown };
+    expect(preferenceBody.artists).toEqual(["Radiohead"]);
+    await request(server)
+      .post("/v1/preferences")
+      .set(auth(bob.tokens.accessToken))
+      .send({ kind: "artist", value: "radiohead" })
+      .expect(201);
+    const discovery = await request(server)
+      .get("/v1/users/discovery/taste")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    const discoveryBody = discovery.body as Array<Record<string, unknown>>;
+    expect(discoveryBody[0]).toMatchObject({
+      id: bob.tokens.user.id,
+      sharedCount: 1,
+      overlapScore: 0.5,
+    });
+    expect(JSON.stringify(discoveryBody[0])).not.toContain("Radiohead");
+
+    await request(server)
+      .post(`/v1/friends/blocks/${charlie.tokens.user.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(204);
+    await request(server)
+      .get(`/v1/users/${alice.tokens.user.id}/profile`)
+      .set(auth(charlie.tokens.accessToken))
+      .expect(404);
+    await request(server)
+      .post(`/v1/friends/requests/${alice.tokens.user.id}`)
+      .set(auth(charlie.tokens.accessToken))
+      .expect(409);
+  });
 });
