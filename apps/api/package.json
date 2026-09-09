@@ -2,6 +2,9 @@
   "name": "@music-room/api",
   "version": "0.1.0",
   "private": true,
+  "overrides": {
+    "multer": "2.3.0"
+  },
   "description": "Authoritative backend for Music Room",
   "license": "UNLICENSED",
   "engines": {

@@ -36,6 +36,7 @@ import {
   EmailPasswordDto,
   GoogleAuthDto,
   LinkGoogleDto,
+  LogoutRefreshDto,
   MessageResponseDto,
   RefreshDto,
   ResetPasswordDto,
@@ -214,6 +215,19 @@ export class AuthController {
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {
     await this.sessions.logout(principal, client);
+  }
+
+  @Public()
+  @Post("logout/refresh")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Revoke a session using its current refresh token" })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({ type: ApiErrorDto })
+  async logoutWithRefresh(
+    @Body() input: LogoutRefreshDto,
+    @ClientMetadataParameter() client: ClientMetadata,
+  ): Promise<void> {
+    await this.sessions.logoutByRefresh(input.refreshToken, client);
   }
 
   @Get("sessions")

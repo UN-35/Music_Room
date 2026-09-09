@@ -61,6 +61,8 @@ export class RefreshDto {
   refreshToken!: string;
 }
 
+export class LogoutRefreshDto extends RefreshDto {}
+
 export enum GoogleAuthIntent {
   SignIn = "sign_in",
   Register = "register",
