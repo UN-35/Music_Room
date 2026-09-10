@@ -1,0 +1,70 @@
+export type ProviderType = "demo" | "spotify";
+export type PlaybackStatus = "playing" | "paused" | "stopped";
+
+export interface ProviderTrack {
+  providerTrackId: string;
+  title: string;
+  artists: string[];
+  durationMs: number | null;
+  explicit: boolean | null;
+}
+
+export interface ProviderDevice {
+  providerDeviceId: string;
+  name: string;
+  type: string;
+  isAvailable: boolean;
+  canPlay: boolean;
+}
+
+export interface ProviderPlaybackState {
+  providerDeviceId: string;
+  status: PlaybackStatus;
+  providerTrackId: string | null;
+  positionMs: number;
+}
+
+export interface ProviderCapabilities {
+  search: boolean;
+  deviceDiscovery: boolean;
+  playback: boolean;
+  pause: boolean;
+  resume: boolean;
+  skip: boolean;
+}
+
+export type ProviderFailureCode =
+  | "unavailable"
+  | "authentication_required"
+  | "rate_limited"
+  | "timeout"
+  | "unsupported"
+  | "device_unavailable";
+
+export class ProviderError extends Error {
+  constructor(
+    readonly code: ProviderFailureCode,
+    message: string,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(message);
+    this.name = "ProviderError";
+  }
+}
+
+export interface MusicProvider {
+  readonly type: ProviderType;
+  readonly capabilities: ProviderCapabilities;
+  searchTracks(query: string): Promise<ProviderTrack[]>;
+  resolveTrack(providerTrackId: string): Promise<ProviderTrack>;
+  listPlaybackDevices(): Promise<ProviderDevice[]>;
+  getPlaybackState(providerDeviceId: string): Promise<ProviderPlaybackState>;
+  playTrack(
+    providerDeviceId: string,
+    providerTrackId: string,
+  ): Promise<ProviderPlaybackState>;
+  pause(providerDeviceId: string): Promise<ProviderPlaybackState>;
+  resume(providerDeviceId: string): Promise<ProviderPlaybackState>;
+  stop(providerDeviceId: string): Promise<ProviderPlaybackState>;
+  next(providerDeviceId: string): Promise<ProviderPlaybackState>;
+}
