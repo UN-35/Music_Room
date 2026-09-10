@@ -310,11 +310,28 @@ PlaybackProvider: listDevices, getState, executeCommand
 PlaylistExportProvider: createExport, applySnapshot
 ```
 
-`DemoMusicProvider` is the mandatory default. It supplies a seeded catalog, simulated
+`DemoProvider` is the mandatory default. It supplies a small original catalog, simulated
 playback devices, deterministic state transitions, controllable failures/latency, and
 no credentials. It makes all three services testable offline from external APIs. Any
 audio later committed for demos must be original or carry a compatible documented
 license; provider metadata alone is sufficient for backend concurrency tests.
+
+The implemented provider module persists canonical artists/tracks, track-artist
+relations, and provider-track mappings. Canonical identity is conservative: normalized
+title, known duration, and sorted normalized artist names must all match before an
+existing canonical track is reused. Mappings enforce unique `(provider,
+provider_track_id)` and are never domain identity.
+
+Provider connections are separate from Google authentication identities. Their sensitive
+token columns are excluded from ordinary queries and are designed for AES-256-GCM
+material using the dedicated `FIELD_ENCRYPTION_KEY`. Mobile installations identify an app
+installation, while playback devices identify a provider-owned player through a
+connection. They have separate tables, API resources, and mobile labels.
+
+The current provider API supports catalog search/resolution, provider connection status,
+installation registration, device synchronization/listing/status, and provider-neutral
+playback commands. Demo sync marks missing devices unavailable rather than deleting them.
+Provider errors map to stable API errors, and known device rows survive failed sync.
 
 `SpotifyMusicProvider` is optional and isolated:
 

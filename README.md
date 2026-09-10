@@ -4,9 +4,10 @@ Music Room is an Android-first, connected, collaborative music application for t
 curriculum. The planned product implements Music Track Vote, Music Playlist Editor, and
 Music Control Delegation.
 
-**Current status:** Milestone 4 provides profiles, privacy filtering, friendships,
-blocking, provider-neutral preferences, and taste discovery. Providers and Music Room
-services remain intentionally unimplemented.
+**Current status:** Milestone 5 provides profiles, privacy filtering, friendships,
+provider-neutral preferences, a credential-free DemoProvider catalog, provider
+connections, mobile-installation registration, playback-device synchronization, and
+simulated playback. Music Room services remain intentionally unimplemented.
 
 ## Foundation stack
 
@@ -116,6 +117,24 @@ allowed only in the Android debug manifest; deployed environments must use HTTPS
 
 Docker execution is intentionally limited to infrastructure. Flutter development runs
 on the host so emulators, devices, and hot reload work normally.
+
+## DemoProvider flow
+
+After signing in on the mobile app, open **Music and devices**. The screen registers the
+current app installation, connects the local DemoProvider, searches its original fixture
+catalog, synchronizes simulated playback devices, and supports play/pause/resume. The
+phone/app installation is shown separately from playback devices; it is never treated as
+a speaker or player.
+
+The DemoProvider is deterministic and credential-free. Its failure modes can be
+controlled in backend tests for unavailable, timeout, rate-limited, authentication, and
+device-unavailable responses. A failed sync preserves the last-known PostgreSQL device
+rows and records the provider-neutral error.
+
+Spotify is intentionally disabled in the mandatory path. Current Spotify Development
+Mode limits, Premium/playback requirements, rate limits, and policy restrictions make it
+unsuitable as a credential-free evaluator dependency. The provider boundary remains
+ready for a separately configured adapter after the official documentation is rechecked.
 
 ## Important structure
 

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/api_config.dart';
 import '../../health/health_client.dart';
+import '../../providers/provider_screen.dart';
 import '../../social/social_screen.dart';
 import '../application/auth_controller.dart';
 import '../application/auth_providers.dart';
@@ -428,6 +429,17 @@ class AccountScreen extends ConsumerWidget {
               ),
               icon: const Icon(Icons.people_outline),
               label: const Text('Profiles and preferences'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('music-devices-button'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const MusicDevicesScreen(),
+                ),
+              ),
+              icon: const Icon(Icons.headphones_outlined),
+              label: const Text('Music and devices'),
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(

@@ -112,7 +112,8 @@ if the chosen provider offers a stronger ordered/idempotent contract.
 **Status:** Accepted, 2026-09-07
 
 **Decision:** Define catalog, playback, and playlist-export capabilities. Ship a
-credential-free deterministic DemoProvider as mandatory; keep Spotify optional.
+credential-free deterministic DemoProvider as mandatory; keep Spotify optional and
+disabled in the mandatory path.
 
 **Why:** As verified on 2026-09-07, Spotify Development Mode permits only five
 allowlisted authenticated users, requires a Premium app owner, has separate quota/rate
@@ -121,8 +122,11 @@ use. Depending on it would make CI and peer evaluation fragile and may conflict 
 the event scenario.
 
 **Consequences:** Provider mappings and eventual export sync require explicit models.
-The demo must be honest about simulated playback and media licensing. Recheck Spotify's
-official policy and API immediately before adapter work or demonstration.
+The demo must be honest about simulated playback and media licensing. Canonical tracks
+and playback devices are Music Room records; provider IDs exist only in adapter mapping,
+connection, and device records. Provider credentials use the dedicated
+`FIELD_ENCRYPTION_KEY` with AES-256-GCM and are never returned to mobile. Recheck
+Spotify's official policy and API immediately before adapter work or demonstration.
 
 ## ADR-009: Google OIDC plus first-party email/password
 
