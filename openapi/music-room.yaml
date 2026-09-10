@@ -717,6 +717,207 @@ paths:
       security: *a3
       summary: List users I blocked
       tags: *a4
+  /v1/catalog/tracks/search:
+    get:
+      operationId: ProvidersController_search_v1
+      parameters:
+        - name: q
+          required: true
+          in: query
+          schema:
+            minLength: 2
+            maxLength: 120
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TrackResponseDto"
+      security: &a5
+        - bearer: []
+      summary: Search the credential-free DemoProvider catalog
+      tags: &a6
+        - catalog
+        - providers
+        - devices
+  /v1/catalog/tracks/{id}:
+    get:
+      operationId: ProvidersController_track_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrackResponseDto"
+      security: *a5
+      summary: Read a canonical track
+      tags: *a6
+  /v1/providers/connections:
+    get:
+      operationId: ProvidersController_connections_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProviderConnectionResponseDto"
+      security: *a5
+      tags: *a6
+    post:
+      operationId: ProvidersController_connect_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderConnectionDto"
+      responses:
+        "201":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderConnectionResponseDto"
+      security: *a5
+      summary: Connect an available music provider
+      tags: *a6
+  /v1/providers/connections/{id}:
+    delete:
+      operationId: ProvidersController_disconnect_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a5
+      tags: *a6
+  /v1/installations/me:
+    post:
+      operationId: ProvidersController_installation_v1
+      parameters: []
+      responses:
+        "201":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstallationResponseDto"
+      security: *a5
+      summary: Register or refresh this mobile installation
+      tags: *a6
+    get:
+      operationId: ProvidersController_installations_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/InstallationResponseDto"
+      security: *a5
+      tags: *a6
+  /v1/providers/connections/{id}/devices/sync:
+    post:
+      operationId: ProvidersController_sync_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PlaybackDeviceResponseDto"
+      security: *a5
+      summary: Synchronize provider playback devices
+      tags: *a6
+  /v1/playback-devices:
+    get:
+      operationId: ProvidersController_devices_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PlaybackDeviceResponseDto"
+      security: *a5
+      tags: *a6
+  /v1/playback-devices/{id}:
+    get:
+      operationId: ProvidersController_device_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaybackDeviceResponseDto"
+      security: *a5
+      tags: *a6
+  /v1/playback-devices/{id}/commands:
+    post:
+      operationId: ProvidersController_command_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaybackCommandDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaybackDeviceResponseDto"
+      security: *a5
+      summary: Control a provider-neutral playback device
+      tags: *a6
 info:
   title: Music Room API
   description: Authoritative HTTP API for Music Room clients and integrations.
@@ -1176,3 +1377,131 @@ components:
       required:
         - id
         - public
+    TrackResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        artists:
+          type: array
+          items:
+            type: string
+        durationMs:
+          type: number
+        explicit:
+          type: boolean
+        provider:
+          type: string
+        providerTrackId:
+          type: object
+      required:
+        - id
+        - title
+        - artists
+        - provider
+    ProviderConnectionResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        provider:
+          type: string
+        status:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+        providerSubject:
+          type: string
+      required:
+        - id
+        - provider
+        - status
+        - scopes
+    ProviderConnectionDto:
+      type: object
+      properties:
+        provider:
+          type: string
+          enum:
+            - demo
+            - spotify
+      required:
+        - provider
+    InstallationResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        installationId:
+          type: string
+        platform:
+          type: string
+        appVersion:
+          type: string
+        deviceDescription:
+          type: string
+        active:
+          type: boolean
+        lastSeenAt:
+          type: string
+      required:
+        - id
+        - installationId
+        - platform
+        - appVersion
+        - deviceDescription
+        - active
+        - lastSeenAt
+    PlaybackDeviceResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        provider:
+          type: string
+        displayName:
+          type: string
+        providerDeviceId:
+          type: string
+        deviceType:
+          type: string
+        isAvailable:
+          type: boolean
+        canPlay:
+          type: boolean
+        lastSyncError:
+          type: string
+        playbackStatus:
+          type: string
+        canonicalTrackId:
+          type: string
+        positionMs:
+          type: number
+      required:
+        - id
+        - provider
+        - displayName
+        - providerDeviceId
+        - deviceType
+        - isAvailable
+        - canPlay
+        - positionMs
+    PlaybackCommandDto:
+      type: object
+      properties:
+        action:
+          type: string
+          enum:
+            - play
+            - pause
+            - resume
+            - stop
+            - next
+        trackId:
+          type: string
+      required:
+        - action

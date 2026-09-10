@@ -22,6 +22,7 @@ import {
   type EmailMessage,
   type EmailSender,
 } from "../../src/notifications/email-sender";
+import { DemoProvider } from "../../src/providers/demo.provider";
 
 class CapturingEmailSender implements EmailSender {
   messages: EmailMessage[] = [];
@@ -861,5 +862,93 @@ describe("identity API with PostgreSQL", () => {
       .expect(200);
     const limitedBody = limited.body as { tracks: string[] };
     expect(limitedBody.tracks).toHaveLength(100);
+  });
+
+  it("provides an authoritative DemoProvider catalog, installation, and device flow", async () => {
+    const alice = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const auth = (token: string): Record<string, string> => ({
+      ...clientHeaders,
+      authorization: `Bearer ${token}`,
+    });
+    const installation = await request(server)
+      .post("/v1/installations/me")
+      .set(auth(alice.tokens.accessToken))
+      .expect(201);
+    const installationBody = installation.body as { installationId: string };
+    await request(server)
+      .post("/v1/installations/me")
+      .set(auth(alice.tokens.accessToken))
+      .expect(201);
+    const installations = await request(server)
+      .get("/v1/installations/me")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    expect(installations.body).toHaveLength(1);
+    expect(installationBody.installationId).toBe("integration-installation");
+
+    const connection = await request(server)
+      .post("/v1/providers/connections")
+      .set(auth(alice.tokens.accessToken))
+      .send({ provider: "demo" })
+      .expect(201);
+    const connectionBody = connection.body as { id: string };
+    const search = await request(server)
+      .get("/v1/catalog/tracks/search?q=blue")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    expect(search.body).toHaveLength(1);
+    const searchBody = search.body as Array<{
+      id: string;
+      providerTrackId: string;
+    }>;
+    const track = searchBody[0]!;
+    expect(track.providerTrackId).toBe("demo-track-blue-hour");
+    await request(server)
+      .get(`/v1/catalog/tracks/${track.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+
+    const synced = await request(server)
+      .post(`/v1/providers/connections/${connectionBody.id}/devices/sync`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    expect(synced.body).toHaveLength(2);
+    const syncedBody = synced.body as Array<{
+      id: string;
+      providerDeviceId: string;
+    }>;
+    const device = syncedBody[0]!;
+    expect(device.providerDeviceId).toMatch(/^demo-device-/);
+    const played = await request(server)
+      .post(`/v1/playback-devices/${device.id}/commands`)
+      .set(auth(alice.tokens.accessToken))
+      .send({ action: "play", trackId: track.id })
+      .expect(200);
+    const playedBody = played.body as { playbackStatus: string };
+    expect(playedBody.playbackStatus).toBe("playing");
+    await request(server)
+      .post(`/v1/playback-devices/${device.id}/commands`)
+      .set(auth(alice.tokens.accessToken))
+      .send({ action: "pause" })
+      .expect(200);
+    const state = await request(server)
+      .get(`/v1/playback-devices/${device.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    const stateBody = state.body as { playbackStatus: string };
+    expect(stateBody.playbackStatus).toBe("paused");
+
+    const demo = app.get(DemoProvider);
+    demo.setFailure("timeout");
+    await request(server)
+      .post(`/v1/providers/connections/${connectionBody.id}/devices/sync`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(503);
+    demo.setFailure(null);
+    const preserved = await request(server)
+      .get("/v1/playback-devices")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    expect(preserved.body as unknown[]).toHaveLength(2);
   });
 });
