@@ -2,21 +2,30 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../auth/data/authenticated_http_client.dart';
 import '../auth/data/client_metadata.dart';
 import '../auth/domain/auth_models.dart';
 
 class SocialApi {
   SocialApi(
     this.baseUrl,
-    this.accessToken,
     this.metadata, {
+    required AccessTokenReader accessToken,
+    required SessionRefresh refreshSession,
+    required SessionInvalidator invalidateSession,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  }) : _client = AuthenticatedHttpClient(
+         baseUrl,
+         accessToken,
+         metadata,
+         refreshSession: refreshSession,
+         invalidateSession: invalidateSession,
+         client: client,
+       );
 
   Uri baseUrl;
-  final String accessToken;
   final ClientMetadataProvider metadata;
-  final http.Client _client;
+  final AuthenticatedHttpClient _client;
 
   Future<Map<String, Object?>> myProfile() =>
       _json('GET', '/v1/users/me/profile');
@@ -88,15 +97,8 @@ class SocialApi {
     Map<String, String>? body,
   }) async {
     try {
-      final headers = await metadata.headers();
-      headers['Authorization'] = 'Bearer $accessToken';
-      final request = http.Request(method, baseUrl.resolve(path));
-      request.headers.addAll(headers);
-      if (body != null) request.body = jsonEncode(body);
-      final response = await _client
-          .send(request)
-          .timeout(const Duration(seconds: 10));
-      final text = await response.stream.bytesToString();
+      final response = await _client.request(method, path, body: body);
+      final text = response.body;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final decoded = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
         final json = decoded is Map<String, dynamic>

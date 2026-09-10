@@ -761,6 +761,18 @@ describe("identity API with PostgreSQL", () => {
     await request(server)
       .get(`/v1/users/${alice.tokens.user.id}/profile`)
       .expect(401);
+    await request(server)
+      .get("/v1/users/not-a-uuid/profile")
+      .set(auth(alice.tokens.accessToken))
+      .expect(400);
+    await request(server)
+      .post("/v1/friends/requests/not-a-uuid")
+      .set(auth(alice.tokens.accessToken))
+      .expect(400);
+    await request(server)
+      .post("/v1/friends/blocks/not-a-uuid")
+      .set(auth(alice.tokens.accessToken))
+      .expect(400);
   });
 
   it("serializes friendship and preference mutations per PostgreSQL user pair", async () => {
