@@ -24,22 +24,35 @@ class AuthController extends ChangeNotifier {
   bool busy = false;
   String? _accessToken;
   String? _registrationProof;
+  Future<AuthTokens>? _refreshing;
 
   Uri get baseUrl => _api.baseUrl;
   String? get accessToken => _accessToken;
 
   Future<AuthTokens> refreshForAuthenticatedRequest() async {
-    final stored = await _storage.readSession();
-    if (stored == null || stored.baseUrl != baseUrl.toString()) {
-      throw const ApiFailure(
-        code: 'SESSION_UNAVAILABLE',
-        message: 'Your session has expired.',
-        statusCode: 401,
-      );
+    final existing = _refreshing;
+    if (existing != null) return existing;
+    final future = _refreshSessionOnce();
+    _refreshing = future;
+    return future;
+  }
+
+  Future<AuthTokens> _refreshSessionOnce() async {
+    try {
+      final stored = await _storage.readSession();
+      if (stored == null || stored.baseUrl != baseUrl.toString()) {
+        throw const ApiFailure(
+          code: 'SESSION_UNAVAILABLE',
+          message: 'Your session has expired.',
+          statusCode: 401,
+        );
+      }
+      final tokens = await _api.refresh(stored.refreshToken);
+      await _acceptTokens(tokens);
+      return tokens;
+    } finally {
+      _refreshing = null;
     }
-    final tokens = await _api.refresh(stored.refreshToken);
-    await _acceptTokens(tokens);
-    return tokens;
   }
 
   Future<void> invalidateFromTransport() async {

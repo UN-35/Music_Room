@@ -67,6 +67,20 @@ void main() {
     var currentAccess = 'expired-access';
     var refreshCount = 0;
     final gate = Completer<AuthTokens>();
+    Future<AuthTokens>? inFlight;
+    Future<AuthTokens> refresh() {
+      final existing = inFlight;
+      if (existing != null) return existing;
+      final future = gate.future.then((result) {
+        currentAccess = result.accessToken;
+        return result;
+      });
+      inFlight = future;
+      future.whenComplete(() => inFlight = null);
+      refreshCount++;
+      return future;
+    }
+
     final client = MockClient((request) async {
       if (request.headers['authorization'] == 'Bearer expired-access') {
         return http.Response('', 401);
@@ -77,12 +91,7 @@ void main() {
       Uri.parse('http://localhost:3000'),
       () => currentAccess,
       TestMetadata(),
-      refreshSession: () async {
-        refreshCount++;
-        final result = await gate.future;
-        currentAccess = result.accessToken;
-        return result;
-      },
+      refreshSession: refresh,
       invalidateSession: () async {},
       client: client,
     );
@@ -99,6 +108,115 @@ void main() {
     expect(responses.map((response) => response.statusCode), everyElement(200));
     expect(refreshCount, 1);
   });
+
+  test('separate clients share one refresh and the rotated session', () async {
+    var currentAccess = 'expired-access';
+    var refreshCount = 0;
+    final gate = Completer<AuthTokens>();
+    Future<AuthTokens>? inFlight;
+    Future<AuthTokens> refresh() {
+      final existing = inFlight;
+      if (existing != null) return existing;
+      final future = gate.future.then((result) {
+        currentAccess = result.accessToken;
+        return result;
+      });
+      inFlight = future;
+      future.whenComplete(() => inFlight = null);
+      refreshCount++;
+      return future;
+    }
+
+    AuthenticatedHttpClient makeClient(String path) {
+      return AuthenticatedHttpClient(
+        Uri.parse('http://localhost:3000'),
+        () => currentAccess,
+        TestMetadata(),
+        refreshSession: refresh,
+        invalidateSession: () async {},
+        client: MockClient((request) async {
+          expect(request.url.path, path);
+          return request.headers['authorization'] == 'Bearer expired-access'
+              ? http.Response('', 401)
+              : http.Response('ok', 200);
+        }),
+      );
+    }
+
+    final first = makeClient('/v1/first');
+    final second = makeClient('/v1/second');
+
+    final requests = Future.wait([
+      first.request('GET', '/v1/first'),
+      second.request('GET', '/v1/second'),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+    gate.complete(tokens('new-access', 'new-refresh'));
+    final responses = await requests;
+
+    expect(responses.map((response) => response.statusCode), everyElement(200));
+    expect(refreshCount, 1);
+  });
+
+  test(
+    'a delayed stale 401 adopts the newer token without another refresh',
+    () async {
+      var currentAccess = 'old-access';
+      var refreshCount = 0;
+      final refreshGate = Completer<AuthTokens>();
+      final delayed401 = Completer<http.Response>();
+      Future<AuthTokens>? inFlight;
+      Future<AuthTokens> refresh() {
+        final existing = inFlight;
+        if (existing != null) return existing;
+        final future = refreshGate.future.then((result) {
+          currentAccess = result.accessToken;
+          return result;
+        });
+        inFlight = future;
+        future.whenComplete(() => inFlight = null);
+        refreshCount++;
+        return future;
+      }
+
+      final first = AuthenticatedHttpClient(
+        Uri.parse('http://localhost:3000'),
+        () => currentAccess,
+        TestMetadata(),
+        refreshSession: refresh,
+        invalidateSession: () async {},
+        client: MockClient(
+          (request) async =>
+              request.headers['authorization'] == 'Bearer old-access'
+              ? http.Response('', 401)
+              : http.Response('ok', 200),
+        ),
+      );
+      final second = AuthenticatedHttpClient(
+        Uri.parse('http://localhost:3000'),
+        () => currentAccess,
+        TestMetadata(),
+        refreshSession: refresh,
+        invalidateSession: () async {},
+        client: MockClient((request) async {
+          if (request.headers['authorization'] == 'Bearer old-access') {
+            return delayed401.future;
+          }
+          return http.Response('ok', 200);
+        }),
+      );
+
+      final requestA = first.request('GET', '/v1/a');
+      await Future<void>.delayed(Duration.zero);
+      final requestB = second.request('GET', '/v1/b');
+      await Future<void>.delayed(Duration.zero);
+      refreshGate.complete(tokens('new-access', 'new-refresh'));
+      await requestA;
+      delayed401.complete(http.Response('', 401));
+      expect((await requestB).statusCode, 200);
+      expect(refreshCount, 1);
+    },
+  );
 
   test(
     'refresh failure invalidates the local session and never retries forever',
@@ -137,28 +255,35 @@ void main() {
     },
   );
 
-  test('a retried 401 is returned without a second refresh', () async {
-    var refreshCount = 0;
-    var requestCount = 0;
-    final transport = AuthenticatedHttpClient(
-      Uri.parse('http://localhost:3000'),
-      () => 'old-access',
-      TestMetadata(),
-      refreshSession: () async {
-        refreshCount++;
-        return tokens('new-access', 'new-refresh');
-      },
-      invalidateSession: () async {},
-      client: MockClient((request) async {
-        requestCount++;
-        return http.Response('', 401);
-      }),
-    );
+  test(
+    'a second 401 invalidates the session without a second refresh',
+    () async {
+      var refreshCount = 0;
+      var requestCount = 0;
+      var invalidateCount = 0;
+      final transport = AuthenticatedHttpClient(
+        Uri.parse('http://localhost:3000'),
+        () => 'old-access',
+        TestMetadata(),
+        refreshSession: () async {
+          refreshCount++;
+          return tokens('new-access', 'new-refresh');
+        },
+        invalidateSession: () async {
+          invalidateCount++;
+        },
+        client: MockClient((request) async {
+          requestCount++;
+          return http.Response('', 401);
+        }),
+      );
 
-    final response = await transport.request('GET', '/v1/profile');
+      final response = await transport.request('GET', '/v1/profile');
 
-    expect(response.statusCode, 401);
-    expect(requestCount, 2);
-    expect(refreshCount, 1);
-  });
+      expect(response.statusCode, 401);
+      expect(requestCount, 2);
+      expect(refreshCount, 1);
+      expect(invalidateCount, 1);
+    },
+  );
 }
