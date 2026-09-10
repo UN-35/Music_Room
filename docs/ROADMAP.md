@@ -84,13 +84,14 @@ and limit tests, deterministic overlap tests, and mobile widget/API adapter test
 ## Milestone 5 - Provider boundary and devices
 
 **What gets built:** Canonical catalog, provider interfaces, deterministic DemoProvider,
-provider connection model, mobile installation registration, playback-device sync, and
-optional Spotify adapter behind a feature flag if credentials are available.
+provider connection model with encrypted-token storage, mobile installation registration,
+playback-device sync, simulated playback, and explicit provider failure mapping.
 
 **Acceptance criteria:** Search, track resolution, device discovery, and simulated
 playback work without internet credentials; domain records contain no Spotify-only
-assumptions; Spotify failures/429s do not corrupt state; provider and mobile devices are
-visibly distinct.
+assumptions; provider failures do not corrupt last-known state; provider and mobile
+devices are visibly distinct. Spotify remains optional and disabled unless a future
+adapter is separately configured and tested.
 
 **Tests required:** Shared provider contract suite, DemoProvider deterministic/failure
 tests, encrypted-token tests, provider timeout/429 tests, optional manual Spotify smoke
