@@ -22,7 +22,7 @@ The primary design rules are:
 | Concern | Choice | Defensible reason |
 |---|---|---|
 | Mobile | Flutter/Dart, Android mandatory | One coherent UI codebase, strong Android tooling, widget/integration testing, and a path to iOS/web after the mandatory gate. |
-| Mobile architecture | Feature-first modules, Riverpod state, first-party typed HTTP adapter over `http`, secure token storage | Keeps UI, application state, and transport separable without committing generated third-party source. The backend OpenAPI contract remains drift-checked. |
+| Mobile architecture | Feature-first modules, Riverpod state, first-party typed HTTP adapter over `http`, secure token storage | Keeps UI, application state, and transport separable without committing generated third-party source. A shared authenticated transport single-flights one refresh across concurrent 401s and retries each request once. The backend OpenAPI contract remains drift-checked. |
 | Backend | Current Node.js LTS, TypeScript, NestJS modular monolith | Strong validation/OpenAPI/WebSocket support and one language/runtime for the backend, jobs, tests, and tooling. Nest modules provide boundaries without network hops. |
 | HTTP runtime | NestJS default Express adapter | Lowest integration risk and widest Nest middleware compatibility; switch adapters only if load evidence shows HTTP overhead is material. |
 | Persistence | PostgreSQL with TypeORM migrations | Transactions, constraints, row/advisory locks, indexes, JSON where justified, and explicit pessimistic-lock support. |
@@ -361,8 +361,10 @@ the adapter and before every public demonstration.
 
 The Flutter app uses feature directories with four inward layers: presentation,
 application/controller, domain model, and data/API adapter. It does not duplicate
-backend policy. A first-party HTTP adapter handles the small current REST surface; one real-time gateway
-merges versioned events into refetched server state.
+backend policy. A first-party HTTP adapter handles the small current REST surface; a
+shared authenticated transport owns access-token retry and single-flight refresh
+coordination, while `AuthController` owns secure refresh persistence and sign-out. One
+real-time gateway merges versioned events into refetched server state.
 
 Expected navigation covers authentication, profile/privacy, friends, preferences,
 event discovery/detail/admin, playlist discovery/editor, device/grants/control, account

@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -59,7 +60,7 @@ export class SocialController {
   @ApiOperation({ summary: "Read a privacy-filtered profile" })
   @ApiOkResponse({ type: ProfileResponseDto })
   other(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<JsonObject> {
     return this.social.profile(id, principal.userId);
@@ -92,7 +93,7 @@ export class SocialController {
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   request(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {
@@ -104,7 +105,7 @@ export class SocialController {
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   accept(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {
@@ -116,7 +117,7 @@ export class SocialController {
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   reject(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {
@@ -128,7 +129,7 @@ export class SocialController {
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   cancel(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {
@@ -140,7 +141,7 @@ export class SocialController {
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {
@@ -170,7 +171,7 @@ export class SocialController {
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   block(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {
@@ -182,7 +183,7 @@ export class SocialController {
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   unblock(
-    @Param("id") id: string,
+    @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {

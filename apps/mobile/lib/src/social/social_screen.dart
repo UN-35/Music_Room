@@ -30,8 +30,10 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     final auth = ref.read(authControllerProvider);
     api = SocialApi(
       auth.baseUrl,
-      auth.accessToken!,
       PlatformClientMetadataProvider(SecureSessionStorage()),
+      accessToken: () => auth.accessToken,
+      refreshSession: auth.refreshForAuthenticatedRequest,
+      invalidateSession: auth.invalidateFromTransport,
     );
     _load();
   }

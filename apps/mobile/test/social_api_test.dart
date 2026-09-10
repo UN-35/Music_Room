@@ -40,8 +40,10 @@ void main() {
       });
       final api = SocialApi(
         Uri.parse('http://localhost:3000'),
-        'access-token',
         FixedMetadata(),
+        accessToken: () => 'access-token',
+        refreshSession: () async => throw StateError('not expected'),
+        invalidateSession: () async {},
         client: client,
       );
 
@@ -63,8 +65,10 @@ void main() {
     });
     final api = SocialApi(
       Uri.parse('http://localhost:3000'),
-      'access-token',
       FixedMetadata(),
+      accessToken: () => 'access-token',
+      refreshSession: () async => throw StateError('not expected'),
+      invalidateSession: () async {},
       client: client,
     );
 
@@ -87,8 +91,10 @@ void main() {
     });
     final api = SocialApi(
       Uri.parse('http://localhost:3000'),
-      'access-token',
       FixedMetadata(),
+      accessToken: () => 'access-token',
+      refreshSession: () async => throw StateError('not expected'),
+      invalidateSession: () async {},
       client: client,
     );
 
