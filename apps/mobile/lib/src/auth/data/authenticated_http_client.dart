@@ -26,37 +26,35 @@ class AuthenticatedHttpClient {
   final SessionRefresh refreshSession;
   final SessionInvalidator invalidateSession;
   final http.Client _client;
-  Future<AuthTokens>? _refreshing;
-
   Future<http.Response> request(
     String method,
     String path, {
     Map<String, Object?>? body,
   }) async {
-    final response = await _send(method, path, body: body);
-    if (response.statusCode != 401 || accessToken() == null) return response;
+    final originalToken = accessToken();
+    final response = await _send(
+      method,
+      path,
+      body: body,
+      token: originalToken,
+    );
+    if (response.statusCode != 401 || originalToken == null) return response;
 
-    final tokens = await _refreshOnce();
-    return _send(method, path, body: body, token: tokens.accessToken);
-  }
-
-  Future<AuthTokens> _refreshOnce() {
-    final existing = _refreshing;
-    if (existing != null) return existing;
-    final future = _runRefresh();
-    _refreshing = future;
-    return future;
-  }
-
-  Future<AuthTokens> _runRefresh() async {
-    try {
-      return await refreshSession();
-    } catch (error) {
-      await invalidateSession();
-      rethrow;
-    } finally {
-      _refreshing = null;
+    final currentToken = accessToken();
+    String retryToken;
+    if (currentToken != null && currentToken != originalToken) {
+      retryToken = currentToken;
+    } else {
+      try {
+        retryToken = (await refreshSession()).accessToken;
+      } catch (error) {
+        await invalidateSession();
+        rethrow;
+      }
     }
+    final retry = await _send(method, path, body: body, token: retryToken);
+    if (retry.statusCode == 401) await invalidateSession();
+    return retry;
   }
 
   Future<http.Response> _send(
