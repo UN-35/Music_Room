@@ -1392,15 +1392,10 @@ components:
           type: number
         explicit:
           type: boolean
-        provider:
-          type: string
-        providerTrackId:
-          type: object
       required:
         - id
         - title
         - artists
-        - provider
     ProviderConnectionResponseDto:
       type: object
       properties:

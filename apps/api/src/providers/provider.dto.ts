@@ -46,8 +46,6 @@ export class TrackResponseDto {
   @ApiProperty({ type: [String] }) artists!: string[];
   @ApiPropertyOptional() durationMs?: number;
   @ApiPropertyOptional() explicit?: boolean;
-  @ApiProperty() provider!: string;
-  @ApiPropertyOptional() providerTrackId?: string | null;
 }
 
 export class PlaybackDeviceResponseDto {

@@ -886,23 +886,81 @@ describe("identity API with PostgreSQL", () => {
     expect(installations.body).toHaveLength(1);
     expect(installationBody.installationId).toBe("integration-installation");
 
+    const concurrentInstallations = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        request(server)
+          .post("/v1/installations/me")
+          .set(auth(alice.tokens.accessToken)),
+      ),
+    );
+    expect(
+      concurrentInstallations.every((response) => response.status < 500),
+    ).toBe(true);
+
     const connection = await request(server)
       .post("/v1/providers/connections")
       .set(auth(alice.tokens.accessToken))
       .send({ provider: "demo" })
       .expect(201);
     const connectionBody = connection.body as { id: string };
+    await request(server)
+      .post("/v1/providers/connections")
+      .set(auth(alice.tokens.accessToken))
+      .send({ provider: "spotify" })
+      .expect(503)
+      .expect((response) => {
+        expect((response.body as { code: string }).code).toBe(
+          "PROVIDER_UNSUPPORTED",
+        );
+      });
+    const concurrentConnections = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        request(server)
+          .post("/v1/providers/connections")
+          .set(auth(alice.tokens.accessToken))
+          .send({ provider: "demo" }),
+      ),
+    );
+    expect(
+      concurrentConnections.every((response) => response.status < 500),
+    ).toBe(true);
+    const listedConnections = await request(server)
+      .get("/v1/providers/connections")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    expect(listedConnections.body).toHaveLength(1);
     const search = await request(server)
       .get("/v1/catalog/tracks/search?q=blue")
       .set(auth(alice.tokens.accessToken))
       .expect(200);
     expect(search.body).toHaveLength(1);
-    const searchBody = search.body as Array<{
-      id: string;
-      providerTrackId: string;
-    }>;
+    const searchBody = search.body as Array<{ id: string; title: string }>;
     const track = searchBody[0]!;
-    expect(track.providerTrackId).toBe("demo-track-blue-hour");
+    expect(track.title).toBe("Blue Hour");
+    const concurrentSearches = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        request(server)
+          .get("/v1/catalog/tracks/search?q=blue")
+          .set(auth(alice.tokens.accessToken)),
+      ),
+    );
+    expect(
+      concurrentSearches.every((response) => response.status === 200),
+    ).toBe(true);
+    const concurrentTrackIds = concurrentSearches.map(
+      (response) => (response.body as Array<{ id: string }>)[0]!.id,
+    );
+    expect(new Set(concurrentTrackIds).size).toBe(1);
+    expect(
+      await dataSource.query(
+        `SELECT count(*)::int AS count FROM canonical_tracks`,
+      ),
+    ).toEqual([{ count: 1 }]);
+    expect(
+      await dataSource.query(
+        `SELECT count(*)::int AS count FROM provider_track_mappings`,
+      ),
+    ).toEqual([{ count: 1 }]);
     await request(server)
       .get(`/v1/catalog/tracks/${track.id}`)
       .set(auth(alice.tokens.accessToken))
@@ -919,6 +977,42 @@ describe("identity API with PostgreSQL", () => {
     }>;
     const device = syncedBody[0]!;
     expect(device.providerDeviceId).toMatch(/^demo-device-/);
+    const concurrentSyncs = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        request(server)
+          .post(`/v1/providers/connections/${connectionBody.id}/devices/sync`)
+          .set(auth(alice.tokens.accessToken)),
+      ),
+    );
+    expect(concurrentSyncs.every((response) => response.status < 500)).toBe(
+      true,
+    );
+    expect(
+      await dataSource.query(
+        `SELECT count(*)::int AS count FROM playback_devices WHERE connection_id = $1`,
+        [connectionBody.id],
+      ),
+    ).toEqual([{ count: 2 }]);
+    const concurrentCommands = await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        request(server)
+          .post(`/v1/playback-devices/${device.id}/commands`)
+          .set(auth(alice.tokens.accessToken))
+          .send({ action: index % 2 === 0 ? "pause" : "resume" }),
+      ),
+    );
+    expect(
+      concurrentCommands.every((response) => response.status === 200),
+    ).toBe(true);
+    await request(server)
+      .get(`/v1/playback-devices/${device.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(200)
+      .expect((response) =>
+        expect(["playing", "paused", "stopped"]).toContain(
+          (response.body as { playbackStatus: string }).playbackStatus,
+        ),
+      );
     const played = await request(server)
       .post(`/v1/playback-devices/${device.id}/commands`)
       .set(auth(alice.tokens.accessToken))
@@ -950,5 +1044,53 @@ describe("identity API with PostgreSQL", () => {
       .set(auth(alice.tokens.accessToken))
       .expect(200);
     expect(preserved.body as unknown[]).toHaveLength(2);
+
+    const bob = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    await request(server)
+      .get(`/v1/playback-devices/${device.id}`)
+      .set(auth(bob.tokens.accessToken))
+      .expect(404);
+    await request(server)
+      .delete(`/v1/providers/connections/${connectionBody.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(204);
+    await request(server)
+      .post(`/v1/playback-devices/${device.id}/commands`)
+      .set(auth(alice.tokens.accessToken))
+      .send({ action: "pause" })
+      .expect(409);
+    const connectionSecrets = await dataSource.query<
+      Array<Record<string, unknown>>
+    >(
+      `SELECT encrypted_access_token, encrypted_refresh_token, token_expires_at, status FROM provider_connections WHERE id = $1`,
+      [connectionBody.id],
+    );
+    expect(connectionSecrets).toEqual([
+      {
+        encrypted_access_token: null,
+        encrypted_refresh_token: null,
+        token_expires_at: null,
+        status: "disconnected",
+      },
+    ]);
+    expect(
+      await dataSource.query(
+        `SELECT count(*)::int AS count FROM canonical_tracks`,
+      ),
+    ).toEqual([{ count: 1 }]);
+    await request(server)
+      .post("/v1/providers/connections")
+      .set(auth(alice.tokens.accessToken))
+      .send({ provider: "demo" })
+      .expect(201);
+    await request(server)
+      .post(`/v1/providers/connections/${connectionBody.id}/devices/sync`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    await request(server)
+      .post(`/v1/playback-devices/${device.id}/commands`)
+      .set(auth(alice.tokens.accessToken))
+      .send({ action: "resume" })
+      .expect(200);
   });
 });

@@ -322,6 +322,12 @@ title, known duration, and sorted normalized artist names must all match before 
 existing canonical track is reused. Mappings enforce unique `(provider,
 provider_track_id)` and are never domain identity.
 
+`ProviderRegistry` resolves the adapter from the connection's provider type. Only the
+DemoProvider is registered today; a disabled provider produces a stable
+`PROVIDER_UNSUPPORTED` response. Catalog responses expose only the canonical Music Room
+track UUID and metadata. Playback resolves that canonical UUID through the owning
+connection's provider mapping before invoking an adapter.
+
 Provider connections are separate from Google authentication identities. Their sensitive
 token columns are excluded from ordinary queries and are designed for AES-256-GCM
 material using the dedicated `FIELD_ENCRYPTION_KEY`. Mobile installations identify an app
@@ -332,6 +338,10 @@ The current provider API supports catalog search/resolution, provider connection
 installation registration, device synchronization/listing/status, and provider-neutral
 playback commands. Demo sync marks missing devices unavailable rather than deleting them.
 Provider errors map to stable API errors, and known device rows survive failed sync.
+Concurrent catalog, connection, installation, and device writes use PostgreSQL
+`ON CONFLICT` upserts and re-reads. Playback acquires a pessimistic device-row lock
+before the provider side effect and persists the observed state in the same transaction.
+This is intentionally simpler than the durable command queue reserved for Milestone 8.
 
 `SpotifyMusicProvider` is optional and isolated:
 
