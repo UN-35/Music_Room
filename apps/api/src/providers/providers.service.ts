@@ -9,10 +9,10 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, Repository } from "typeorm";
+import { DataSource, In, Repository } from "typeorm";
 import { AuditService } from "../audit/audit.service";
 import type { ClientMetadata } from "../common/request/client-metadata";
-import { DemoProvider } from "./demo.provider";
+import { ProviderRegistry } from "./provider.registry";
 import {
   CanonicalArtistEntity,
   CanonicalTrackEntity,
@@ -27,7 +27,9 @@ import {
 import type { PlaybackCommandDto } from "./provider.dto";
 import {
   ProviderError,
+  type MusicProvider,
   type ProviderDevice,
+  type ProviderPlaybackState,
   type ProviderTrack,
 } from "./provider.types";
 
@@ -36,7 +38,7 @@ export class ProvidersService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly audit: AuditService,
-    private readonly demo: DemoProvider,
+    private readonly registry: ProviderRegistry,
     @InjectRepository(CanonicalArtistEntity)
     private readonly artists: Repository<CanonicalArtistEntity>,
     @InjectRepository(CanonicalTrackEntity)
@@ -58,11 +60,14 @@ export class ProvidersService {
     query: string,
     client: ClientMetadata,
   ): Promise<Record<string, unknown>[]> {
+    const provider = this.registry.get("demo");
     const providerTracks = await this.runProvider(() =>
-      this.demo.searchTracks(query),
+      provider.searchTracks(query),
     );
     const result = await Promise.all(
-      providerTracks.map((track) => this.resolveCanonical(track)),
+      providerTracks.map((track) =>
+        this.resolveCanonical(provider.type, track),
+      ),
     );
     await this.audit.record({
       actorUserId: userId,
@@ -85,11 +90,9 @@ export class ProvidersService {
     const artists = await this.artists.findBy(
       links.map((link) => ({ id: link.artistId })),
     );
-    const mapping = await this.mappings.findOneBy({ canonicalTrackId: id });
     return this.trackResponse(
       track,
       artists.map((artist) => artist.displayName),
-      mapping,
     );
   }
 
@@ -98,26 +101,22 @@ export class ProvidersService {
     provider: "demo" | "spotify",
     client: ClientMetadata,
   ): Promise<Record<string, unknown>> {
-    if (provider !== "demo")
-      throw new ServiceUnavailableException({
-        code: "PROVIDER_UNSUPPORTED",
-        message: "This provider is not enabled.",
-      });
-    let connection = await this.connections.findOneBy({ userId, provider });
-    if (!connection) {
-      connection = await this.connections.save(
-        this.connections.create({
-          userId,
-          provider,
-          status: "connected",
-          scopes: [],
-        }),
-      );
-    } else if (connection.status !== "connected") {
-      connection.status = "connected";
-      connection.updatedAt = new Date();
-      await this.connections.save(connection);
+    try {
+      this.registry.get(provider);
+    } catch (error) {
+      throw this.providerHttpError(error);
     }
+    const connection = await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        `INSERT INTO provider_connections (user_id, provider, status, scopes)
+         VALUES ($1, $2, 'connected', '[]'::jsonb)
+         ON CONFLICT (user_id, provider) DO UPDATE SET status = 'connected', updated_at = now()`,
+        [userId, provider],
+      );
+      return manager
+        .getRepository(ProviderConnectionEntity)
+        .findOneByOrFail({ userId, provider });
+    });
     await this.audit.record({
       actorUserId: userId,
       action: "provider.connect",
@@ -139,10 +138,26 @@ export class ProvidersService {
     id: string,
     client: ClientMetadata,
   ): Promise<void> {
-    const connection = await this.ownedConnection(userId, id);
-    connection.status = "disconnected";
-    connection.updatedAt = new Date();
-    await this.connections.save(connection);
+    const connection = await this.dataSource.transaction(async (manager) => {
+      const row = await manager
+        .getRepository(ProviderConnectionEntity)
+        .findOneBy({ id, userId });
+      if (!row)
+        throw new NotFoundException({
+          code: "PROVIDER_CONNECTION_NOT_FOUND",
+          message: "Provider connection not found.",
+        });
+      row.status = "disconnected";
+      row.encryptedAccessToken = null;
+      row.encryptedRefreshToken = null;
+      row.tokenExpiresAt = null;
+      row.updatedAt = new Date();
+      await manager.getRepository(ProviderConnectionEntity).save(row);
+      await manager
+        .getRepository(PlaybackDeviceEntity)
+        .update({ connectionId: id }, { isAvailable: false });
+      return row;
+    });
     await this.audit.record({
       actorUserId: userId,
       action: "provider.disconnect",
@@ -156,27 +171,26 @@ export class ProvidersService {
     userId: string,
     client: ClientMetadata,
   ): Promise<Record<string, unknown>> {
-    let installation = await this.installations.findOneBy({
-      userId,
-      installationId: client.installationId,
+    const installation = await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        `INSERT INTO mobile_installations
+          (user_id, installation_id, platform, app_version, device_description, active, last_seen_at)
+         VALUES ($1, $2, $3, $4, $5, true, now())
+         ON CONFLICT (user_id, installation_id) DO UPDATE SET
+           platform = EXCLUDED.platform, app_version = EXCLUDED.app_version,
+           device_description = EXCLUDED.device_description, active = true, last_seen_at = now()`,
+        [
+          userId,
+          client.installationId,
+          client.platform,
+          client.appVersion,
+          client.device,
+        ],
+      );
+      return manager
+        .getRepository(MobileInstallationEntity)
+        .findOneByOrFail({ userId, installationId: client.installationId });
     });
-    if (!installation) {
-      installation = this.installations.create({
-        userId,
-        installationId: client.installationId,
-        platform: client.platform,
-        appVersion: client.appVersion,
-        deviceDescription: client.device,
-        active: true,
-      });
-    } else {
-      installation.platform = client.platform;
-      installation.appVersion = client.appVersion;
-      installation.deviceDescription = client.device;
-      installation.lastSeenAt = new Date();
-      installation.active = true;
-    }
-    installation = await this.installations.save(installation);
     await this.audit.record({
       actorUserId: userId,
       action: "installation.register",
@@ -203,9 +217,15 @@ export class ProvidersService {
         code: "PROVIDER_NOT_CONNECTED",
         message: "Provider is not connected.",
       });
+    let provider: MusicProvider;
+    try {
+      provider = this.registry.get(connection.provider);
+    } catch (error) {
+      throw this.providerHttpError(error);
+    }
     let providerDevices: ProviderDevice[];
     try {
-      providerDevices = await this.demo.listPlaybackDevices();
+      providerDevices = await provider.listPlaybackDevices();
     } catch (error) {
       await this.markSyncFailure(connectionId, this.providerCode(error));
       throw this.providerHttpError(error);
@@ -217,29 +237,42 @@ export class ProvidersService {
     ];
     await this.dataSource.transaction(async (manager) => {
       const repository = manager.getRepository(PlaybackDeviceEntity);
-      const existing = await repository.findBy({ connectionId });
-      for (const device of existing) {
-        device.isAvailable = false;
-        device.lastSyncError = null;
-        device.lastSyncedAt = new Date();
-        await repository.save(device);
-      }
+      await repository
+        .createQueryBuilder()
+        .update(PlaybackDeviceEntity)
+        .set({
+          isAvailable: false,
+          lastSyncError: null,
+          lastSyncedAt: new Date(),
+        })
+        .where("connection_id = :connectionId", { connectionId })
+        .execute();
       for (const providerDevice of unique) {
-        let device = await repository.findOneBy({
-          connectionId,
-          providerDeviceId: providerDevice.providerDeviceId,
-        });
-        device ??= repository.create({
-          connectionId,
-          providerDeviceId: providerDevice.providerDeviceId,
-        });
-        device.displayName = providerDevice.name;
-        device.deviceType = providerDevice.type;
-        device.isAvailable = providerDevice.isAvailable;
-        device.canPlay = providerDevice.canPlay;
-        device.lastSyncError = null;
-        device.lastSyncedAt = new Date();
-        await repository.save(device);
+        await repository
+          .createQueryBuilder()
+          .insert()
+          .values({
+            connectionId,
+            providerDeviceId: providerDevice.providerDeviceId,
+            displayName: providerDevice.name,
+            deviceType: providerDevice.type,
+            isAvailable: providerDevice.isAvailable,
+            canPlay: providerDevice.canPlay,
+            lastSyncError: null,
+            lastSyncedAt: new Date(),
+          })
+          .orUpdate(
+            [
+              "display_name",
+              "device_type",
+              "is_available",
+              "can_play",
+              "last_sync_error",
+              "last_synced_at",
+            ],
+            ["connection_id", "provider_device_id"],
+          )
+          .execute();
       }
     });
     await this.audit.record({
@@ -247,7 +280,7 @@ export class ProvidersService {
       action: "playback_device.sync",
       outcome: "success",
       client,
-      metadata: { provider: "demo" },
+      metadata: { provider: connection.provider },
     });
     return this.listDevices(userId);
   }
@@ -258,12 +291,29 @@ export class ProvidersService {
       .innerJoin(ProviderConnectionEntity, "c", "c.id = d.connection_id")
       .where("c.user_id = :userId", { userId })
       .getMany();
-    return rows.map((device) => this.deviceResponse(device, "demo"));
+    const connectionIds = [
+      ...new Set(rows.map((device) => device.connectionId)),
+    ];
+    const connections = connectionIds.length
+      ? await this.connections.findBy({ id: In(connectionIds) })
+      : [];
+    const providers = new Map(
+      connections.map((connection) => [connection.id, connection.provider]),
+    );
+    return rows.map((device) =>
+      this.deviceResponse(
+        device,
+        providers.get(device.connectionId) ?? "unknown",
+      ),
+    );
   }
 
   async device(userId: string, id: string): Promise<Record<string, unknown>> {
     const device = await this.ownedDevice(userId, id);
-    return this.deviceResponse(device, "demo");
+    const connection = await this.connections.findOneByOrFail({
+      id: device.connectionId,
+    });
+    return this.deviceResponse(device, connection.provider);
   }
 
   async command(
@@ -272,56 +322,67 @@ export class ProvidersService {
     input: PlaybackCommandDto,
     client: ClientMetadata,
   ): Promise<Record<string, unknown>> {
-    const device = await this.ownedDevice(userId, id);
-    if (!device.isAvailable || !device.canPlay)
-      throw new ConflictException({
-        code: "DEVICE_UNAVAILABLE",
-        message: "Playback device is unavailable.",
-      });
-    let state;
-    try {
-      if (input.action === "play") {
-        if (!input.trackId)
-          throw new BadRequestException({
-            code: "TRACK_REQUIRED",
-            message: "trackId is required for play.",
-          });
-        const mapping = await this.mappings.findOneBy({
-          provider: "demo",
-          canonicalTrackId: input.trackId,
-        });
-        if (!mapping)
-          throw new NotFoundException({
-            code: "TRACK_NOT_RESOLVED",
-            message: "Track is not resolved for this provider.",
-          });
-        state = await this.demo.playTrack(
-          device.providerDeviceId,
-          mapping.providerTrackId,
-        );
-      } else if (input.action === "pause")
-        state = await this.demo.pause(device.providerDeviceId);
-      else if (input.action === "resume")
-        state = await this.demo.resume(device.providerDeviceId);
-      else if (input.action === "stop")
-        state = await this.demo.stop(device.providerDeviceId);
-      else state = await this.demo.next(device.providerDeviceId);
-    } catch (error) {
-      throw this.providerHttpError(error);
-    }
+    let state: ProviderPlaybackState;
     await this.dataSource.transaction(async (manager) => {
       const repository = manager.getRepository(PlaybackDeviceEntity);
       const locked = await repository
         .createQueryBuilder("d")
+        .innerJoin(ProviderConnectionEntity, "c", "c.id = d.connection_id")
         .setLock("pessimistic_write")
-        .where("d.id = :id", { id })
+        .where("d.id = :id AND c.user_id = :userId", { id, userId })
         .getOneOrFail();
+      if (!locked.isAvailable || !locked.canPlay)
+        throw new ConflictException({
+          code: "DEVICE_UNAVAILABLE",
+          message: "Playback device is unavailable.",
+        });
+      const connection = await manager
+        .getRepository(ProviderConnectionEntity)
+        .findOneByOrFail({ id: locked.connectionId });
+      if (connection.status !== "connected")
+        throw new UnauthorizedException({
+          code: "PROVIDER_NOT_CONNECTED",
+          message: "Provider is not connected.",
+        });
+      const provider = this.registry.get(connection.provider);
+      try {
+        if (input.action === "play") {
+          if (!input.trackId)
+            throw new BadRequestException({
+              code: "TRACK_REQUIRED",
+              message: "trackId is required for play.",
+            });
+          const mapping = await manager
+            .getRepository(ProviderTrackMappingEntity)
+            .findOneBy({
+              provider: connection.provider,
+              canonicalTrackId: input.trackId,
+            });
+          if (!mapping)
+            throw new NotFoundException({
+              code: "TRACK_NOT_RESOLVED",
+              message: "Track is not resolved for this provider.",
+            });
+          state = await provider.playTrack(
+            locked.providerDeviceId,
+            mapping.providerTrackId,
+          );
+        } else if (input.action === "pause")
+          state = await provider.pause(locked.providerDeviceId);
+        else if (input.action === "resume")
+          state = await provider.resume(locked.providerDeviceId);
+        else if (input.action === "stop")
+          state = await provider.stop(locked.providerDeviceId);
+        else state = await provider.next(locked.providerDeviceId);
+      } catch (error) {
+        throw this.providerHttpError(error);
+      }
       locked.playbackStatus = state.status;
       locked.positionMs = state.positionMs;
       locked.canonicalTrackId = state.providerTrackId
         ? ((
-            await this.mappings.findOneBy({
-              provider: "demo",
+            await manager.getRepository(ProviderTrackMappingEntity).findOneBy({
+              provider: connection.provider,
               providerTrackId: state.providerTrackId,
             })
           )?.canonicalTrackId ?? null)
@@ -339,6 +400,7 @@ export class ProvidersService {
   }
 
   private async resolveCanonical(
+    providerType: string,
     track: ProviderTrack,
   ): Promise<Record<string, unknown>> {
     const normalizedArtists = track.artists
@@ -353,47 +415,49 @@ export class ProvidersService {
         ProviderTrackMappingEntity,
       );
       const relationRepository = manager.getRepository(TrackArtistEntity);
-      let canonical = await trackRepository.findOneBy({ identityKey });
-      if (!canonical)
-        canonical = await trackRepository.save(
-          trackRepository.create({
-            title: track.title,
-            durationMs: track.durationMs,
-            explicit: track.explicit,
-            normalizedTitle,
-            identityKey,
-          }),
-        );
-      const artistIds: string[] = [];
+      await trackRepository
+        .createQueryBuilder()
+        .insert()
+        .values({
+          title: track.title,
+          durationMs: track.durationMs,
+          explicit: track.explicit,
+          normalizedTitle,
+          identityKey,
+        })
+        .orIgnore()
+        .execute();
+      const canonical = await trackRepository.findOneByOrFail({ identityKey });
       for (const name of track.artists) {
         const normalizedName = name.trim().toLocaleLowerCase();
-        let artist = await artistRepository.findOneBy({ normalizedName });
-        if (!artist)
-          artist = await artistRepository.save(
-            artistRepository.create({ displayName: name, normalizedName }),
-          );
-        artistIds.push(artist.id);
-        await relationRepository.save(
-          relationRepository.create({
-            trackId: canonical.id,
-            artistId: artist.id,
-          }),
-        );
+        await artistRepository
+          .createQueryBuilder()
+          .insert()
+          .values({ displayName: name, normalizedName })
+          .orIgnore()
+          .execute();
+        const artist = await artistRepository.findOneByOrFail({
+          normalizedName,
+        });
+        await relationRepository
+          .createQueryBuilder()
+          .insert()
+          .values({ trackId: canonical.id, artistId: artist.id })
+          .orIgnore()
+          .execute();
       }
-      let mapping = await mappingRepository.findOneBy({
-        provider: "demo",
-        providerTrackId: track.providerTrackId,
-      });
-      if (!mapping)
-        mapping = await mappingRepository.save(
-          mappingRepository.create({
-            provider: "demo",
-            providerTrackId: track.providerTrackId,
-            canonicalTrackId: canonical.id,
-            providerTitle: track.title,
-          }),
-        );
-      return this.trackResponse(canonical, track.artists, mapping);
+      await mappingRepository
+        .createQueryBuilder()
+        .insert()
+        .values({
+          provider: providerType,
+          providerTrackId: track.providerTrackId,
+          canonicalTrackId: canonical.id,
+          providerTitle: track.title,
+        })
+        .orIgnore()
+        .execute();
+      return this.trackResponse(canonical, track.artists);
     });
   }
 
@@ -470,6 +534,11 @@ export class ProvidersService {
       });
     if (code === "device_unavailable")
       return new ConflictException({ code: "DEVICE_UNAVAILABLE", message });
+    if (code === "unsupported")
+      return new ServiceUnavailableException({
+        code: "PROVIDER_UNSUPPORTED",
+        message,
+      });
     return new BadRequestException({ code: "PROVIDER_UNSUPPORTED", message });
   }
   private connectionResponse(
@@ -498,7 +567,6 @@ export class ProvidersService {
   private trackResponse(
     track: CanonicalTrackEntity,
     artists: string[],
-    mapping: ProviderTrackMappingEntity | null,
   ): Record<string, unknown> {
     return {
       id: track.id,
@@ -506,8 +574,6 @@ export class ProvidersService {
       artists,
       durationMs: track.durationMs,
       explicit: track.explicit,
-      provider: mapping?.provider ?? "demo",
-      providerTrackId: mapping?.providerTrackId ?? null,
     };
   }
   private deviceResponse(

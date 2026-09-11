@@ -15,6 +15,7 @@ import {
 } from "./entities/provider.entity";
 import { DemoProvider } from "./demo.provider";
 import { ProviderSecretsService } from "./provider-secrets.service";
+import { ProviderRegistry } from "./provider.registry";
 import { ProvidersController } from "./providers.controller";
 import { ProvidersService } from "./providers.service";
 
@@ -33,6 +34,11 @@ import { ProvidersService } from "./providers.service";
     AuthModule,
   ],
   controllers: [ProvidersController],
-  providers: [DemoProvider, ProviderSecretsService, ProvidersService],
+  providers: [
+    DemoProvider,
+    ProviderRegistry,
+    ProviderSecretsService,
+    ProvidersService,
+  ],
 })
 export class ProvidersModule {}
