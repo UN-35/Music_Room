@@ -1,0 +1,107 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
+import {
+  IsEnum,
+  IsISO8601,
+  IsLatitude,
+  IsLongitude,
+  IsNumber,
+  IsOptional,
+  IsPositive,
+  IsString,
+  IsUUID,
+  Length,
+  Max,
+  Min,
+} from "class-validator";
+import type {
+  VoteVisibility,
+  VotingPolicy,
+} from "./entities/vote-event.entity";
+export class LocationDto {
+  @ApiProperty() @IsLatitude() latitude!: number;
+  @ApiProperty() @IsLongitude() longitude!: number;
+  @ApiProperty() @IsNumber() @Min(0) accuracy!: number;
+  @ApiProperty() @IsISO8601() capturedAt!: string;
+}
+export class CreateVoteEventDto {
+  @ApiProperty({ minLength: 1, maxLength: 160 })
+  @IsString()
+  @Length(1, 160)
+  title!: string;
+  @ApiPropertyOptional({ enum: ["public", "private"], default: "public" })
+  @IsOptional()
+  @IsEnum(["public", "private"])
+  visibility: VoteVisibility = "public";
+  @ApiPropertyOptional({
+    enum: ["everyone", "invited_only", "location_and_time"],
+    default: "everyone",
+  })
+  @IsOptional()
+  @IsEnum(["everyone", "invited_only", "location_and_time"])
+  votingPolicy: VotingPolicy = "everyone";
+  @ApiPropertyOptional() @IsOptional() @IsUUID() playbackDeviceId?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  centerLatitude?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  centerLongitude?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  radiusMeters?: number;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601() startsAt?: string;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601() endsAt?: string;
+  @ApiPropertyOptional({ default: 120 })
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  locationFreshnessSeconds?: number;
+  @ApiPropertyOptional({ default: 100 })
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  maxAccuracyMeters?: number;
+}
+export class SuggestTrackDto {
+  @ApiProperty() @IsUUID() canonicalTrackId!: string;
+  @ApiPropertyOptional({ type: LocationDto })
+  @IsOptional()
+  @Type(() => LocationDto)
+  location?: LocationDto;
+}
+export class VoteDto {
+  @ApiPropertyOptional({ type: LocationDto })
+  @IsOptional()
+  @Type(() => LocationDto)
+  location?: LocationDto;
+}
+export class VoteEventResponseDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() hostUserId!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty() visibility!: string;
+  @ApiProperty() votingPolicy!: string;
+  @ApiPropertyOptional() playbackDeviceId!: string | null;
+  @ApiProperty() status!: string;
+}
+export class SuggestionResponseDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() canonicalTrackId!: string;
+  @ApiProperty() suggesterUserId!: string;
+  @ApiProperty() voteCount!: number;
+  @ApiProperty() status!: string;
+  @ApiProperty() createdAt!: string;
+}
+export class QueueResponseDto {
+  @ApiProperty({ type: [SuggestionResponseDto] })
+  suggestions!: SuggestionResponseDto[];
+}

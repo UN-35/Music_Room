@@ -9,6 +9,7 @@ import { DatabaseModule } from "./infrastructure/database/database.module";
 import { RedisModule } from "./infrastructure/redis/redis.module";
 import { SocialModule } from "./social/social.module";
 import { ProvidersModule } from "./providers/providers.module";
+import { VoteEventsModule } from "./vote-events/vote-events.module";
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { ProvidersModule } from "./providers/providers.module";
     HealthModule,
     SocialModule,
     ProvidersModule,
+    VoteEventsModule,
   ],
   providers: [{ provide: APP_GUARD, useExisting: AccessTokenGuard }],
 })

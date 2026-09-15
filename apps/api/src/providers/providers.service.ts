@@ -55,6 +55,10 @@ export class ProvidersService {
     private readonly connections: Repository<ProviderConnectionEntity>,
   ) {}
 
+  async assertOwnedDevice(userId: string, id: string): Promise<void> {
+    await this.ownedDevice(userId, id);
+  }
+
   async searchTracks(
     userId: string,
     query: string,
