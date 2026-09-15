@@ -119,3 +119,12 @@ export class AdvanceResponseDto {
   @ApiPropertyOptional() playbackError!: string | null;
   @ApiProperty({ type: QueueResponseDto }) queue!: QueueResponseDto;
 }
+export class PublicUserSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() displayName!: string;
+}
+export class InvitationResponseDto {
+  @ApiProperty() eventId!: string;
+  @ApiProperty() createdAt!: string;
+  @ApiProperty({ type: PublicUserSummaryDto }) user!: PublicUserSummaryDto;
+}

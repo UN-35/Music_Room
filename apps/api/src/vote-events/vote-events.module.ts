@@ -6,6 +6,7 @@ import { AuthSessionEntity } from "../auth/entities/auth-session.entity";
 import { UserEntity } from "../auth/entities/user.entity";
 import { ProvidersModule } from "../providers/providers.module";
 import { BlockEntity } from "../social/entities/block.entity";
+import { ProfileEntity } from "../social/entities/profile.entity";
 import {
   VoteAdvanceEntity,
   VoteEntity,
@@ -17,6 +18,7 @@ import {
 import { VoteEventsController } from "./vote-events.controller";
 import { VoteEventsService } from "./vote-events.service";
 import { VoteEventsGateway } from "./vote-events.gateway";
+import { OutboxDispatcher } from "./outbox-dispatcher.service";
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -29,13 +31,14 @@ import { VoteEventsGateway } from "./vote-events.gateway";
       BlockEntity,
       AuthSessionEntity,
       UserEntity,
+      ProfileEntity,
     ]),
     AuditModule,
     AuthModule,
     ProvidersModule,
   ],
   controllers: [VoteEventsController],
-  providers: [VoteEventsService, VoteEventsGateway],
+  providers: [VoteEventsService, VoteEventsGateway, OutboxDispatcher],
   exports: [VoteEventsService],
 })
 export class VoteEventsModule {}

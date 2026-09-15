@@ -34,6 +34,7 @@ import {
   SuggestionResponseDto,
   VoteDto,
   VoteEventResponseDto,
+  InvitationResponseDto,
 } from "./vote-events.dto";
 import { VoteEventsService } from "./vote-events.service";
 @ApiTags("vote-events")
@@ -83,6 +84,14 @@ export class VoteEventsController {
     @ClientMetadataParameter() c: ClientMetadata,
   ): Promise<void> {
     return this.service.removeInvite(p.userId, id, uid, c);
+  }
+  @Get(":id/invitations")
+  @ApiOkResponse({ type: [InvitationResponseDto] })
+  invitations(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentPrincipal() p: AuthPrincipal,
+  ): Promise<Record<string, unknown>[]> {
+    return this.service.listInvitations(p.userId, id);
   }
   @Get(":id/queue") @ApiOkResponse({ type: QueueResponseDto }) queue(
     @Param("id", ParseUUIDPipe) id: string,

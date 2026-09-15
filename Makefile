@@ -101,4 +101,9 @@ mobile-check: mobile-format-check mobile-analyze mobile-test ## Validate the mob
 repository-check: ## Check tracked-file policy and whitespace.
 	@./scripts/check-repository.sh
 
+vote-load: ## Run the Track Vote k6 smoke with temporary supplied credentials.
+	@test -n "$(ACCESS_TOKEN)" -a -n "$(EVENT_ID)" -a -n "$(TRACK_ID)" || (printf '%s\n' 'Set ACCESS_TOKEN, EVENT_ID, and TRACK_ID.' && exit 1)
+	@command -v k6 >/dev/null || (printf '%s\n' 'k6 is not installed; see README for the Docker command.' && exit 1)
+	k6 run load/vote-track-smoke.js
+
 check: repository-check backend-check mobile-check ## Run all local foundation checks.

@@ -18,6 +18,7 @@ import {
 } from "../providers/entities/catalog.entity";
 import { BlockEntity } from "../social/entities/block.entity";
 import { UserEntity } from "../auth/entities/user.entity";
+import { ProfileEntity } from "../social/entities/profile.entity";
 import {
   CreateVoteEventDto,
   LocationDto,
@@ -33,6 +34,7 @@ import {
   VoteSuggestionEntity,
 } from "./entities/vote-event.entity";
 import { VoteEventsGateway } from "./vote-events.gateway";
+import { OutboxDispatcher } from "./outbox-dispatcher.service";
 
 type Json = Record<string, unknown>;
 
@@ -44,6 +46,8 @@ export class VoteEventsService {
     private readonly providers: ProvidersService,
     @Inject(forwardRef(() => VoteEventsGateway))
     private readonly gateway: VoteEventsGateway,
+    @Inject(forwardRef(() => OutboxDispatcher))
+    private readonly outbox: OutboxDispatcher,
     @InjectRepository(VoteEventEntity)
     private readonly events: Repository<VoteEventEntity>,
     @InjectRepository(VoteEventInvitationEntity)
@@ -52,6 +56,8 @@ export class VoteEventsService {
     private readonly suggestions: Repository<VoteSuggestionEntity>,
     @InjectRepository(VoteEntity)
     private readonly votes: Repository<VoteEntity>,
+    @InjectRepository(ProfileEntity)
+    private readonly profiles: Repository<ProfileEntity>,
   ) {}
 
   async create(
@@ -187,6 +193,32 @@ export class VoteEventsService {
       metadata: { eventId, userId: targetId },
     });
   }
+
+  async listInvitations(userId: string, eventId: string): Promise<Json[]> {
+    const event = await this.eventOr404(eventId);
+    if (event.hostUserId !== userId)
+      throw new ForbiddenException({
+        code: "HOST_REQUIRED",
+        message: "Only the host may view invitations.",
+      });
+    const rows = await this.invitations.find({
+      where: { eventId },
+      order: { createdAt: "ASC" },
+    });
+    return Promise.all(
+      rows.map(async (row) => {
+        const profile = await this.profiles.findOneBy({ userId: row.userId });
+        return {
+          eventId: row.eventId,
+          createdAt: row.createdAt.toISOString(),
+          user: {
+            id: row.userId,
+            displayName: profile?.publicDisplayName ?? "",
+          },
+        };
+      }),
+    );
+  }
   async removeInvite(
     userId: string,
     eventId: string,
@@ -214,7 +246,7 @@ export class VoteEventsService {
         userId: targetId,
       });
     });
-    await this.gateway.dispatchPending();
+    await this.outbox.nudge();
     await this.audit.record({
       actorUserId: userId,
       action: "vote_event.invite_remove",
@@ -278,7 +310,7 @@ export class VoteEventsService {
       });
       return this.suggestionResponse(manager, suggestion);
     });
-    await this.gateway.dispatchPending();
+    await this.outbox.nudge();
     return result;
   }
 
@@ -331,7 +363,7 @@ export class VoteEventsService {
       });
       return this.suggestionResponse(manager, suggestion);
     });
-    await this.gateway.dispatchPending();
+    await this.outbox.nudge();
     return result;
   }
 
@@ -432,7 +464,7 @@ export class VoteEventsService {
         await this.recordPlayback(result.advanceId, result.event.id, "failed");
       }
     }
-    await this.gateway.dispatchPending();
+    await this.outbox.nudge();
     const advance = await this.dataSource
       .getRepository(VoteAdvanceEntity)
       .findOneByOrFail({ id: result.advanceId });
@@ -489,7 +521,7 @@ export class VoteEventsService {
       );
       await this.recordPlayback(advanceId, eventId, "failed");
     }
-    await this.gateway.dispatchPending();
+    await this.outbox.nudge();
     const current = await this.dataSource
       .getRepository(VoteAdvanceEntity)
       .findOneByOrFail({ id: advanceId });

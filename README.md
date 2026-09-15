@@ -144,8 +144,21 @@ checked by the backend for suggestions and votes. Server time is authoritative a
 submitted GPS remains spoofable input. Suggestions contain canonical Music Room track
 UUIDs and ranking is vote count descending, creation time ascending, then suggestion
 UUID ascending. The authenticated Socket.IO boundary announces committed room changes;
-clients should refresh the REST snapshot after reconnect. The credential-free evaluator
-path is available from the Track Vote button.
+clients should refresh the REST snapshot after reconnect. Delivery is backed by the
+startup-managed PostgreSQL outbox dispatcher, which uses bounded `SKIP LOCKED` polling
+and at-least-once semantics. Sockets are revalidated before delivery so revoked sessions,
+blocks, and removed invitations stop receiving private updates. The credential-free
+evaluator path is available from the Track Vote button. Location policies use a fresh
+foreground OS location only when needed; GPS spoofing remains a known limitation.
+
+The focused k6 smoke takes temporary credentials and IDs through the environment:
+
+```sh
+ACCESS_TOKEN=... EVENT_ID=... TRACK_ID=... make vote-load
+```
+
+If k6 is unavailable, use the official image:
+`docker run --rm -i -e ACCESS_TOKEN -e EVENT_ID -e TRACK_ID -v "$PWD:/work" grafana/k6 run /work/load/vote-track-smoke.js`.
 
 ## Important structure
 

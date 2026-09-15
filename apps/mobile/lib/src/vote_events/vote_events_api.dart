@@ -30,25 +30,57 @@ class VoteEventsApi {
     String visibility = 'public',
     String votingPolicy = 'everyone',
     Map<String, Object?>? location,
+    String? playbackDeviceId,
   }) => _json('POST', '/v1/vote-events', {
     'title': title,
     'visibility': visibility,
     'votingPolicy': votingPolicy,
     ...?location,
+    ...?(playbackDeviceId == null
+        ? null
+        : <String, Object?>{'playbackDeviceId': playbackDeviceId}),
   });
+  Future<Map<String, Object?>> event(String id) =>
+      _json('GET', '/v1/vote-events/$id', {});
   Future<Map<String, Object?>> queue(String id) =>
       _json('GET', '/v1/vote-events/$id/queue', {});
-  Future<Map<String, Object?>> suggest(String eventId, String trackId) => _json(
+  Future<Map<String, Object?>> suggest(
+    String eventId,
+    String trackId, {
+    Map<String, Object?>? location,
+  }) => _json('POST', '/v1/vote-events/$eventId/suggestions', {
+    'canonicalTrackId': trackId,
+    ...?(location == null ? null : <String, Object?>{'location': location}),
+  });
+  Future<Map<String, Object?>> vote(
+    String eventId,
+    String suggestionId, {
+    Map<String, Object?>? location,
+  }) => _json(
     'POST',
-    '/v1/vote-events/$eventId/suggestions',
-    {'canonicalTrackId': trackId},
+    '/v1/vote-events/$eventId/suggestions/$suggestionId/votes',
+    {
+      ...?(location == null ? null : <String, Object?>{'location': location}),
+    },
   );
-  Future<Map<String, Object?>> vote(String eventId, String suggestionId) =>
-      _json(
-        'POST',
-        '/v1/vote-events/$eventId/suggestions/$suggestionId/votes',
-        {},
-      );
+  Future<List<Object?>> invitations(String eventId) =>
+      _list('GET', '/v1/vote-events/$eventId/invitations');
+  Future<void> invite(String eventId, String userId) async {
+    final response = await _client.request(
+      'POST',
+      '/v1/vote-events/$eventId/invitations/$userId',
+    );
+    _check(response);
+  }
+
+  Future<void> removeInvitation(String eventId, String userId) async {
+    final response = await _client.request(
+      'DELETE',
+      '/v1/vote-events/$eventId/invitations/$userId',
+    );
+    _check(response);
+  }
+
   Future<Map<String, Object?>> advance(
     String eventId, {
     String? clientMutationId,
