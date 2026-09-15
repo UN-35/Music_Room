@@ -29,7 +29,6 @@ import {
   ProviderError,
   type MusicProvider,
   type ProviderDevice,
-  type ProviderContext,
   type ProviderPlaybackState,
   type ProviderTrack,
 } from "./provider.types";
@@ -227,7 +226,7 @@ export class ProvidersService {
     let providerDevices: ProviderDevice[];
     try {
       providerDevices = await provider.listPlaybackDevices(
-        this.providerContext(connection),
+        this.registry.context(connection),
       );
     } catch (error) {
       await this.markSyncFailure(connectionId, this.providerCode(error));
@@ -348,7 +347,7 @@ export class ProvidersService {
           message: "Provider is not connected.",
         });
       const provider = this.registry.get(connection.provider);
-      const context = this.providerContext(connection);
+      const context = this.registry.context(connection);
       try {
         if (input.action === "play") {
           if (!input.trackId)
@@ -502,17 +501,6 @@ export class ProvidersService {
     return connection;
   }
 
-  private providerContext(
-    connection: ProviderConnectionEntity,
-  ): ProviderContext {
-    return {
-      connectionId: connection.id,
-      userId: connection.userId,
-      provider: connection.provider as ProviderContext["provider"],
-      providerSubject: connection.providerSubject,
-      scopes: connection.scopes,
-    };
-  }
   private async ownedDevice(
     userId: string,
     id: string,

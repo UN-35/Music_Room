@@ -31,6 +31,12 @@ export interface ProviderContext {
   readonly provider: ProviderType;
   readonly providerSubject: string | null;
   readonly scopes: readonly string[];
+  readonly loadCredentials: () => Promise<ProviderCredentials | null>;
+}
+
+export interface ProviderCredentials {
+  readonly accessToken: string | null;
+  readonly refreshToken: string | null;
 }
 
 export interface ProviderCapabilities {
