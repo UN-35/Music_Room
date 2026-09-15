@@ -40,5 +40,6 @@ import { ProvidersService } from "./providers.service";
     ProviderSecretsService,
     ProvidersService,
   ],
+  exports: [ProvidersService],
 })
 export class ProvidersModule {}

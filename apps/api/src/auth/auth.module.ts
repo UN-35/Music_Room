@@ -56,6 +56,6 @@ const entities = [
       useExisting: GoogleTokenVerifierService,
     },
   ],
-  exports: [AccessTokenGuard],
+  exports: [AccessTokenGuard, AccessTokenService],
 })
 export class AuthModule {}

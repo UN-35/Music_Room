@@ -918,6 +918,186 @@ paths:
       security: *a5
       summary: Control a provider-neutral playback device
       tags: *a6
+  /v1/vote-events:
+    post:
+      operationId: VoteEventsController_create_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateVoteEventDto"
+      responses:
+        "201":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoteEventResponseDto"
+      security: &a7
+        - bearer: []
+      summary: Create a Track Vote event
+      tags: &a8
+        - vote-events
+    get:
+      operationId: VoteEventsController_discover_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/VoteEventResponseDto"
+      security: *a7
+      tags: *a8
+  /v1/vote-events/{id}:
+    get:
+      operationId: VoteEventsController_get_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoteEventResponseDto"
+      security: *a7
+      tags: *a8
+  /v1/vote-events/{id}/invitations/{userId}:
+    post:
+      operationId: VoteEventsController_invite_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: userId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a7
+      tags: *a8
+    delete:
+      operationId: VoteEventsController_removeInvite_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: userId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a7
+      tags: *a8
+  /v1/vote-events/{id}/queue:
+    get:
+      operationId: VoteEventsController_queue_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueueResponseDto"
+      security: *a7
+      tags: *a8
+  /v1/vote-events/{id}/suggestions:
+    post:
+      operationId: VoteEventsController_suggest_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SuggestTrackDto"
+      responses:
+        "201":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuggestionResponseDto"
+      security: *a7
+      tags: *a8
+  /v1/vote-events/{id}/suggestions/{suggestionId}/votes:
+    post:
+      operationId: VoteEventsController_vote_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: suggestionId
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VoteDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuggestionResponseDto"
+      security: *a7
+      tags: *a8
+  /v1/vote-events/{id}/advance:
+    post:
+      operationId: VoteEventsController_advance_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueueResponseDto"
+      security: *a7
+      tags: *a8
 info:
   title: Music Room API
   description: Authoritative HTTP API for Music Room clients and integrations.
@@ -1500,3 +1680,128 @@ components:
           type: string
       required:
         - action
+    CreateVoteEventDto:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        visibility:
+          type: string
+          enum:
+            - public
+            - private
+          default: public
+        votingPolicy:
+          type: string
+          enum:
+            - everyone
+            - invited_only
+            - location_and_time
+          default: everyone
+        playbackDeviceId:
+          type: string
+        centerLatitude:
+          type: number
+        centerLongitude:
+          type: number
+        radiusMeters:
+          type: number
+        startsAt:
+          type: string
+        endsAt:
+          type: string
+        locationFreshnessSeconds:
+          type: number
+          default: 120
+        maxAccuracyMeters:
+          type: number
+          default: 100
+      required:
+        - title
+    VoteEventResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        hostUserId:
+          type: string
+        title:
+          type: string
+        visibility:
+          type: string
+        votingPolicy:
+          type: string
+        playbackDeviceId:
+          type: object
+        status:
+          type: string
+      required:
+        - id
+        - hostUserId
+        - title
+        - visibility
+        - votingPolicy
+        - status
+    SuggestionResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        canonicalTrackId:
+          type: string
+        suggesterUserId:
+          type: string
+        voteCount:
+          type: number
+        status:
+          type: string
+        createdAt:
+          type: string
+      required:
+        - id
+        - canonicalTrackId
+        - suggesterUserId
+        - voteCount
+        - status
+        - createdAt
+    QueueResponseDto:
+      type: object
+      properties:
+        suggestions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SuggestionResponseDto"
+      required:
+        - suggestions
+    LocationDto:
+      type: object
+      properties:
+        latitude:
+          type: number
+        longitude:
+          type: number
+        accuracy:
+          type: number
+        capturedAt:
+          type: string
+      required:
+        - latitude
+        - longitude
+        - accuracy
+        - capturedAt
+    SuggestTrackDto:
+      type: object
+      properties:
+        canonicalTrackId:
+          type: string
+        location:
+          $ref: "#/components/schemas/LocationDto"
+      required:
+        - canonicalTrackId
+    VoteDto:
+      type: object
+      properties:
+        location:
+          $ref: "#/components/schemas/LocationDto"
