@@ -7,6 +7,7 @@ const context = (connectionId: string): ProviderContext => ({
   provider: "demo",
   providerSubject: null,
   scopes: [],
+  loadCredentials: () => Promise.resolve(null),
 });
 
 describe("DemoProvider", () => {
