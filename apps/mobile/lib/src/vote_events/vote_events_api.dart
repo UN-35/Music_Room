@@ -1,0 +1,89 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../auth/data/authenticated_http_client.dart';
+import '../auth/data/client_metadata.dart';
+import '../auth/domain/auth_models.dart';
+
+class VoteEventsApi {
+  VoteEventsApi(
+    Uri baseUrl,
+    ClientMetadataProvider metadata, {
+    required AccessTokenReader accessToken,
+    required SessionRefresh refreshSession,
+    required SessionInvalidator invalidateSession,
+    http.Client? client,
+  }) : _client = AuthenticatedHttpClient(
+         baseUrl,
+         accessToken,
+         metadata,
+         refreshSession: refreshSession,
+         invalidateSession: invalidateSession,
+         client: client,
+       );
+  final AuthenticatedHttpClient _client;
+  Future<List<Object?>> events() => _list('GET', '/v1/vote-events');
+  Future<Map<String, Object?>> create(
+    String title, {
+    String visibility = 'public',
+    String votingPolicy = 'everyone',
+  }) => _json('POST', '/v1/vote-events', {
+    'title': title,
+    'visibility': visibility,
+    'votingPolicy': votingPolicy,
+  });
+  Future<Map<String, Object?>> queue(String id) =>
+      _json('GET', '/v1/vote-events/$id/queue', {});
+  Future<Map<String, Object?>> suggest(String eventId, String trackId) => _json(
+    'POST',
+    '/v1/vote-events/$eventId/suggestions',
+    {'canonicalTrackId': trackId},
+  );
+  Future<Map<String, Object?>> vote(String eventId, String suggestionId) =>
+      _json(
+        'POST',
+        '/v1/vote-events/$eventId/suggestions/$suggestionId/votes',
+        {},
+      );
+  Future<Map<String, Object?>> advance(String eventId) =>
+      _json('POST', '/v1/vote-events/$eventId/advance', {});
+  Future<List<Object?>> searchTracks(String query) => _list(
+    'GET',
+    '/v1/catalog/tracks/search?q=${Uri.encodeQueryComponent(query)}',
+  );
+  Future<List<Object?>> _list(String method, String path) async {
+    final response = await _client.request(method, path);
+    _check(response);
+    final value = jsonDecode(response.body);
+    if (value is! List<dynamic>) {
+      throw const ApiFailure(message: 'The backend returned an invalid list.');
+    }
+    return List<Object?>.from(value);
+  }
+
+  Future<Map<String, Object?>> _json(
+    String method,
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final response = await _client.request(method, path, body: body);
+    _check(response);
+    final value = jsonDecode(response.body);
+    if (value is! Map<String, dynamic>) {
+      throw const ApiFailure(
+        message: 'The backend returned an invalid response.',
+      );
+    }
+    return Map<String, Object?>.from(value);
+  }
+
+  void _check(http.Response response) {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiFailure(
+        statusCode: response.statusCode,
+        message: 'The request failed.',
+      );
+    }
+  }
+}
