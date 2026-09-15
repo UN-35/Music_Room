@@ -3,8 +3,13 @@ import 'package:flutter/material.dart';
 import 'vote_events_api.dart';
 
 class VoteEventsScreen extends StatefulWidget {
-  const VoteEventsScreen({required this.api, super.key});
+  const VoteEventsScreen({
+    required this.api,
+    required this.currentUserId,
+    super.key,
+  });
   final VoteEventsApi api;
+  final String currentUserId;
   @override
   State<VoteEventsScreen> createState() => _VoteEventsScreenState();
 }
@@ -16,8 +21,11 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   List<Object?> _tracks = <Object?>[];
   List<Object?> _queue = <Object?>[];
   String? _eventId;
+  String? _hostUserId;
   String? _error;
   bool _loading = true;
+  String _visibility = 'public';
+  String _policy = 'everyone';
   @override
   void initState() {
     super.initState();
@@ -42,8 +50,28 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
 
   Future<void> _create() async {
     try {
-      final event = await widget.api.create(_title.text);
+      final event = await widget.api.create(
+        _title.text,
+        visibility: _visibility,
+        votingPolicy: _policy,
+        location: _policy == 'location_and_time'
+            ? {
+                'centerLatitude': 0.0,
+                'centerLongitude': 0.0,
+                'radiusMeters': 1000.0,
+                'startsAt': DateTime.now()
+                    .subtract(const Duration(minutes: 1))
+                    .toUtc()
+                    .toIso8601String(),
+                'endsAt': DateTime.now()
+                    .add(const Duration(hours: 1))
+                    .toUtc()
+                    .toIso8601String(),
+              }
+            : null,
+      );
       _eventId = event['id'] as String?;
+      _hostUserId = event['hostUserId'] as String?;
       await _loadEvents();
       await _refreshQueue();
     } catch (error) {
@@ -113,6 +141,35 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
           controller: _title,
           decoration: const InputDecoration(labelText: 'Event title'),
         ),
+        DropdownButtonFormField<String>(
+          initialValue: _visibility,
+          decoration: const InputDecoration(labelText: 'Visibility'),
+          items: const [
+            DropdownMenuItem(value: 'public', child: Text('Public')),
+            DropdownMenuItem(value: 'private', child: Text('Private')),
+          ],
+          onChanged: (value) {
+            if (value != null) setState(() => _visibility = value);
+          },
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: _policy,
+          decoration: const InputDecoration(labelText: 'Voting policy'),
+          items: const [
+            DropdownMenuItem(value: 'everyone', child: Text('Everyone')),
+            DropdownMenuItem(
+              value: 'invited_only',
+              child: Text('Invited only'),
+            ),
+            DropdownMenuItem(
+              value: 'location_and_time',
+              child: Text('Location and time'),
+            ),
+          ],
+          onChanged: (value) {
+            if (value != null) setState(() => _policy = value);
+          },
+        ),
         FilledButton.icon(
           onPressed: _loading ? null : _create,
           icon: const Icon(Icons.add),
@@ -149,7 +206,10 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     title: Text('${event['title']}'),
     subtitle: Text('${event['votingPolicy']}'),
     onTap: () {
-      setState(() => _eventId = event['id'] as String?);
+      setState(() {
+        _eventId = event['id'] as String?;
+        _hostUserId = event['hostUserId'] as String?;
+      });
       _refreshQueue();
     },
   );
@@ -180,10 +240,11 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
                   onPressed: () => _vote('${item['id']}'),
                   icon: const Icon(Icons.thumb_up),
                 ),
-                IconButton(
-                  onPressed: _advance,
-                  icon: const Icon(Icons.skip_next),
-                ),
+                if (_hostUserId == widget.currentUserId)
+                  IconButton(
+                    onPressed: _advance,
+                    icon: const Icon(Icons.skip_next),
+                  ),
               ],
             ),
           ),

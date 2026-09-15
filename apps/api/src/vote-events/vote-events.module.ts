@@ -2,6 +2,8 @@ import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { AuditModule } from "../audit/audit.module";
 import { AuthModule } from "../auth/auth.module";
+import { AuthSessionEntity } from "../auth/entities/auth-session.entity";
+import { UserEntity } from "../auth/entities/user.entity";
 import { ProvidersModule } from "../providers/providers.module";
 import { BlockEntity } from "../social/entities/block.entity";
 import {
@@ -25,6 +27,8 @@ import { VoteEventsGateway } from "./vote-events.gateway";
       VoteAdvanceEntity,
       VoteOutboxEntity,
       BlockEntity,
+      AuthSessionEntity,
+      UserEntity,
     ]),
     AuditModule,
     AuthModule,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 
 import '../auth/data/authenticated_http_client.dart';
 import '../auth/data/client_metadata.dart';
@@ -28,10 +29,12 @@ class VoteEventsApi {
     String title, {
     String visibility = 'public',
     String votingPolicy = 'everyone',
+    Map<String, Object?>? location,
   }) => _json('POST', '/v1/vote-events', {
     'title': title,
     'visibility': visibility,
     'votingPolicy': votingPolicy,
+    ...?location,
   });
   Future<Map<String, Object?>> queue(String id) =>
       _json('GET', '/v1/vote-events/$id/queue', {});
@@ -46,8 +49,12 @@ class VoteEventsApi {
         '/v1/vote-events/$eventId/suggestions/$suggestionId/votes',
         {},
       );
-  Future<Map<String, Object?>> advance(String eventId) =>
-      _json('POST', '/v1/vote-events/$eventId/advance', {});
+  Future<Map<String, Object?>> advance(
+    String eventId, {
+    String? clientMutationId,
+  }) => _json('POST', '/v1/vote-events/$eventId/advance', {
+    'clientMutationId': clientMutationId ?? const Uuid().v4(),
+  });
   Future<List<Object?>> searchTracks(String query) => _list(
     'GET',
     '/v1/catalog/tracks/search?q=${Uri.encodeQueryComponent(query)}',

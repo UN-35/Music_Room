@@ -85,6 +85,8 @@ export class VoteAdvanceEntity {
   @Column({ name: "event_id", type: "uuid" }) eventId!: string;
   @Column({ name: "suggestion_id", type: "uuid" }) suggestionId!: string;
   @Column({ name: "host_user_id", type: "uuid" }) hostUserId!: string;
+  @Column({ name: "client_mutation_id", type: "uuid" })
+  clientMutationId!: string;
   @Column({
     name: "playback_status",
     type: "varchar",
