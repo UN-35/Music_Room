@@ -23,6 +23,8 @@ import {
   type EmailSender,
 } from "../../src/notifications/email-sender";
 import { DemoProvider } from "../../src/providers/demo.provider";
+import { ProvidersService } from "../../src/providers/providers.service";
+import type { ProviderTrack } from "../../src/providers/provider.types";
 
 class CapturingEmailSender implements EmailSender {
   messages: EmailMessage[] = [];
@@ -1092,5 +1094,89 @@ describe("identity API with PostgreSQL", () => {
       .set(auth(alice.tokens.accessToken))
       .send({ action: "resume" })
       .expect(200);
+  });
+
+  it("isolates DemoProvider playback state by provider connection", async () => {
+    const alice = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const bob = await registerVerifyLogin(`${randomUUID()}@example.com`);
+    const auth = (token: string): Record<string, string> => ({
+      ...clientHeaders,
+      authorization: `Bearer ${token}`,
+    });
+    const connect = async (token: string): Promise<{ id: string }> => {
+      const response = await request(server)
+        .post("/v1/providers/connections")
+        .set(auth(token))
+        .send({ provider: "demo" })
+        .expect(201);
+      return response.body as { id: string };
+    };
+    const aliceConnection = await connect(alice.tokens.accessToken);
+    const bobConnection = await connect(bob.tokens.accessToken);
+    const [aliceDevices, bobDevices] = await Promise.all([
+      request(server)
+        .post(`/v1/providers/connections/${aliceConnection.id}/devices/sync`)
+        .set(auth(alice.tokens.accessToken))
+        .expect(200),
+      request(server)
+        .post(`/v1/providers/connections/${bobConnection.id}/devices/sync`)
+        .set(auth(bob.tokens.accessToken))
+        .expect(200),
+    ]);
+    const aliceDevice = (
+      aliceDevices.body as Array<{ id: string; providerDeviceId: string }>
+    ).find((device) => device.providerDeviceId === "demo-device-living-room")!;
+    const bobDevice = (
+      bobDevices.body as Array<{ id: string; providerDeviceId: string }>
+    ).find((device) => device.providerDeviceId === "demo-device-living-room")!;
+    const search = await request(server)
+      .get("/v1/catalog/tracks/search?q=blue")
+      .set(auth(alice.tokens.accessToken))
+      .expect(200);
+    const trackId = (search.body as Array<{ id: string }>)[0]!.id;
+    await request(server)
+      .post(`/v1/playback-devices/${aliceDevice.id}/commands`)
+      .set(auth(alice.tokens.accessToken))
+      .send({ action: "play", trackId })
+      .expect(200);
+    await request(server)
+      .get(`/v1/playback-devices/${bobDevice.id}`)
+      .set(auth(bob.tokens.accessToken))
+      .expect(200)
+      .expect((response) =>
+        expect(
+          (response.body as { playbackStatus: string }).playbackStatus,
+        ).toBe("stopped"),
+      );
+    await request(server)
+      .post(`/v1/playback-devices/${bobDevice.id}/commands`)
+      .set(auth(bob.tokens.accessToken))
+      .send({ action: "play", trackId })
+      .expect(200);
+    await request(server)
+      .get(`/v1/playback-devices/${aliceDevice.id}`)
+      .set(auth(alice.tokens.accessToken))
+      .expect(200)
+      .expect((response) =>
+        expect(
+          (response.body as { playbackStatus: string }).playbackStatus,
+        ).toBe("playing"),
+      );
+
+    const service = app.get(ProvidersService);
+    const changedMetadata: ProviderTrack = {
+      providerTrackId: "demo-track-blue-hour",
+      title: "Changed title from provider",
+      artists: ["Different artist"],
+      durationMs: 999,
+      explicit: true,
+    };
+    const resolved = await service.resolveCanonical("demo", changedMetadata);
+    expect((resolved as { id: string }).id).toBe(trackId);
+    expect(
+      await dataSource.query(
+        `SELECT count(*)::int AS count FROM canonical_tracks`,
+      ),
+    ).toEqual([{ count: 1 }]);
   });
 });
