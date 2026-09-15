@@ -5,8 +5,12 @@ import '../../config/api_config.dart';
 import '../../health/health_client.dart';
 import '../../providers/provider_screen.dart';
 import '../../social/social_screen.dart';
+import '../../vote_events/vote_events_api.dart';
+import '../../vote_events/vote_events_screen.dart';
 import '../application/auth_controller.dart';
 import '../application/auth_providers.dart';
+import '../data/client_metadata.dart';
+import '../data/session_storage.dart';
 import '../domain/auth_models.dart';
 
 class AuthRoot extends ConsumerWidget {
@@ -440,6 +444,26 @@ class AccountScreen extends ConsumerWidget {
               ),
               icon: const Icon(Icons.headphones_outlined),
               label: const Text('Music and devices'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('track-vote-button'),
+              onPressed: () {
+                final api = VoteEventsApi(
+                  auth.baseUrl,
+                  PlatformClientMetadataProvider(SecureSessionStorage()),
+                  accessToken: () => auth.accessToken,
+                  refreshSession: auth.refreshForAuthenticatedRequest,
+                  invalidateSession: auth.invalidateFromTransport,
+                );
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => VoteEventsScreen(api: api),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.how_to_vote_outlined),
+              label: const Text('Track Vote'),
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(

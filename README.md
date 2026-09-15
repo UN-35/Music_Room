@@ -136,6 +136,17 @@ Mode limits, Premium/playback requirements, rate limits, and policy restrictions
 unsuitable as a credential-free evaluator dependency. The provider boundary remains
 ready for a separately configured adapter after the official documentation is rechecked.
 
+## Track Vote
+
+Track Vote events default to public visibility and the `everyone` policy. Private
+events are concealed from non-invitees; `invited_only` and `location_and_time` are
+checked by the backend for suggestions and votes. Server time is authoritative and
+submitted GPS remains spoofable input. Suggestions contain canonical Music Room track
+UUIDs and ranking is vote count descending, creation time ascending, then suggestion
+UUID ascending. The authenticated Socket.IO boundary announces committed room changes;
+clients should refresh the REST snapshot after reconnect. The credential-free evaluator
+path is available from the Track Vote button.
+
 ## Important structure
 
 ```text
