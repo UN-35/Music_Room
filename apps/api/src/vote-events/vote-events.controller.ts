@@ -27,6 +27,8 @@ import {
 } from "../common/request/client-metadata";
 import {
   CreateVoteEventDto,
+  AdvanceResponseDto,
+  AdvanceVoteEventDto,
   QueueResponseDto,
   SuggestTrackDto,
   SuggestionResponseDto,
@@ -99,6 +101,7 @@ export class VoteEventsController {
     return this.service.suggest(p.userId, id, b, c);
   }
   @Post(":id/suggestions/:suggestionId/votes")
+  @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SuggestionResponseDto })
   vote(
     @Param("id", ParseUUIDPipe) id: string,
@@ -109,11 +112,26 @@ export class VoteEventsController {
   ): Promise<Record<string, unknown>> {
     return this.service.vote(p.userId, id, sid, b, c);
   }
-  @Post(":id/advance") @ApiOkResponse({ type: QueueResponseDto }) advance(
+  @Post(":id/advance")
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ type: AdvanceResponseDto })
+  advance(
     @Param("id", ParseUUIDPipe) id: string,
+    @Body() b: AdvanceVoteEventDto,
     @CurrentPrincipal() p: AuthPrincipal,
     @ClientMetadataParameter() c: ClientMetadata,
   ): Promise<Record<string, unknown>> {
-    return this.service.advance(p.userId, id, c);
+    return this.service.advance(p.userId, id, b.clientMutationId, c);
+  }
+  @Post(":id/advances/:advanceId/retry-playback")
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ type: AdvanceResponseDto })
+  retryPlayback(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("advanceId", ParseUUIDPipe) advanceId: string,
+    @CurrentPrincipal() p: AuthPrincipal,
+    @ClientMetadataParameter() c: ClientMetadata,
+  ): Promise<Record<string, unknown>> {
+    return this.service.retryPlayback(p.userId, id, advanceId, c);
   }
 }

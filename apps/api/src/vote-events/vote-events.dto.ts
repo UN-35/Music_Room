@@ -10,6 +10,7 @@ import {
   IsPositive,
   IsString,
   IsUUID,
+  ValidateNested,
   Length,
   Max,
   Min,
@@ -76,12 +77,14 @@ export class SuggestTrackDto {
   @ApiPropertyOptional({ type: LocationDto })
   @IsOptional()
   @Type(() => LocationDto)
+  @ValidateNested()
   location?: LocationDto;
 }
 export class VoteDto {
   @ApiPropertyOptional({ type: LocationDto })
   @IsOptional()
   @Type(() => LocationDto)
+  @ValidateNested()
   location?: LocationDto;
 }
 export class VoteEventResponseDto {
@@ -104,4 +107,15 @@ export class SuggestionResponseDto {
 export class QueueResponseDto {
   @ApiProperty({ type: [SuggestionResponseDto] })
   suggestions!: SuggestionResponseDto[];
+}
+export class AdvanceVoteEventDto {
+  @ApiProperty() @IsUUID() clientMutationId!: string;
+}
+export class AdvanceResponseDto {
+  @ApiProperty() advanceId!: string;
+  @ApiProperty({ type: SuggestionResponseDto })
+  selected!: SuggestionResponseDto;
+  @ApiProperty() playbackStatus!: string;
+  @ApiPropertyOptional() playbackError!: string | null;
+  @ApiProperty({ type: QueueResponseDto }) queue!: QueueResponseDto;
 }

@@ -1089,13 +1089,42 @@ paths:
           in: path
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdvanceVoteEventDto"
       responses:
         "200":
           description: ""
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/QueueResponseDto"
+                $ref: "#/components/schemas/AdvanceResponseDto"
+      security: *a7
+      tags: *a8
+  /v1/vote-events/{id}/advances/{advanceId}/retry-playback:
+    post:
+      operationId: VoteEventsController_retryPlayback_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: advanceId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdvanceResponseDto"
       security: *a7
       tags: *a8
 info:
@@ -1805,3 +1834,28 @@ components:
       properties:
         location:
           $ref: "#/components/schemas/LocationDto"
+    AdvanceVoteEventDto:
+      type: object
+      properties:
+        clientMutationId:
+          type: string
+      required:
+        - clientMutationId
+    AdvanceResponseDto:
+      type: object
+      properties:
+        advanceId:
+          type: string
+        selected:
+          $ref: "#/components/schemas/SuggestionResponseDto"
+        playbackStatus:
+          type: string
+        playbackError:
+          type: object
+        queue:
+          $ref: "#/components/schemas/QueueResponseDto"
+      required:
+        - advanceId
+        - selected
+        - playbackStatus
+        - queue

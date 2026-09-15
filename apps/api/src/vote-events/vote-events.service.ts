@@ -12,7 +12,10 @@ import { DataSource, EntityManager, Repository } from "typeorm";
 import { AuditService } from "../audit/audit.service";
 import type { ClientMetadata } from "../common/request/client-metadata";
 import { ProvidersService } from "../providers/providers.service";
-import { CanonicalTrackEntity } from "../providers/entities/catalog.entity";
+import {
+  CanonicalArtistEntity,
+  CanonicalTrackEntity,
+} from "../providers/entities/catalog.entity";
 import { BlockEntity } from "../social/entities/block.entity";
 import { UserEntity } from "../auth/entities/user.entity";
 import {
@@ -134,7 +137,10 @@ export class VoteEventsService {
       .where("e.status='active' AND e.visibility='private'")
       .getMany();
     for (const row of privateRows)
-      if (!result.some((event) => event.id === row.id))
+      if (
+        !result.some((event) => event.id === row.id) &&
+        (await this.canView(row, userId))
+      )
         result.push(this.eventResponse(row));
     return result;
   }
@@ -193,7 +199,22 @@ export class VoteEventsService {
         code: "HOST_REQUIRED",
         message: "Only the host may manage invitations.",
       });
-    await this.invitations.delete({ eventId, userId: targetId });
+    await this.dataSource.transaction(async (manager) => {
+      const locked = await this.lockEvent(manager, eventId);
+      if (locked.hostUserId !== userId)
+        throw new ForbiddenException({
+          code: "HOST_REQUIRED",
+          message: "Only the host may manage invitations.",
+        });
+      await manager
+        .getRepository(VoteEventInvitationEntity)
+        .delete({ eventId, userId: targetId });
+      await this.enqueue(manager, "vote.access_changed", eventId, {
+        eventId,
+        userId: targetId,
+      });
+    });
+    await this.gateway.dispatchPending();
     await this.audit.record({
       actorUserId: userId,
       action: "vote_event.invite_remove",
@@ -209,11 +230,6 @@ export class VoteEventsService {
     input: SuggestTrackDto,
     client: ClientMetadata,
   ): Promise<Json> {
-    const event = await this.authorizeParticipation(
-      userId,
-      eventId,
-      input.location,
-    );
     const track = await this.dataSource
       .getRepository(CanonicalTrackEntity)
       .findOneBy({ id: input.canonicalTrackId });
@@ -223,8 +239,17 @@ export class VoteEventsService {
         message: "Track not found.",
       });
     const result = await this.dataSource.transaction(async (manager) => {
-      await this.lockEvent(manager, event.id);
-      await manager
+      const event = await this.lockEvent(manager, eventId);
+      await this.authorizeParticipationLocked(
+        manager,
+        userId,
+        event,
+        input.location,
+      );
+      const existingSuggestion = await manager
+        .getRepository(VoteSuggestionEntity)
+        .findOneBy({ eventId, canonicalTrackId: input.canonicalTrackId });
+      const inserted = await manager
         .getRepository(VoteSuggestionEntity)
         .createQueryBuilder()
         .insert()
@@ -238,10 +263,11 @@ export class VoteEventsService {
       const suggestion = await manager
         .getRepository(VoteSuggestionEntity)
         .findOneByOrFail({ eventId, canonicalTrackId: input.canonicalTrackId });
-      await this.enqueue(manager, "vote.suggestion_added", eventId, {
-        suggestionId: suggestion.id,
-        eventId,
-      });
+      if (!existingSuggestion && inserted.identifiers.length > 0)
+        await this.enqueue(manager, "vote.suggestion_added", eventId, {
+          suggestionId: suggestion.id,
+          eventId,
+        });
       await this.audit.record({
         actorUserId: userId,
         action: "vote_event.suggest",
@@ -252,7 +278,7 @@ export class VoteEventsService {
       });
       return this.suggestionResponse(manager, suggestion);
     });
-    this.gateway.emit(eventId, "suggestion_added", result);
+    await this.gateway.dispatchPending();
     return result;
   }
 
@@ -263,23 +289,38 @@ export class VoteEventsService {
     input: VoteDto,
     client: ClientMetadata,
   ): Promise<Json> {
-    await this.authorizeParticipation(userId, eventId, input.location);
     const result = await this.dataSource.transaction(async (manager) => {
+      const event = await this.lockEvent(manager, eventId);
+      await this.authorizeParticipationLocked(
+        manager,
+        userId,
+        event,
+        input.location,
+      );
       const suggestion = await manager
         .getRepository(VoteSuggestionEntity)
         .findOneBy({ id: suggestionId, eventId });
       if (!suggestion) throw this.notFound("SUGGESTION_NOT_FOUND");
-      await manager
+      if (suggestion.status === "selected")
+        throw new ConflictException({
+          code: "SUGGESTION_ALREADY_SELECTED",
+          message: "This suggestion has already been selected.",
+        });
+      const existingVote = await manager
+        .getRepository(VoteEntity)
+        .findOneBy({ suggestionId, userId });
+      const inserted = await manager
         .getRepository(VoteEntity)
         .createQueryBuilder()
         .insert()
         .values({ eventId, suggestionId, userId })
         .orIgnore()
         .execute();
-      await this.enqueue(manager, "vote.ranking_changed", eventId, {
-        eventId,
-        suggestionId,
-      });
+      if (!existingVote && inserted.identifiers.length > 0)
+        await this.enqueue(manager, "vote.ranking_changed", eventId, {
+          eventId,
+          suggestionId,
+        });
       await this.audit.record({
         actorUserId: userId,
         action: "vote_event.vote",
@@ -290,7 +331,7 @@ export class VoteEventsService {
       });
       return this.suggestionResponse(manager, suggestion);
     });
-    this.gateway.emit(eventId, "ranking_changed", result);
+    await this.gateway.dispatchPending();
     return result;
   }
 
@@ -303,6 +344,7 @@ export class VoteEventsService {
   async advance(
     userId: string,
     eventId: string,
+    clientMutationId: string,
     client: ClientMetadata,
   ): Promise<Json> {
     const result = await this.dataSource.transaction(async (manager) => {
@@ -313,18 +355,27 @@ export class VoteEventsService {
           message: "Only the host may advance the queue.",
         });
       const ranked = await this.ranked(manager, eventId, true);
+      const advanceRepo = manager.getRepository(VoteAdvanceEntity);
+      const prior = await advanceRepo.findOneBy({ eventId, clientMutationId });
+      if (prior) {
+        const selected = await manager
+          .getRepository(VoteSuggestionEntity)
+          .findOneByOrFail({ id: prior.suggestionId });
+        return {
+          event,
+          winner: await this.suggestionResponse(manager, selected),
+          advanceId: prior.id,
+          playbackStatus: prior.playbackStatus,
+          playbackError: prior.playbackError,
+          executePlayback: false,
+        };
+      }
       const winner = ranked[0];
       if (!winner)
         throw new ConflictException({
           code: "QUEUE_EMPTY",
           message: "There is no queued track to advance.",
         });
-      const advanceRepo = manager.getRepository(VoteAdvanceEntity);
-      const existing = await advanceRepo.findOneBy({
-        eventId,
-        suggestionId: String(winner.id),
-      });
-      if (existing) return { event, winner, advanceId: existing.id };
       await manager
         .getRepository(VoteSuggestionEntity)
         .update({ id: String(winner.id) }, { status: "selected" });
@@ -333,6 +384,7 @@ export class VoteEventsService {
           eventId,
           suggestionId: String(winner.id),
           hostUserId: userId,
+          clientMutationId,
           playbackStatus: event.playbackDeviceId ? "pending" : "succeeded",
           playbackError: null,
         }),
@@ -350,9 +402,9 @@ export class VoteEventsService {
         metadata: { eventId, suggestionId: String(winner.id) },
         manager,
       });
-      return { event, winner, advanceId: advance.id };
+      return { event, winner, advanceId: advance.id, executePlayback: true };
     });
-    if (result.event.playbackDeviceId) {
+    if (result.event.playbackDeviceId && result.executePlayback) {
       try {
         await this.providers.command(
           userId,
@@ -363,6 +415,11 @@ export class VoteEventsService {
         await this.dataSource
           .getRepository(VoteAdvanceEntity)
           .update({ id: result.advanceId }, { playbackStatus: "succeeded" });
+        await this.recordPlayback(
+          result.advanceId,
+          result.event.id,
+          "succeeded",
+        );
       } catch (error) {
         await this.dataSource.getRepository(VoteAdvanceEntity).update(
           { id: result.advanceId },
@@ -372,26 +429,110 @@ export class VoteEventsService {
               error instanceof Error ? error.name : "PROVIDER_ERROR",
           },
         );
+        await this.recordPlayback(result.advanceId, result.event.id, "failed");
       }
     }
-    return this.queue(userId, eventId);
+    await this.gateway.dispatchPending();
+    const advance = await this.dataSource
+      .getRepository(VoteAdvanceEntity)
+      .findOneByOrFail({ id: result.advanceId });
+    return {
+      advanceId: advance.id,
+      selected: result.winner,
+      playbackStatus: advance.playbackStatus,
+      playbackError: advance.playbackError,
+      queue: await this.queue(userId, eventId),
+    };
+  }
+
+  async retryPlayback(
+    userId: string,
+    eventId: string,
+    advanceId: string,
+    client: ClientMetadata,
+  ): Promise<Json> {
+    const advance = await this.dataSource
+      .getRepository(VoteAdvanceEntity)
+      .findOneBy({ id: advanceId, eventId, hostUserId: userId });
+    if (!advance) throw this.notFound("ADVANCE_NOT_FOUND");
+    const event = await this.eventOr404(eventId);
+    if (!event.playbackDeviceId)
+      throw new ConflictException({
+        code: "PLAYBACK_NOT_CONFIGURED",
+        message: "This event has no playback device.",
+      });
+    const suggestion = await this.suggestions.findOneByOrFail({
+      id: advance.suggestionId,
+      eventId,
+    });
+    try {
+      await this.providers.command(
+        userId,
+        event.playbackDeviceId,
+        { action: "play", trackId: suggestion.canonicalTrackId },
+        client,
+      );
+      await this.dataSource
+        .getRepository(VoteAdvanceEntity)
+        .update(
+          { id: advanceId },
+          { playbackStatus: "succeeded", playbackError: null },
+        );
+      await this.recordPlayback(advanceId, eventId, "succeeded");
+    } catch (error) {
+      await this.dataSource.getRepository(VoteAdvanceEntity).update(
+        { id: advanceId },
+        {
+          playbackStatus: "failed",
+          playbackError: error instanceof Error ? error.name : "PROVIDER_ERROR",
+        },
+      );
+      await this.recordPlayback(advanceId, eventId, "failed");
+    }
+    await this.gateway.dispatchPending();
+    const current = await this.dataSource
+      .getRepository(VoteAdvanceEntity)
+      .findOneByOrFail({ id: advanceId });
+    return {
+      advanceId: current.id,
+      selected: await this.suggestionResponse(
+        this.dataSource.manager,
+        suggestion,
+      ),
+      playbackStatus: current.playbackStatus,
+      playbackError: current.playbackError,
+      queue: await this.queue(userId, eventId),
+    };
   }
 
   async authorizeView(userId: string, eventId: string): Promise<boolean> {
     const event = await this.events.findOneBy({ id: eventId });
     return event ? this.canView(event, userId) : false;
   }
-  private async authorizeParticipation(
+  private async authorizeParticipationLocked(
+    manager: EntityManager,
     userId: string,
-    eventId: string,
+    event: VoteEventEntity,
     location?: LocationDto,
   ): Promise<VoteEventEntity> {
-    const event = await this.eventOr404(eventId);
-    if (!(await this.canView(event, userId))) throw this.notFound();
+    const blocked = await manager.getRepository(BlockEntity).exists({
+      where: [
+        { blockerId: event.hostUserId, blockedId: userId },
+        { blockerId: userId, blockedId: event.hostUserId },
+      ],
+    });
+    const invited = await manager
+      .getRepository(VoteEventInvitationEntity)
+      .existsBy({ eventId: event.id, userId });
+    if (
+      event.hostUserId !== userId &&
+      (blocked || (event.visibility === "private" && !invited))
+    )
+      throw this.notFound();
     if (
       event.votingPolicy === "invited_only" &&
       event.hostUserId !== userId &&
-      !(await this.invitations.existsBy({ eventId, userId }))
+      !invited
     )
       throw new ForbiddenException({
         code: "VOTE_NOT_ALLOWED",
@@ -422,6 +563,14 @@ export class VoteEventsService {
       return false;
     const now = Date.now();
     const captured = Date.parse(location.capturedAt);
+    if (
+      !Number.isFinite(location.latitude) ||
+      !Number.isFinite(location.longitude) ||
+      !Number.isFinite(location.accuracy) ||
+      location.accuracy < 0 ||
+      Number.isNaN(captured)
+    )
+      return false;
     if (
       now < event.startsAt.getTime() ||
       now > event.endsAt.getTime() ||
@@ -519,6 +668,18 @@ export class VoteEventsService {
     const count = await manager
       .getRepository(VoteEntity)
       .countBy({ suggestionId: row.id });
+    const track = await manager
+      .getRepository(CanonicalTrackEntity)
+      .findOneBy({ id: row.canonicalTrackId });
+    const links = (await manager.query(
+      "SELECT artist_id FROM track_artists WHERE track_id = $1",
+      [row.canonicalTrackId],
+    )) as unknown as Array<{ artist_id: string }>;
+    const artists = links.length
+      ? await manager
+          .getRepository(CanonicalArtistEntity)
+          .findByIds(links.map((link) => link.artist_id))
+      : [];
     return {
       id: row.id,
       canonicalTrackId: row.canonicalTrackId,
@@ -526,6 +687,8 @@ export class VoteEventsService {
       voteCount: count,
       status: row.status,
       createdAt: row.createdAt.toISOString(),
+      title: track?.title ?? "Unknown track",
+      artists: artists.map((artist) => artist.displayName),
     };
   }
   private eventResponse(event: VoteEventEntity): Json {
@@ -565,5 +728,19 @@ export class VoteEventsService {
           .getRepository(VoteOutboxEntity)
           .create({ topic, aggregateId, payload, publishedAt: null }),
       );
+  }
+
+  private async recordPlayback(
+    advanceId: string,
+    eventId: string,
+    status: "succeeded" | "failed",
+  ): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      await this.enqueue(manager, "vote.playback_status_changed", eventId, {
+        advanceId,
+        eventId,
+        playbackStatus: status,
+      });
+    });
   }
 }

@@ -458,7 +458,10 @@ class AccountScreen extends ConsumerWidget {
                 );
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => VoteEventsScreen(api: api),
+                    builder: (_) => VoteEventsScreen(
+                      api: api,
+                      currentUserId: auth.user!.id,
+                    ),
                   ),
                 );
               },
