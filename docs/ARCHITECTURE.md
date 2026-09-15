@@ -328,6 +328,11 @@ DemoProvider is registered today; a disabled provider produces a stable
 track UUID and metadata. Playback resolves that canonical UUID through the owning
 connection's provider mapping before invoking an adapter.
 
+Provider-track IDs are stable adapter identities. Resolution locks the provider/item key,
+checks an existing mapping before creating canonical rows, and preserves the mapped
+canonical UUID if later provider metadata changes; it never creates an orphan canonical
+track or silently remaps the provider ID.
+
 Provider connections are separate from Google authentication identities. Their sensitive
 token columns are excluded from ordinary queries and are designed for AES-256-GCM
 material using the dedicated `FIELD_ENCRYPTION_KEY`. Mobile installations identify an app

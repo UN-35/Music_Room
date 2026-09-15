@@ -1,4 +1,13 @@
 import { DemoProvider } from "./demo.provider";
+import type { ProviderContext } from "./provider.types";
+
+const context = (connectionId: string): ProviderContext => ({
+  connectionId,
+  userId: `user-${connectionId}`,
+  provider: "demo",
+  providerSubject: null,
+  scopes: [],
+});
 
 describe("DemoProvider", () => {
   it("has deterministic search and resolution", async () => {
@@ -15,24 +24,36 @@ describe("DemoProvider", () => {
 
   it("supports deterministic devices and playback", async () => {
     const provider = new DemoProvider();
-    const devices = await provider.listPlaybackDevices();
+    const alice = context("alice-connection");
+    const bob = context("bob-connection");
+    const devices = await provider.listPlaybackDevices(alice);
     expect(devices.map((device) => device.providerDeviceId)).toEqual([
       "demo-device-living-room",
       "demo-device-headphones",
     ]);
 
     await expect(
-      provider.playTrack("demo-device-living-room", "demo-track-blue-hour"),
+      provider.playTrack(
+        alice,
+        "demo-device-living-room",
+        "demo-track-blue-hour",
+      ),
     ).resolves.toMatchObject({
       status: "playing",
       providerTrackId: "demo-track-blue-hour",
     });
     await expect(
-      provider.pause("demo-device-living-room"),
+      provider.pause(alice, "demo-device-living-room"),
     ).resolves.toMatchObject({ status: "paused" });
     await expect(
-      provider.resume("demo-device-living-room"),
+      provider.resume(alice, "demo-device-living-room"),
     ).resolves.toMatchObject({ status: "playing" });
+    await expect(
+      provider.getPlaybackState(bob, "demo-device-living-room"),
+    ).resolves.toMatchObject({
+      status: "stopped",
+      connectionId: "bob-connection",
+    });
   });
 
   it.each([

@@ -4,6 +4,7 @@ import {
   ProviderDevice,
   ProviderError,
   ProviderPlaybackState,
+  ProviderContext,
   ProviderTrack,
 } from "./provider.types";
 
@@ -101,62 +102,79 @@ export class DemoProvider implements MusicProvider {
     return { ...track, artists: [...track.artists] };
   }
 
-  async listPlaybackDevices(): Promise<ProviderDevice[]> {
+  async listPlaybackDevices(
+    context: ProviderContext,
+  ): Promise<ProviderDevice[]> {
     await Promise.resolve();
+    this.checkContext(context);
     this.checkFailure();
     return DEVICES.map((device) => ({ ...device }));
   }
 
   async getPlaybackState(
+    context: ProviderContext,
     providerDeviceId: string,
   ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
-    this.checkDevice(providerDeviceId);
-    return this.state(providerDeviceId);
+    this.checkDevice(context, providerDeviceId);
+    return this.state(context, providerDeviceId);
   }
 
   async playTrack(
+    context: ProviderContext,
     providerDeviceId: string,
     providerTrackId: string,
   ): Promise<ProviderPlaybackState> {
-    this.checkDevice(providerDeviceId);
+    this.checkDevice(context, providerDeviceId);
     await this.resolveTrack(providerTrackId);
-    const state = this.state(providerDeviceId);
+    const state = this.state(context, providerDeviceId);
     state.status = "playing";
     state.providerTrackId = providerTrackId;
     state.positionMs = 0;
     return { ...state };
   }
 
-  async pause(providerDeviceId: string): Promise<ProviderPlaybackState> {
+  async pause(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
-    this.checkDevice(providerDeviceId);
-    const state = this.state(providerDeviceId);
+    this.checkDevice(context, providerDeviceId);
+    const state = this.state(context, providerDeviceId);
     state.status = "paused";
     return { ...state };
   }
 
-  async resume(providerDeviceId: string): Promise<ProviderPlaybackState> {
+  async resume(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
-    this.checkDevice(providerDeviceId);
-    const state = this.state(providerDeviceId);
+    this.checkDevice(context, providerDeviceId);
+    const state = this.state(context, providerDeviceId);
     state.status = state.providerTrackId ? "playing" : "stopped";
     return { ...state };
   }
 
-  async stop(providerDeviceId: string): Promise<ProviderPlaybackState> {
+  async stop(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
-    this.checkDevice(providerDeviceId);
-    const state = this.state(providerDeviceId);
+    this.checkDevice(context, providerDeviceId);
+    const state = this.state(context, providerDeviceId);
     state.status = "stopped";
     state.positionMs = 0;
     return { ...state };
   }
 
-  async next(providerDeviceId: string): Promise<ProviderPlaybackState> {
+  async next(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
-    this.checkDevice(providerDeviceId);
-    const state = this.state(providerDeviceId);
+    this.checkDevice(context, providerDeviceId);
+    const state = this.state(context, providerDeviceId);
     const index = TRACKS.findIndex(
       (track) => track.providerTrackId === state.providerTrackId,
     );
@@ -167,16 +185,21 @@ export class DemoProvider implements MusicProvider {
     return { ...state };
   }
 
-  private state(providerDeviceId: string): ProviderPlaybackState {
-    const existing = this.states.get(providerDeviceId);
+  private state(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): ProviderPlaybackState {
+    const key = `${context.connectionId}:${providerDeviceId}`;
+    const existing = this.states.get(key);
     if (existing) return existing;
     const created: ProviderPlaybackState = {
+      connectionId: context.connectionId,
       providerDeviceId,
       status: "stopped",
       providerTrackId: null,
       positionMs: 0,
     };
-    this.states.set(providerDeviceId, created);
+    this.states.set(key, created);
     return created;
   }
 
@@ -189,7 +212,19 @@ export class DemoProvider implements MusicProvider {
       );
   }
 
-  private checkDevice(providerDeviceId: string): void {
+  private checkContext(context: ProviderContext): void {
+    if (context.provider !== this.type)
+      throw new ProviderError(
+        "unsupported",
+        "Provider context does not match DemoProvider.",
+      );
+  }
+
+  private checkDevice(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): void {
+    this.checkContext(context);
     this.checkFailure();
     const device = DEVICES.find(
       (candidate) => candidate.providerDeviceId === providerDeviceId,

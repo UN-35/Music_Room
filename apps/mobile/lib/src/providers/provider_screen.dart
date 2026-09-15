@@ -77,12 +77,34 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
 
   Future<void> _connectAndSync() async {
     try {
-      final connected = connection ?? await api.connectDemo();
+      final connected =
+          connection == null || connection!['status'] != 'connected'
+          ? await api.connectDemo()
+          : connection!;
       final synced = await api.syncDevices(connected['id']! as String);
       if (mounted) {
         setState(() {
           connection = connected;
           devices = synced;
+        });
+      }
+    } on Object catch (value) {
+      if (mounted) setState(() => error = value.toString());
+    }
+  }
+
+  Future<void> _disconnect() async {
+    final current = connection;
+    if (current == null) return;
+    try {
+      await api.disconnect(current['id']! as String);
+      if (mounted) {
+        setState(() {
+          connection = {...current, 'status': 'disconnected'};
+          devices = devices.map((item) {
+            final device = item as Map<String, Object?>;
+            return {...device, 'isAvailable': false};
+          }).toList();
         });
       }
     } on Object catch (value) {
@@ -99,11 +121,13 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
     }
   }
 
-  Future<void> _command(String action, [String? trackId]) async {
-    final id = selectedDevice;
-    if (id == null) return;
+  Future<void> _command(
+    String deviceId,
+    String action, [
+    String? trackId,
+  ]) async {
     try {
-      final updated = await api.command(id, action, trackId: trackId);
+      final updated = await api.command(deviceId, action, trackId: trackId);
       if (mounted) {
         setState(
           () => devices = devices.map((item) {
@@ -139,13 +163,19 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
           Text('${installations.length} registered installation(s)'),
           const Divider(),
           Text('DemoProvider', style: Theme.of(context).textTheme.titleMedium),
-          Text(connection == null ? 'Not connected' : 'Connected'),
+          Text(connection?['status'] as String? ?? 'Not connected'),
           const SizedBox(height: 8),
           FilledButton.icon(
             onPressed: _connectAndSync,
             icon: const Icon(Icons.sync),
             label: const Text('Connect and sync devices'),
           ),
+          if (connection != null && connection!['status'] == 'connected')
+            TextButton.icon(
+              onPressed: _disconnect,
+              icon: const Icon(Icons.link_off),
+              label: const Text('Disconnect provider'),
+            ),
           const SizedBox(height: 16),
           TextField(
             controller: query,
@@ -187,7 +217,7 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
       icon: const Icon(Icons.play_arrow),
       onPressed: selectedDevice == null
           ? null
-          : () => _command('play', track['id']! as String),
+          : () => _command(selectedDevice!, 'play', track['id']! as String),
     ),
   );
 
@@ -197,10 +227,20 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
     subtitle: Text(
       '${device['deviceType']} · ${device['playbackStatus'] ?? 'stopped'}',
     ),
-    secondary: IconButton(
-      tooltip: 'Pause playback',
-      icon: const Icon(Icons.pause),
-      onPressed: () => _command('pause'),
+    secondary: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Pause this device',
+          icon: const Icon(Icons.pause),
+          onPressed: () => _command(device['id']! as String, 'pause'),
+        ),
+        IconButton(
+          tooltip: 'Resume this device',
+          icon: const Icon(Icons.play_arrow),
+          onPressed: () => _command(device['id']! as String, 'resume'),
+        ),
+      ],
     ),
   );
 }

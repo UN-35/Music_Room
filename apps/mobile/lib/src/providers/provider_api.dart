@@ -37,6 +37,19 @@ class ProviderApi {
   Future<Map<String, Object?>> connectDemo() =>
       _json('POST', '/v1/providers/connections', body: {'provider': 'demo'});
 
+  Future<void> disconnect(String connectionId) async {
+    final response = await _client.request(
+      'DELETE',
+      '/v1/providers/connections/$connectionId',
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiFailure(
+        statusCode: response.statusCode,
+        message: 'The provider connection could not be disconnected.',
+      );
+    }
+  }
+
   Future<List<Object?>> searchTracks(String query) => _list(
     'GET',
     '/v1/catalog/tracks/search?q=${Uri.encodeQueryComponent(query)}',

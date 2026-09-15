@@ -29,6 +29,7 @@ import {
   ProviderError,
   type MusicProvider,
   type ProviderDevice,
+  type ProviderContext,
   type ProviderPlaybackState,
   type ProviderTrack,
 } from "./provider.types";
@@ -225,7 +226,9 @@ export class ProvidersService {
     }
     let providerDevices: ProviderDevice[];
     try {
-      providerDevices = await provider.listPlaybackDevices();
+      providerDevices = await provider.listPlaybackDevices(
+        this.providerContext(connection),
+      );
     } catch (error) {
       await this.markSyncFailure(connectionId, this.providerCode(error));
       throw this.providerHttpError(error);
@@ -345,6 +348,7 @@ export class ProvidersService {
           message: "Provider is not connected.",
         });
       const provider = this.registry.get(connection.provider);
+      const context = this.providerContext(connection);
       try {
         if (input.action === "play") {
           if (!input.trackId)
@@ -364,16 +368,17 @@ export class ProvidersService {
               message: "Track is not resolved for this provider.",
             });
           state = await provider.playTrack(
+            context,
             locked.providerDeviceId,
             mapping.providerTrackId,
           );
         } else if (input.action === "pause")
-          state = await provider.pause(locked.providerDeviceId);
+          state = await provider.pause(context, locked.providerDeviceId);
         else if (input.action === "resume")
-          state = await provider.resume(locked.providerDeviceId);
+          state = await provider.resume(context, locked.providerDeviceId);
         else if (input.action === "stop")
-          state = await provider.stop(locked.providerDeviceId);
-        else state = await provider.next(locked.providerDeviceId);
+          state = await provider.stop(context, locked.providerDeviceId);
+        else state = await provider.next(context, locked.providerDeviceId);
       } catch (error) {
         throw this.providerHttpError(error);
       }
@@ -399,7 +404,7 @@ export class ProvidersService {
     return this.device(userId, id);
   }
 
-  private async resolveCanonical(
+  async resolveCanonical(
     providerType: string,
     track: ProviderTrack,
   ): Promise<Record<string, unknown>> {
@@ -415,6 +420,29 @@ export class ProvidersService {
         ProviderTrackMappingEntity,
       );
       const relationRepository = manager.getRepository(TrackArtistEntity);
+      await manager.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+        [`${providerType}:${track.providerTrackId}`],
+      );
+      const existingMapping = await mappingRepository.findOneBy({
+        provider: providerType,
+        providerTrackId: track.providerTrackId,
+      });
+      if (existingMapping) {
+        const existingTrack = await trackRepository.findOneByOrFail({
+          id: existingMapping.canonicalTrackId,
+        });
+        const existingLinks = await relationRepository.findBy({
+          trackId: existingTrack.id,
+        });
+        const existingArtists = await artistRepository.findBy(
+          existingLinks.map((link) => ({ id: link.artistId })),
+        );
+        return this.trackResponse(
+          existingTrack,
+          existingArtists.map((artist) => artist.displayName),
+        );
+      }
       await trackRepository
         .createQueryBuilder()
         .insert()
@@ -472,6 +500,18 @@ export class ProvidersService {
         message: "Provider connection not found.",
       });
     return connection;
+  }
+
+  private providerContext(
+    connection: ProviderConnectionEntity,
+  ): ProviderContext {
+    return {
+      connectionId: connection.id,
+      userId: connection.userId,
+      provider: connection.provider as ProviderContext["provider"],
+      providerSubject: connection.providerSubject,
+      scopes: connection.scopes,
+    };
   }
   private async ownedDevice(
     userId: string,

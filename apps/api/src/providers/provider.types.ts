@@ -18,10 +18,19 @@ export interface ProviderDevice {
 }
 
 export interface ProviderPlaybackState {
+  connectionId: string;
   providerDeviceId: string;
   status: PlaybackStatus;
   providerTrackId: string | null;
   positionMs: number;
+}
+
+export interface ProviderContext {
+  readonly connectionId: string;
+  readonly userId: string;
+  readonly provider: ProviderType;
+  readonly providerSubject: string | null;
+  readonly scopes: readonly string[];
 }
 
 export interface ProviderCapabilities {
@@ -57,14 +66,30 @@ export interface MusicProvider {
   readonly capabilities: ProviderCapabilities;
   searchTracks(query: string): Promise<ProviderTrack[]>;
   resolveTrack(providerTrackId: string): Promise<ProviderTrack>;
-  listPlaybackDevices(): Promise<ProviderDevice[]>;
-  getPlaybackState(providerDeviceId: string): Promise<ProviderPlaybackState>;
+  listPlaybackDevices(context: ProviderContext): Promise<ProviderDevice[]>;
+  getPlaybackState(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState>;
   playTrack(
+    context: ProviderContext,
     providerDeviceId: string,
     providerTrackId: string,
   ): Promise<ProviderPlaybackState>;
-  pause(providerDeviceId: string): Promise<ProviderPlaybackState>;
-  resume(providerDeviceId: string): Promise<ProviderPlaybackState>;
-  stop(providerDeviceId: string): Promise<ProviderPlaybackState>;
-  next(providerDeviceId: string): Promise<ProviderPlaybackState>;
+  pause(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState>;
+  resume(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState>;
+  stop(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState>;
+  next(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState>;
 }
