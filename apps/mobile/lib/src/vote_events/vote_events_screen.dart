@@ -1,15 +1,21 @@
 import 'package:flutter/material.dart';
 
+import 'location_provider.dart';
 import 'vote_events_api.dart';
+import 'vote_events_realtime.dart';
 
 class VoteEventsScreen extends StatefulWidget {
   const VoteEventsScreen({
     required this.api,
     required this.currentUserId,
+    this.locationProvider,
+    this.realtime,
     super.key,
   });
   final VoteEventsApi api;
   final String currentUserId;
+  final CurrentLocationProvider? locationProvider;
+  final VoteEventsRealtime? realtime;
   @override
   State<VoteEventsScreen> createState() => _VoteEventsScreenState();
 }
@@ -17,6 +23,9 @@ class VoteEventsScreen extends StatefulWidget {
 class _VoteEventsScreenState extends State<VoteEventsScreen> {
   final _title = TextEditingController(text: 'Open Track Vote');
   final _query = TextEditingController(text: 'blue');
+  final _radius = TextEditingController(text: '1000');
+  final _starts = TextEditingController();
+  final _ends = TextEditingController();
   List<Object?> _events = <Object?>[];
   List<Object?> _tracks = <Object?>[];
   List<Object?> _queue = <Object?>[];
@@ -36,6 +45,10 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   void dispose() {
     _title.dispose();
     _query.dispose();
+    _radius.dispose();
+    _starts.dispose();
+    _ends.dispose();
+    widget.realtime?.dispose();
     super.dispose();
   }
 
@@ -50,28 +63,33 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
 
   Future<void> _create() async {
     try {
+      Map<String, Object?>? location;
+      if (_policy == 'location_and_time') {
+        final position =
+            await (widget.locationProvider ?? GeolocatorLocationProvider())
+                .current();
+        final now = DateTime.now().toUtc();
+        location = {
+          'centerLatitude': position['latitude'],
+          'centerLongitude': position['longitude'],
+          'radiusMeters': double.tryParse(_radius.text) ?? 1000,
+          'startsAt': _starts.text.isEmpty
+              ? now.toIso8601String()
+              : _starts.text,
+          'endsAt': _ends.text.isEmpty
+              ? now.add(const Duration(hours: 1)).toIso8601String()
+              : _ends.text,
+        };
+      }
       final event = await widget.api.create(
         _title.text,
         visibility: _visibility,
         votingPolicy: _policy,
-        location: _policy == 'location_and_time'
-            ? {
-                'centerLatitude': 0.0,
-                'centerLongitude': 0.0,
-                'radiusMeters': 1000.0,
-                'startsAt': DateTime.now()
-                    .subtract(const Duration(minutes: 1))
-                    .toUtc()
-                    .toIso8601String(),
-                'endsAt': DateTime.now()
-                    .add(const Duration(hours: 1))
-                    .toUtc()
-                    .toIso8601String(),
-              }
-            : null,
+        location: location,
       );
       _eventId = event['id'] as String?;
       _hostUserId = event['hostUserId'] as String?;
+      widget.realtime?.connect(_eventId!, _refreshQueue);
       await _loadEvents();
       await _refreshQueue();
     } catch (error) {
@@ -103,7 +121,11 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   Future<void> _suggest(String id) async {
     if (_eventId == null) return;
     try {
-      await widget.api.suggest(_eventId!, id);
+      final location = _policy == 'location_and_time'
+          ? await (widget.locationProvider ?? GeolocatorLocationProvider())
+                .current()
+          : null;
+      await widget.api.suggest(_eventId!, id, location: location);
       await _refreshQueue();
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -113,7 +135,11 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   Future<void> _vote(String id) async {
     if (_eventId == null) return;
     try {
-      await widget.api.vote(_eventId!, id);
+      final location = _policy == 'location_and_time'
+          ? await (widget.locationProvider ?? GeolocatorLocationProvider())
+                .current()
+          : null;
+      await widget.api.vote(_eventId!, id, location: location);
       await _refreshQueue();
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -152,6 +178,25 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
             if (value != null) setState(() => _visibility = value);
           },
         ),
+        if (_policy == 'location_and_time') ...[
+          TextField(
+            controller: _radius,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Radius (metres)'),
+          ),
+          TextField(
+            controller: _starts,
+            decoration: const InputDecoration(
+              labelText: 'Start time (ISO 8601, optional)',
+            ),
+          ),
+          TextField(
+            controller: _ends,
+            decoration: const InputDecoration(
+              labelText: 'End time (ISO 8601, optional)',
+            ),
+          ),
+        ],
         DropdownButtonFormField<String>(
           initialValue: _policy,
           decoration: const InputDecoration(labelText: 'Voting policy'),
@@ -227,28 +272,35 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     }
     final values = (_queue.first as Map<String, Object?>)['suggestions'];
     if (values is! List) return [const Text('No suggestions yet.')];
-    return values
-        .whereType<Map<String, Object?>>()
-        .map(
-          (item) => ListTile(
-            title: Text('Track ${item['canonicalTrackId']}'),
-            subtitle: Text('${item['voteCount']} votes'),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  onPressed: () => _vote('${item['id']}'),
-                  icon: const Icon(Icons.thumb_up),
-                ),
-                if (_hostUserId == widget.currentUserId)
-                  IconButton(
-                    onPressed: _advance,
-                    icon: const Icon(Icons.skip_next),
-                  ),
-              ],
-            ),
+    final rows = <Widget>[
+      ...values.whereType<Map<String, Object?>>().map(
+        (item) => ListTile(
+          title: Text('${item['title'] ?? item['canonicalTrackId']}'),
+          subtitle: Text(
+            '${item['artists'] ?? ''} • ${item['voteCount']} votes',
           ),
-        )
-        .toList();
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                onPressed: () => _vote('${item['id']}'),
+                icon: const Icon(Icons.thumb_up),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
+    if (_hostUserId == widget.currentUserId) {
+      rows.insert(
+        0,
+        FilledButton.icon(
+          onPressed: _advance,
+          icon: const Icon(Icons.skip_next),
+          label: const Text('Advance next winner'),
+        ),
+      );
+    }
+    return rows;
   }
 }

@@ -6,6 +6,7 @@ import '../../health/health_client.dart';
 import '../../providers/provider_screen.dart';
 import '../../social/social_screen.dart';
 import '../../vote_events/vote_events_api.dart';
+import '../../vote_events/vote_events_realtime.dart';
 import '../../vote_events/vote_events_screen.dart';
 import '../application/auth_controller.dart';
 import '../application/auth_providers.dart';
@@ -461,6 +462,10 @@ class AccountScreen extends ConsumerWidget {
                     builder: (_) => VoteEventsScreen(
                       api: api,
                       currentUserId: auth.user!.id,
+                      realtime: VoteEventsRealtime(
+                        baseUrl: auth.baseUrl,
+                        accessToken: () => auth.accessToken,
+                      ),
                     ),
                   ),
                 );

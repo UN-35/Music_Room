@@ -99,7 +99,7 @@ test, and terms/constraint recheck against official documentation.
 
 **Dependencies:** Milestones 3-4.
 
-## Milestone 6 - Music Track Vote (in progress)
+## Milestone 6 - Music Track Vote (in progress: reliability evidence pass)
 
 **What gets built:** Event creation/discovery/invitations, public/private visibility,
 all three voting policies, suggestions, votes, ranked queue, host advance, live updates,
@@ -115,9 +115,10 @@ transactional parallel tests with synchronization barriers, REST/WebSocket e2e, 
 metadata tests, mobile integration, and focused k6 vote burst smoke test.
 
 **Dependencies:** Milestones 4-5. The current slice includes the event schema, policy-checked
-REST API, deterministic queue/advance logic, authenticated Socket.IO room boundary, and
-the first mobile workflow. Full barrier concurrency, WebSocket e2e, and k6 evidence remain
-required before closing this milestone.
+REST API, deterministic queue/advance logic, an independent PostgreSQL outbox dispatcher,
+revalidated authenticated Socket.IO room delivery, and a location-aware mobile workflow.
+The full barrier concurrency matrix, multi-client revocation e2e, and executed k6 evidence
+remain required before closing this milestone.
 
 ## Milestone 7 - Music Playlist Editor
 

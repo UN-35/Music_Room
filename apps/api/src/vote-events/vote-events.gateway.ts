@@ -13,7 +13,7 @@ import {
 } from "@nestjs/websockets";
 import type { Server, Socket } from "socket.io";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, Repository } from "typeorm";
+import { Repository } from "typeorm";
 import { AccessTokenService } from "../auth/services/access-token.service";
 import { AuthSessionEntity } from "../auth/entities/auth-session.entity";
 import { UserEntity } from "../auth/entities/user.entity";
@@ -27,7 +27,6 @@ export class VoteEventsGateway {
   @WebSocketServer() server!: Server;
   constructor(
     private readonly tokens: AccessTokenService,
-    private readonly dataSource: DataSource,
     @InjectRepository(AuthSessionEntity)
     private readonly sessions: Repository<AuthSessionEntity>,
     @InjectRepository(UserEntity)
@@ -47,13 +46,15 @@ export class VoteEventsGateway {
     }
     try {
       const claims = await this.tokens.verify(raw);
+      if (claims.typ !== ACCESS_TOKEN_TYPE || claims.email_verified !== true)
+        throw new UnauthorizedException();
+      socket.userId = claims.sub;
+      socket.sessionId = claims.sid;
       const [session, user] = await Promise.all([
         this.sessions.findOneBy({ id: claims.sid, userId: claims.sub }),
         this.users.findOneBy({ id: claims.sub }),
       ]);
       if (
-        claims.typ !== ACCESS_TOKEN_TYPE ||
-        claims.email_verified !== true ||
         !session ||
         session.revokedAt ||
         session.expiresAt <= new Date() ||
@@ -62,9 +63,9 @@ export class VoteEventsGateway {
         !user.emailVerifiedAt
       )
         throw new UnauthorizedException();
-      socket.userId = claims.sub;
-      socket.sessionId = claims.sid;
     } catch {
+      delete socket.userId;
+      delete socket.sessionId;
       socket.disconnect(true);
     }
   }
@@ -75,6 +76,8 @@ export class VoteEventsGateway {
   ): Promise<{ joined: boolean }> {
     if (
       !socket.userId ||
+      !socket.sessionId ||
+      !(await this.isSessionValid(socket.userId, socket.sessionId)) ||
       !body?.eventId ||
       !(await this.events.authorizeView(socket.userId, body.eventId))
     )
@@ -82,32 +85,56 @@ export class VoteEventsGateway {
     await socket.join(`vote-event:${body.eventId}`);
     return { joined: true };
   }
-  emit(eventId: string, topic: string, payload: Record<string, unknown>): void {
-    this.server?.to(`vote-event:${eventId}`).emit(topic, payload);
+
+  private async isSessionValid(
+    userId: string,
+    sessionId: string,
+  ): Promise<boolean> {
+    const [session, user] = await Promise.all([
+      this.sessions.findOneBy({ id: sessionId, userId }),
+      this.users.findOneBy({ id: userId }),
+    ]);
+    return Boolean(
+      session &&
+      !session.revokedAt &&
+      session.expiresAt > new Date() &&
+      user &&
+      user.status === AccountStatus.Active &&
+      user.emailVerifiedAt,
+    );
+  }
+  async emitCommitted(row: VoteOutboxEntity): Promise<boolean> {
+    if (!this.server) return false;
+    const sockets = await this.server
+      .in(`vote-event:${row.aggregateId}`)
+      .fetchSockets();
+    for (const socket of sockets) {
+      const candidate = socket as unknown as AuthSocket;
+      if (
+        !candidate.userId ||
+        !candidate.sessionId ||
+        !(await this.isCurrentViewer(
+          candidate.userId,
+          candidate.sessionId,
+          row.aggregateId,
+        ))
+      ) {
+        candidate.disconnect(true);
+        continue;
+      }
+      candidate.emit(row.topic, row.payload);
+    }
+    return true;
   }
 
-  async dispatchPending(): Promise<void> {
-    if (!this.server) return;
-    while (true) {
-      const dispatched = await this.dataSource.transaction(async (manager) => {
-        const row = await manager
-          .getRepository(VoteOutboxEntity)
-          .createQueryBuilder("o")
-          .where("o.published_at IS NULL")
-          .orderBy("o.created_at", "ASC")
-          .setLock("pessimistic_write")
-          .setOnLocked("skip_locked")
-          .getOne();
-        if (!row) return false;
-        this.server
-          .to(`vote-event:${row.aggregateId}`)
-          .emit(row.topic, row.payload);
-        await manager
-          .getRepository(VoteOutboxEntity)
-          .update({ id: row.id }, { publishedAt: new Date() });
-        return true;
-      });
-      if (!dispatched) return;
-    }
+  private async isCurrentViewer(
+    userId: string,
+    sessionId: string,
+    eventId: string,
+  ): Promise<boolean> {
+    return Boolean(
+      (await this.isSessionValid(userId, sessionId)) &&
+      (await this.events.authorizeView(userId, eventId)),
+    );
   }
 }
