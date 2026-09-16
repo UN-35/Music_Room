@@ -13,6 +13,7 @@ import { FriendshipEntity } from "./entities/friendship.entity";
 import { PreferenceEntity } from "./entities/preference.entity";
 import { ProfileEntity } from "./entities/profile.entity";
 import type { ProfilePatchDto, PreferenceDto } from "./social.dto";
+import { lockUsers } from "../common/database/lock-users";
 
 type Viewer = "owner" | "friend" | "stranger" | "anonymous" | "blocked";
 
@@ -143,7 +144,7 @@ export class SocialService {
           code: "USER_NOT_FOUND",
           message: "User not found.",
         });
-      await this.lockUsers(manager, userId, targetId);
+      await lockUsers(manager, userId, targetId);
       if (
         await manager.getRepository(BlockEntity).exists({
           where: [
@@ -277,7 +278,7 @@ export class SocialService {
           code: "USER_NOT_FOUND",
           message: "User not found.",
         });
-      await this.lockUsers(manager, userId, targetId);
+      await lockUsers(manager, userId, targetId);
       const blockRepo = manager.getRepository(BlockEntity);
       if (blocked) {
         if (
@@ -316,7 +317,7 @@ export class SocialService {
   ): Promise<Record<string, string[]>> {
     const normalized = input.value.trim().toLocaleLowerCase();
     return this.dataSource.transaction(async (manager) => {
-      await this.lockUsers(manager, userId);
+      await lockUsers(manager, userId);
       const repo = manager.getRepository(PreferenceEntity);
       if (add) {
         const exists = await repo.existsBy({
@@ -407,18 +408,6 @@ export class SocialService {
 
   private pair(a: string, b: string): { a: string; b: string } {
     return a < b ? { a, b } : { a: b, b: a };
-  }
-  private async lockUsers(
-    manager: import("typeorm").EntityManager,
-    ...userIds: string[]
-  ): Promise<void> {
-    const repository = manager.getRepository(UserEntity);
-    for (const id of [...new Set(userIds)].sort())
-      await repository
-        .createQueryBuilder("u")
-        .setLock("pessimistic_write")
-        .where("u.id = :id", { id })
-        .getOneOrFail();
   }
   private async profileRow(userId: string): Promise<ProfileEntity> {
     let row = await this.profiles.findOneBy({ userId });

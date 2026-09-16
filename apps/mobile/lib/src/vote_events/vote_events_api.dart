@@ -87,6 +87,14 @@ class VoteEventsApi {
   }) => _json('POST', '/v1/vote-events/$eventId/advance', {
     'clientMutationId': clientMutationId ?? const Uuid().v4(),
   });
+  Future<Map<String, Object?>> retryPlayback(
+    String eventId,
+    String advanceId,
+  ) => _json(
+    'POST',
+    '/v1/vote-events/$eventId/advances/$advanceId/retry-playback',
+    {},
+  );
   Future<List<Object?>> searchTracks(String query) => _list(
     'GET',
     '/v1/catalog/tracks/search?q=${Uri.encodeQueryComponent(query)}',

@@ -107,6 +107,9 @@ export class SuggestionResponseDto {
 export class QueueResponseDto {
   @ApiProperty({ type: [SuggestionResponseDto] })
   suggestions!: SuggestionResponseDto[];
+  @ApiPropertyOptional() playbackStatus?: string;
+  @ApiPropertyOptional() playbackError?: string | null;
+  @ApiPropertyOptional() advanceId?: string;
 }
 export class AdvanceVoteEventDto {
   @ApiProperty() @IsUUID() clientMutationId!: string;

@@ -35,6 +35,9 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   bool _loading = true;
   String _visibility = 'public';
   String _policy = 'everyone';
+  String _eventPolicy = 'everyone';
+  String _eventVisibility = 'public';
+  String? _advanceId;
   @override
   void initState() {
     super.initState();
@@ -89,6 +92,8 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       );
       _eventId = event['id'] as String?;
       _hostUserId = event['hostUserId'] as String?;
+      _eventPolicy = event['votingPolicy'] as String? ?? _policy;
+      _eventVisibility = event['visibility'] as String? ?? _visibility;
       widget.realtime?.connect(_eventId!, _refreshQueue);
       await _loadEvents();
       await _refreshQueue();
@@ -103,6 +108,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     try {
       final result = await widget.api.queue(id);
       _queue = [result];
+      _advanceId = result['advanceId'] as String? ?? _advanceId;
       if (mounted) setState(() {});
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -121,7 +127,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   Future<void> _suggest(String id) async {
     if (_eventId == null) return;
     try {
-      final location = _policy == 'location_and_time'
+      final location = _eventPolicy == 'location_and_time'
           ? await (widget.locationProvider ?? GeolocatorLocationProvider())
                 .current()
           : null;
@@ -135,7 +141,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   Future<void> _vote(String id) async {
     if (_eventId == null) return;
     try {
-      final location = _policy == 'location_and_time'
+      final location = _eventPolicy == 'location_and_time'
           ? await (widget.locationProvider ?? GeolocatorLocationProvider())
                 .current()
           : null;
@@ -149,7 +155,18 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   Future<void> _advance() async {
     if (_eventId == null) return;
     try {
-      await widget.api.advance(_eventId!);
+      final result = await widget.api.advance(_eventId!);
+      _advanceId = result['advanceId'] as String?;
+      await _refreshQueue();
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
+  Future<void> _retryPlayback() async {
+    if (_eventId == null || _advanceId == null) return;
+    try {
+      await widget.api.retryPlayback(_eventId!, _advanceId!);
       await _refreshQueue();
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -225,6 +242,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
           ..._events.whereType<Map<String, Object?>>().map(_eventTile),
         ],
         if (_eventId != null) ...[
+          Text('Event: $_eventVisibility / $_eventPolicy'),
           _heading('Find a track'),
           TextField(
             controller: _query,
@@ -250,14 +268,25 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   Widget _eventTile(Map<String, Object?> event) => ListTile(
     title: Text('${event['title']}'),
     subtitle: Text('${event['votingPolicy']}'),
-    onTap: () {
-      setState(() {
-        _eventId = event['id'] as String?;
-        _hostUserId = event['hostUserId'] as String?;
-      });
-      _refreshQueue();
-    },
+    onTap: () => _selectEvent(event['id'] as String?),
   );
+  Future<void> _selectEvent(String? id) async {
+    if (id == null) return;
+    try {
+      final event = await widget.api.event(id);
+      setState(() {
+        _eventId = id;
+        _hostUserId = event['hostUserId'] as String?;
+        _eventPolicy = event['votingPolicy'] as String? ?? 'everyone';
+        _eventVisibility = event['visibility'] as String? ?? 'public';
+      });
+      await _refreshQueue();
+      widget.realtime?.connect(id, _refreshQueue);
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
   Widget _trackTile(Map<String, Object?> track) => ListTile(
     title: Text('${track['title']}'),
     subtitle: Text('${track['artists']}'),
@@ -272,7 +301,21 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     }
     final values = (_queue.first as Map<String, Object?>)['suggestions'];
     if (values is! List) return [const Text('No suggestions yet.')];
+    final queue = _queue.first as Map<String, Object?>;
     final rows = <Widget>[
+      if (queue['playbackStatus'] != null)
+        ListTile(
+          title: Text('Playback: ${queue['playbackStatus']}'),
+          subtitle: Text('${queue['playbackError'] ?? ''}'),
+          trailing:
+              queue['playbackStatus'] == 'failed' &&
+                  _hostUserId == widget.currentUserId
+              ? TextButton(
+                  onPressed: _retryPlayback,
+                  child: const Text('Retry playback'),
+                )
+              : null,
+        ),
       ...values.whereType<Map<String, Object?>>().map(
         (item) => ListTile(
           title: Text('${item['title'] ?? item['canonicalTrackId']}'),
