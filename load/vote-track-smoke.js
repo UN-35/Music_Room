@@ -2,10 +2,9 @@ import http from "k6/http";
 import { check, sleep } from "k6";
 
 const base = __ENV.API_URL || "http://127.0.0.1:3000";
-const token = __ENV.ACCESS_TOKEN;
+const tokens = (__ENV.ACCESS_TOKENS || __ENV.ACCESS_TOKEN || "").split(",").filter(Boolean);
 const eventId = __ENV.EVENT_ID;
 const trackId = __ENV.TRACK_ID;
-const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
 
 export const options = {
   vus: Number(__ENV.VUS || 5),
@@ -14,7 +13,9 @@ export const options = {
 };
 
 export default function () {
-  if (!token || !eventId || !trackId) throw new Error("ACCESS_TOKEN, EVENT_ID and TRACK_ID are required");
+  if (!tokens.length || !eventId || !trackId) throw new Error("ACCESS_TOKENS, EVENT_ID and TRACK_ID are required");
+  const token = tokens[(__VU - 1) % tokens.length];
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   const queue = http.get(`${base}/v1/vote-events/${eventId}/queue`, { headers });
   check(queue, { "queue is authorized": (r) => r.status === 200 });
   const suggestion = http.post(`${base}/v1/vote-events/${eventId}/suggestions`, JSON.stringify({ canonicalTrackId: trackId }), { headers });

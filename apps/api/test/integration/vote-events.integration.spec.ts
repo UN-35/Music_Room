@@ -11,6 +11,9 @@ import {
   type EmailSender,
 } from "../../src/notifications/email-sender";
 import { AuthTokensDto } from "../../src/auth/dto/auth.dto";
+import { AccountStatus } from "../../src/auth/auth.constants";
+import { UserEntity } from "../../src/auth/entities/user.entity";
+import { VoteEventsService } from "../../src/vote-events/vote-events.service";
 import { ProvidersService } from "../../src/providers/providers.service";
 import { DemoProvider } from "../../src/providers/demo.provider";
 import {
@@ -248,6 +251,50 @@ describe("Track Vote PostgreSQL integration", () => {
     expect(advances.every((response) => response.status < 500)).toBe(true);
     expect(await db.getRepository(VoteAdvanceEntity).countBy({ eventId })).toBe(
       1,
+    );
+  });
+
+  it("counts 50 distinct PostgreSQL-authorized voters exactly once", async () => {
+    const host = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Fifty voters" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const suggestion = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    const suggestionId = (JSON.parse(suggestion.text) as { id: string }).id;
+    const voters = Array.from({ length: 50 }, () => {
+      const email = `${randomUUID()}@example.com`;
+      return {
+        id: randomUUID(),
+        email,
+        emailNormalized: email.toLowerCase(),
+        status: AccountStatus.Active,
+        emailVerifiedAt: new Date(),
+      };
+    });
+    await db.getRepository(UserEntity).save(voters);
+    const service = app.get(VoteEventsService);
+    const client = {
+      installationId: "concurrency",
+      platform: "test",
+      device: "test",
+      appVersion: "test",
+      requestId: "concurrency",
+      ipAddress: "127.0.0.1",
+    };
+    await Promise.all(
+      voters.map((voter) =>
+        service.vote(voter.id, eventId, suggestionId, {}, client),
+      ),
+    );
+    expect(await db.getRepository(VoteEntity).countBy({ suggestionId })).toBe(
+      50,
     );
   });
 });

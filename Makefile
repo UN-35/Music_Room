@@ -11,7 +11,7 @@ DART ?= dart
 	backend-typecheck backend-format-check backend-build backend-check \
 	migration-run migration-revert migration-show migration-generate \
 	openapi-generate openapi-check mobile-run mobile-analyze mobile-test \
-	mobile-format-check mobile-check \
+	mobile-format-check mobile-check vote-load vote-load-setup \
 	repository-check check
 
 help: ## Show available commands.
@@ -105,5 +105,8 @@ vote-load: ## Run the Track Vote k6 smoke with temporary supplied credentials.
 	@test -n "$(ACCESS_TOKEN)" -a -n "$(EVENT_ID)" -a -n "$(TRACK_ID)" || (printf '%s\n' 'Set ACCESS_TOKEN, EVENT_ID, and TRACK_ID.' && exit 1)
 	@command -v k6 >/dev/null || (printf '%s\n' 'k6 is not installed; see README for the Docker command.' && exit 1)
 	k6 run load/vote-track-smoke.js
+
+vote-load-setup: ## Create temporary verified users/event IDs under /tmp for vote-load.
+	node scripts/setup-vote-load.mjs
 
 check: repository-check backend-check mobile-check ## Run all local foundation checks.
