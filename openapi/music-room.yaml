@@ -1835,6 +1835,12 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SuggestionResponseDto"
+        playbackStatus:
+          type: string
+        playbackError:
+          type: object
+        advanceId:
+          type: string
       required:
         - suggestions
     LocationDto:

@@ -213,4 +213,41 @@ describe("Track Vote PostgreSQL integration", () => {
         .countBy({ topic: "vote.ranking_changed" }),
     ).toBe(1);
   });
+
+  it("converges concurrent same-track suggestions and advances", async () => {
+    const host = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Concurrent" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const suggestions = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        withHeaders(
+          request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+        )
+          .set("authorization", `Bearer ${host.accessToken}`)
+          .send({ canonicalTrackId: trackId }),
+      ),
+    );
+    expect(suggestions.every((response) => response.status < 500)).toBe(true);
+    expect(
+      await db.query(
+        "SELECT count(*)::int AS count FROM vote_suggestions WHERE event_id=$1",
+        [eventId],
+      ),
+    ).toEqual([{ count: 1 }]);
+    const mutation = randomUUID();
+    const advances = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        withHeaders(request(server).post(`/v1/vote-events/${eventId}/advance`))
+          .set("authorization", `Bearer ${host.accessToken}`)
+          .send({ clientMutationId: mutation }),
+      ),
+    );
+    expect(advances.every((response) => response.status < 500)).toBe(true);
+    expect(await db.getRepository(VoteAdvanceEntity).countBy({ eventId })).toBe(
+      1,
+    );
+  });
 });

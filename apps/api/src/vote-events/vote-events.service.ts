@@ -19,6 +19,7 @@ import {
 import { BlockEntity } from "../social/entities/block.entity";
 import { UserEntity } from "../auth/entities/user.entity";
 import { ProfileEntity } from "../social/entities/profile.entity";
+import { lockUsers } from "../common/database/lock-users";
 import {
   CreateVoteEventDto,
   LocationDto,
@@ -163,28 +164,35 @@ export class VoteEventsService {
     targetId: string,
     client: ClientMetadata,
   ): Promise<void> {
-    const event = await this.eventOr404(eventId);
-    if (event.hostUserId !== userId)
-      throw new ForbiddenException({
-        code: "HOST_REQUIRED",
-        message: "Only the host may manage invitations.",
-      });
-    if (userId === targetId || !(await this.usersExist(targetId)))
-      throw new NotFoundException({
-        code: "USER_NOT_FOUND",
-        message: "User not found.",
-      });
-    if (await this.blocked(userId, targetId))
-      throw new ConflictException({
-        code: "BLOCKED_RELATIONSHIP",
-        message: "This invitation is unavailable.",
-      });
-    await this.invitations
-      .createQueryBuilder()
-      .insert()
-      .values({ eventId, userId: targetId })
-      .orIgnore()
-      .execute();
+    await this.dataSource.transaction(async (manager) => {
+      await lockUsers(manager, userId, targetId);
+      const event = await this.lockEvent(manager, eventId);
+      if (event.hostUserId !== userId)
+        throw new ForbiddenException({
+          code: "HOST_REQUIRED",
+          message: "Only the host may manage invitations.",
+        });
+      if (
+        userId === targetId ||
+        !(await manager.getRepository(UserEntity).existsBy({ id: targetId }))
+      )
+        throw new NotFoundException({
+          code: "USER_NOT_FOUND",
+          message: "User not found.",
+        });
+      if (await this.blockedWith(manager, userId, targetId))
+        throw new ConflictException({
+          code: "BLOCKED_RELATIONSHIP",
+          message: "This invitation is unavailable.",
+        });
+      await manager
+        .getRepository(VoteEventInvitationEntity)
+        .createQueryBuilder()
+        .insert()
+        .values({ eventId, userId: targetId })
+        .orIgnore()
+        .execute();
+    });
     await this.audit.record({
       actorUserId: userId,
       action: "vote_event.invite",
@@ -225,13 +233,8 @@ export class VoteEventsService {
     targetId: string,
     client: ClientMetadata,
   ): Promise<void> {
-    const event = await this.eventOr404(eventId);
-    if (event.hostUserId !== userId)
-      throw new ForbiddenException({
-        code: "HOST_REQUIRED",
-        message: "Only the host may manage invitations.",
-      });
     await this.dataSource.transaction(async (manager) => {
+      await lockUsers(manager, userId, targetId);
       const locked = await this.lockEvent(manager, eventId);
       if (locked.hostUserId !== userId)
         throw new ForbiddenException({
@@ -270,7 +273,9 @@ export class VoteEventsService {
         code: "TRACK_NOT_FOUND",
         message: "Track not found.",
       });
+    const eventForLock = await this.eventOr404(eventId);
     const result = await this.dataSource.transaction(async (manager) => {
+      await lockUsers(manager, userId, eventForLock.hostUserId);
       const event = await this.lockEvent(manager, eventId);
       await this.authorizeParticipationLocked(
         manager,
@@ -321,7 +326,9 @@ export class VoteEventsService {
     input: VoteDto,
     client: ClientMetadata,
   ): Promise<Json> {
+    const eventForLock = await this.eventOr404(eventId);
     const result = await this.dataSource.transaction(async (manager) => {
+      await lockUsers(manager, userId, eventForLock.hostUserId);
       const event = await this.lockEvent(manager, eventId);
       await this.authorizeParticipationLocked(
         manager,
@@ -370,7 +377,15 @@ export class VoteEventsService {
   async queue(userId: string, eventId: string): Promise<Json> {
     const event = await this.eventOr404(eventId);
     if (!(await this.canView(event, userId))) throw this.notFound();
-    return { suggestions: await this.ranked(this.dataSource.manager, eventId) };
+    const latestAdvance = await this.dataSource
+      .getRepository(VoteAdvanceEntity)
+      .findOne({ where: { eventId }, order: { createdAt: "DESC" } });
+    return {
+      suggestions: await this.ranked(this.dataSource.manager, eventId),
+      playbackStatus: latestAdvance?.playbackStatus,
+      playbackError: latestAdvance?.playbackError,
+      advanceId: latestAdvance?.id,
+    };
   }
 
   async advance(
@@ -547,12 +562,7 @@ export class VoteEventsService {
     event: VoteEventEntity,
     location?: LocationDto,
   ): Promise<VoteEventEntity> {
-    const blocked = await manager.getRepository(BlockEntity).exists({
-      where: [
-        { blockerId: event.hostUserId, blockedId: userId },
-        { blockerId: userId, blockedId: event.hostUserId },
-      ],
-    });
+    const blocked = await this.blockedWith(manager, event.hostUserId, userId);
     const invited = await manager
       .getRepository(VoteEventInvitationEntity)
       .existsBy({ eventId: event.id, userId });
@@ -636,6 +646,18 @@ export class VoteEventsService {
   }
   private async blocked(a: string, b: string): Promise<boolean> {
     return this.dataSource.getRepository(BlockEntity).exists({
+      where: [
+        { blockerId: a, blockedId: b },
+        { blockerId: b, blockedId: a },
+      ],
+    });
+  }
+  private async blockedWith(
+    manager: EntityManager,
+    a: string,
+    b: string,
+  ): Promise<boolean> {
+    return manager.getRepository(BlockEntity).exists({
       where: [
         { blockerId: a, blockedId: b },
         { blockerId: b, blockedId: a },
