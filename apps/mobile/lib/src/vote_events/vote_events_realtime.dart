@@ -37,8 +37,18 @@ class VoteEventsRealtime {
     socket.on('reconnect_attempt', (_) {
       socket.auth = {'accessToken': accessToken()};
     });
-    socket.on('connect_error', (_) async {
-      if (_refreshAttempted || refreshSession == null) return;
+    socket.on('connect_error', (error) async {
+      final code = _authErrorCode(error);
+      if (code == 'AUTH_SESSION_INVALID') {
+        await invalidateSession?.call();
+        dispose();
+        return;
+      }
+      if (code != 'AUTH_ACCESS_EXPIRED' ||
+          _refreshAttempted ||
+          refreshSession == null) {
+        return;
+      }
       _refreshAttempted = true;
       try {
         await refreshSession!();
@@ -60,6 +70,14 @@ class VoteEventsRealtime {
     ]) {
       socket.on(topic, (_) => onChanged());
     }
+  }
+
+  String? _authErrorCode(Object? error) {
+    if (error is Map) {
+      final data = error['data'];
+      if (data is Map && data['code'] is String) return data['code'] as String;
+    }
+    return null;
   }
 
   void dispose() {
