@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../providers/provider_api.dart';
+import '../social/social_api.dart';
 import 'location_provider.dart';
 import 'vote_events_api.dart';
 import 'vote_events_realtime.dart';
@@ -10,12 +12,16 @@ class VoteEventsScreen extends StatefulWidget {
     required this.currentUserId,
     this.locationProvider,
     this.realtime,
+    this.providerApi,
+    this.socialApi,
     super.key,
   });
   final VoteEventsApi api;
   final String currentUserId;
   final CurrentLocationProvider? locationProvider;
   final VoteEventsRealtime? realtime;
+  final ProviderApi? providerApi;
+  final SocialApi? socialApi;
   @override
   State<VoteEventsScreen> createState() => _VoteEventsScreenState();
 }
@@ -38,10 +44,16 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   String _eventPolicy = 'everyone';
   String _eventVisibility = 'public';
   String? _advanceId;
+  List<Object?> _devices = <Object?>[];
+  String? _selectedDeviceId;
+  final _inviteQuery = TextEditingController();
+  List<Object?> _inviteSearch = <Object?>[];
+  List<Object?> _invitations = <Object?>[];
   @override
   void initState() {
     super.initState();
     _loadEvents();
+    _loadDevices();
   }
 
   @override
@@ -51,8 +63,17 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     _radius.dispose();
     _starts.dispose();
     _ends.dispose();
+    _inviteQuery.dispose();
     widget.realtime?.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadDevices() async {
+    if (widget.providerApi == null) return;
+    try {
+      _devices = await widget.providerApi!.devices();
+      if (mounted) setState(() {});
+    } catch (_) {}
   }
 
   Future<void> _loadEvents() async {
@@ -89,6 +110,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
         visibility: _visibility,
         votingPolicy: _policy,
         location: location,
+        playbackDeviceId: _selectedDeviceId,
       );
       _eventId = event['id'] as String?;
       _hostUserId = event['hostUserId'] as String?;
@@ -97,6 +119,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       widget.realtime?.connect(_eventId!, _refreshQueue);
       await _loadEvents();
       await _refreshQueue();
+      await _loadInvitations();
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
@@ -113,6 +136,24 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
+  }
+
+  Future<void> _searchInvitees() async {
+    if (widget.socialApi == null) return;
+    try {
+      _inviteSearch = await widget.socialApi!.searchUsers(_inviteQuery.text);
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
+  Future<void> _loadInvitations() async {
+    if (_eventId == null || widget.socialApi == null) return;
+    try {
+      _invitations = await widget.api.invitations(_eventId!);
+      if (mounted) setState(() {});
+    } catch (_) {}
   }
 
   Future<void> _search() async {
@@ -195,6 +236,29 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
             if (value != null) setState(() => _visibility = value);
           },
         ),
+        if (widget.providerApi != null)
+          DropdownButtonFormField<String?>(
+            initialValue: _selectedDeviceId,
+            decoration: const InputDecoration(
+              labelText: 'Playback device (optional)',
+            ),
+            items: <DropdownMenuItem<String?>>[
+              const DropdownMenuItem(
+                value: null,
+                child: Text('No playback device'),
+              ),
+              ..._devices
+                  .whereType<Map<String, Object?>>()
+                  .where((d) => d['isAvailable'] == true)
+                  .map(
+                    (d) => DropdownMenuItem(
+                      value: d['id'] as String?,
+                      child: Text('${d['name']}'),
+                    ),
+                  ),
+            ],
+            onChanged: (value) => setState(() => _selectedDeviceId = value),
+          ),
         if (_policy == 'location_and_time') ...[
           TextField(
             controller: _radius,
@@ -243,6 +307,51 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
         ],
         if (_eventId != null) ...[
           Text('Event: $_eventVisibility / $_eventPolicy'),
+          if (_hostUserId == widget.currentUserId &&
+              widget.socialApi != null) ...[
+            TextField(
+              controller: _inviteQuery,
+              decoration: const InputDecoration(
+                labelText: 'Search users to invite',
+              ),
+              onSubmitted: (_) => _searchInvitees(),
+            ),
+            OutlinedButton(
+              onPressed: _searchInvitees,
+              child: const Text('Search invitees'),
+            ),
+            ..._inviteSearch.whereType<Map<String, Object?>>().map(
+              (user) => ListTile(
+                title: Text(
+                  '${(user['public'] as Map?)?['displayName'] ?? user['id']}',
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.person_add),
+                  onPressed: () async {
+                    await widget.api.invite(_eventId!, '${user['id']}');
+                    await _loadInvitations();
+                  },
+                ),
+              ),
+            ),
+            ..._invitations.whereType<Map<String, Object?>>().map(
+              (invitation) => ListTile(
+                title: Text(
+                  '${(invitation['user'] as Map?)?['displayName'] ?? ''}',
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.remove_circle_outline),
+                  onPressed: () async {
+                    final id = (invitation['user'] as Map?)?['id'] as String?;
+                    if (id != null) {
+                      await widget.api.removeInvitation(_eventId!, id);
+                      await _loadInvitations();
+                    }
+                  },
+                ),
+              ),
+            ),
+          ],
           _heading('Find a track'),
           TextField(
             controller: _query,
@@ -281,6 +390,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
         _eventVisibility = event['visibility'] as String? ?? 'public';
       });
       await _refreshQueue();
+      await _loadInvitations();
       widget.realtime?.connect(id, _refreshQueue);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());

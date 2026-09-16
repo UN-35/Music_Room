@@ -154,7 +154,9 @@ foreground OS location only when needed; GPS spoofing remains a known limitation
 The focused k6 smoke takes temporary credentials and IDs through the environment:
 
 ```sh
-ACCESS_TOKEN=... EVENT_ID=... TRACK_ID=... make vote-load
+VOTE_LOAD_USERS=10 make vote-load-setup
+. /tmp/music-room-vote-load.env
+make vote-load
 ```
 
 If k6 is unavailable, use the official image:

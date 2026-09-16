@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/api_config.dart';
 import '../../health/health_client.dart';
+import '../../providers/provider_api.dart';
 import '../../providers/provider_screen.dart';
+import '../../social/social_api.dart';
 import '../../social/social_screen.dart';
 import '../../vote_events/vote_events_api.dart';
 import '../../vote_events/vote_events_realtime.dart';
@@ -457,6 +459,9 @@ class AccountScreen extends ConsumerWidget {
                   refreshSession: auth.refreshForAuthenticatedRequest,
                   invalidateSession: auth.invalidateFromTransport,
                 );
+                final metadata = PlatformClientMetadataProvider(
+                  SecureSessionStorage(),
+                );
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => VoteEventsScreen(
@@ -465,6 +470,20 @@ class AccountScreen extends ConsumerWidget {
                       realtime: VoteEventsRealtime(
                         baseUrl: auth.baseUrl,
                         accessToken: () => auth.accessToken,
+                      ),
+                      providerApi: ProviderApi(
+                        auth.baseUrl,
+                        metadata,
+                        accessToken: () => auth.accessToken,
+                        refreshSession: auth.refreshForAuthenticatedRequest,
+                        invalidateSession: auth.invalidateFromTransport,
+                      ),
+                      socialApi: SocialApi(
+                        auth.baseUrl,
+                        metadata,
+                        accessToken: () => auth.accessToken,
+                        refreshSession: auth.refreshForAuthenticatedRequest,
+                        invalidateSession: auth.invalidateFromTransport,
                       ),
                     ),
                   ),
