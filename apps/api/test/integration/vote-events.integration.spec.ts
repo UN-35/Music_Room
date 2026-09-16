@@ -50,6 +50,7 @@ describe("Track Vote PostgreSQL integration", () => {
   let db: DataSource;
   let mail: Mail;
   let trackId: string;
+  let secondTrackId: string;
   beforeAll(async () => {
     mail = new Mail();
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -67,6 +68,17 @@ describe("Track Vote PostgreSQL integration", () => {
       .get(ProvidersService)
       .resolveCanonical("demo", providerTrack);
     trackId = String(track.id);
+    const secondProviderTrack = (
+      await app.get(DemoProvider).searchTracks("static")
+    )[0];
+    if (!secondProviderTrack) throw new Error("Second Demo fixture missing");
+    secondTrackId = String(
+      (
+        await app
+          .get(ProvidersService)
+          .resolveCanonical("demo", secondProviderTrack)
+      ).id,
+    );
   });
   afterAll(async () => app.close());
   beforeEach(async () => {
@@ -288,5 +300,133 @@ describe("Track Vote PostgreSQL integration", () => {
     expect(await db.getRepository(VoteEntity).countBy({ suggestionId })).toBe(
       50,
     );
+  });
+
+  it("retains simultaneous suggestions for different canonical tracks", async () => {
+    const host = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Different tracks" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const responses = await Promise.all(
+      [trackId, secondTrackId].flatMap((canonicalTrackId) =>
+        Array.from({ length: 5 }, () =>
+          withHeaders(
+            request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+          )
+            .set("authorization", `Bearer ${host.accessToken}`)
+            .send({ canonicalTrackId }),
+        ),
+      ),
+    );
+    expect(responses.every((response) => response.status < 500)).toBe(true);
+    expect(
+      await db.query(
+        "SELECT count(*)::int AS count FROM vote_suggestions WHERE event_id=$1",
+        [eventId],
+      ),
+    ).toEqual([{ count: 2 }]);
+  });
+
+  it("does not lose votes submitted across different suggestions", async () => {
+    const host = await user();
+    const voters = await Promise.all([user(), user(), user(), user()]);
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Vote fanout" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const first = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    const second = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: secondTrackId })
+      .expect(201);
+    const suggestionIds = [
+      (JSON.parse(first.text) as { id: string }).id,
+      (JSON.parse(second.text) as { id: string }).id,
+    ];
+    const votes = await Promise.all(
+      voters.map((voter, index) =>
+        withHeaders(
+          request(server).post(
+            `/v1/vote-events/${eventId}/suggestions/${suggestionIds[index % 2]}/votes`,
+          ),
+        )
+          .set("authorization", `Bearer ${voter.accessToken}`)
+          .send({}),
+      ),
+    );
+    expect(votes.every((response) => response.status === 200)).toBe(true);
+    expect(
+      await db.query(
+        "SELECT count(*)::int AS count FROM vote_event_votes WHERE event_id=$1",
+        [eventId],
+      ),
+    ).toEqual([{ count: 4 }]);
+  });
+
+  it("serializes deliberate distinct advances into different winners", async () => {
+    const host = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Distinct advances" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    for (const canonicalTrackId of [trackId, secondTrackId])
+      await withHeaders(
+        request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+      )
+        .set("authorization", `Bearer ${host.accessToken}`)
+        .send({ canonicalTrackId })
+        .expect(201);
+    const responses = await Promise.all(
+      [randomUUID(), randomUUID()].map((clientMutationId) =>
+        withHeaders(request(server).post(`/v1/vote-events/${eventId}/advance`))
+          .set("authorization", `Bearer ${host.accessToken}`)
+          .send({ clientMutationId }),
+      ),
+    );
+    expect(responses.every((response) => response.status === 200)).toBe(true);
+    expect(await db.getRepository(VoteAdvanceEntity).countBy({ eventId })).toBe(
+      2,
+    );
+  });
+
+  it("rejects a vote submitted after its suggestion was advanced", async () => {
+    const host = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Advance ordering" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const suggestion = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    const suggestionId = (JSON.parse(suggestion.text) as { id: string }).id;
+    await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/advance`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ clientMutationId: randomUUID() })
+      .expect(200);
+    await withHeaders(
+      request(server).post(
+        `/v1/vote-events/${eventId}/suggestions/${suggestionId}/votes`,
+      ),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({})
+      .expect(409);
   });
 });
