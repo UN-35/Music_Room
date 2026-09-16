@@ -145,4 +145,16 @@ describe("Track Vote Socket.IO integration", () => {
     expect(socket.connected).toBe(false);
     socket.disconnect();
   });
+
+  it("rejects malformed access tokens with a structured handshake error", async () => {
+    const socket = connect("not-a-jwt");
+    const error = await new Promise<unknown>((resolve) => {
+      socket.once("connect_error", resolve);
+    });
+    expect((error as { data?: { code?: string } }).data?.code).toBe(
+      "AUTH_SESSION_INVALID",
+    );
+    expect(socket.connected).toBe(false);
+    socket.disconnect();
+  });
 });

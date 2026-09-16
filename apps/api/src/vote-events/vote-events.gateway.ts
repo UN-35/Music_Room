@@ -1,9 +1,4 @@
-import {
-  forwardRef,
-  Inject,
-  Injectable,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { forwardRef, Inject, Injectable } from "@nestjs/common";
 import {
   ConnectedSocket,
   MessageBody,
@@ -34,20 +29,26 @@ export class VoteEventsGateway {
     @Inject(forwardRef(() => VoteEventsService))
     private readonly events: VoteEventsService,
   ) {}
-  async handleConnection(socket: AuthSocket): Promise<void> {
+
+  afterInit(server: Server): void {
+    server.use((socket, next) => {
+      void this.authenticate(socket as AuthSocket)
+        .then(() => next())
+        .catch((error: Error) => next(error));
+    });
+  }
+
+  private async authenticate(socket: AuthSocket): Promise<void> {
     const auth = socket.handshake.auth as Record<string, unknown>;
     const candidate = auth["accessToken"];
     const raw =
       (typeof candidate === "string" ? candidate : undefined) ??
       socket.handshake.headers.authorization?.replace(/^Bearer /i, "");
-    if (typeof raw !== "string") {
-      socket.disconnect(true);
-      return;
-    }
+    if (typeof raw !== "string") throw this.authError("AUTH_SESSION_INVALID");
     try {
       const claims = await this.tokens.verify(raw);
       if (claims.typ !== ACCESS_TOKEN_TYPE || claims.email_verified !== true)
-        throw new UnauthorizedException();
+        throw this.authError("AUTH_SESSION_INVALID");
       socket.userId = claims.sub;
       socket.sessionId = claims.sid;
       const [session, user] = await Promise.all([
@@ -62,12 +63,29 @@ export class VoteEventsGateway {
         user.status !== AccountStatus.Active ||
         !user.emailVerifiedAt
       )
-        throw new UnauthorizedException();
-    } catch {
-      delete socket.userId;
-      delete socket.sessionId;
-      socket.disconnect(true);
+        throw this.authError("AUTH_SESSION_INVALID");
+    } catch (error) {
+      if (this.isAuthError(error)) throw error;
+      if (error instanceof Error && error.name === "TokenExpiredError")
+        throw this.authError("AUTH_ACCESS_EXPIRED");
+      throw this.authError("AUTH_SESSION_INVALID");
     }
+  }
+
+  private authError(
+    code: "AUTH_ACCESS_EXPIRED" | "AUTH_SESSION_INVALID",
+  ): Error & { data?: unknown } {
+    const error = new Error(code) as Error & { data?: unknown };
+    error.data = { code, message: "Authentication is required." };
+    return error;
+  }
+
+  private isAuthError(error: unknown): boolean {
+    return (
+      error instanceof Error &&
+      (error.message === "AUTH_ACCESS_EXPIRED" ||
+        error.message === "AUTH_SESSION_INVALID")
+    );
   }
   @SubscribeMessage("join_event")
   async join(
