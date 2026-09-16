@@ -470,6 +470,10 @@ class AccountScreen extends ConsumerWidget {
                       realtime: VoteEventsRealtime(
                         baseUrl: auth.baseUrl,
                         accessToken: () => auth.accessToken,
+                        refreshSession: () async {
+                          await auth.refreshForAuthenticatedRequest();
+                        },
+                        invalidateSession: auth.invalidateFromTransport,
                       ),
                       providerApi: ProviderApi(
                         auth.baseUrl,

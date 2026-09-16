@@ -11,9 +11,6 @@ import {
   type EmailSender,
 } from "../../src/notifications/email-sender";
 import { AuthTokensDto } from "../../src/auth/dto/auth.dto";
-import { AccountStatus } from "../../src/auth/auth.constants";
-import { UserEntity } from "../../src/auth/entities/user.entity";
-import { VoteEventsService } from "../../src/vote-events/vote-events.service";
 import { ProvidersService } from "../../src/providers/providers.service";
 import { DemoProvider } from "../../src/providers/demo.provider";
 import {
@@ -38,10 +35,11 @@ const headers = {
 function withHeaders(test: HttpTest): HttpTest {
   return test.set(headers);
 }
-function token(mail: Mail): string {
-  const match = mail.messages
-    .at(-1)
-    ?.text.match(/[0-9a-f-]{36}\.[A-Za-z0-9_-]{40,}/i);
+function token(mail: Mail, email?: string): string {
+  const message = email
+    ? [...mail.messages].reverse().find((item) => item.to === email)
+    : mail.messages.at(-1);
+  const match = message?.text.match(/[0-9a-f-]{36}\.[A-Za-z0-9_-]{40,}/i);
   if (!match) throw new Error("verification token missing");
   return match[0];
 }
@@ -77,14 +75,18 @@ describe("Track Vote PostgreSQL integration", () => {
       "TRUNCATE TABLE users, audit_logs, outbox_events RESTART IDENTITY CASCADE",
     );
   });
-  async function user(): Promise<{ id: string; accessToken: string }> {
+  async function user(): Promise<{
+    id: string;
+    accessToken: string;
+    email: string;
+  }> {
     const email = `${randomUUID()}@example.com`;
     const registration = await withHeaders(
       request(server).post("/v1/auth/register"),
     )
       .send({ email, password: "correct-horse-battery-staple" })
       .expect(202);
-    const verification = token(mail);
+    const verification = token(mail, email);
     await withHeaders(request(server).post("/v1/auth/email/verify"))
       .send({
         token: verification,
@@ -97,7 +99,7 @@ describe("Track Vote PostgreSQL integration", () => {
       .send({ email, password: "correct-horse-battery-staple" })
       .expect(200);
     const loginBody = JSON.parse(login.text) as AuthTokensDto;
-    return { id: loginBody.user.id, accessToken: loginBody.accessToken };
+    return { id: loginBody.user.id, accessToken: loginBody.accessToken, email };
   }
   it("keeps a repeated advance mutation idempotent", async () => {
     const host = await user();
@@ -268,31 +270,21 @@ describe("Track Vote PostgreSQL integration", () => {
       .send({ canonicalTrackId: trackId })
       .expect(201);
     const suggestionId = (JSON.parse(suggestion.text) as { id: string }).id;
-    const voters = Array.from({ length: 50 }, () => {
-      const email = `${randomUUID()}@example.com`;
-      return {
-        id: randomUUID(),
-        email,
-        emailNormalized: email.toLowerCase(),
-        status: AccountStatus.Active,
-        emailVerifiedAt: new Date(),
-      };
-    });
-    await db.getRepository(UserEntity).save(voters);
-    const service = app.get(VoteEventsService);
-    const client = {
-      installationId: "concurrency",
-      platform: "test",
-      device: "test",
-      appVersion: "test",
-      requestId: "concurrency",
-      ipAddress: "127.0.0.1",
-    };
-    await Promise.all(
+    const voters: Array<{ id: string; accessToken: string; email: string }> =
+      [];
+    for (let index = 0; index < 50; index += 1) voters.push(await user());
+    const votes = await Promise.all(
       voters.map((voter) =>
-        service.vote(voter.id, eventId, suggestionId, {}, client),
+        withHeaders(
+          request(server).post(
+            `/v1/vote-events/${eventId}/suggestions/${suggestionId}/votes`,
+          ),
+        )
+          .set("authorization", `Bearer ${voter.accessToken}`)
+          .send({}),
       ),
     );
+    expect(votes.every((response) => response.status === 200)).toBe(true);
     expect(await db.getRepository(VoteEntity).countBy({ suggestionId })).toBe(
       50,
     );
