@@ -1147,6 +1147,297 @@ paths:
                 $ref: "#/components/schemas/AdvanceResponseDto"
       security: *a7
       tags: *a8
+  /v1/playlists:
+    post:
+      operationId: PlaylistsController_create_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePlaylistDto"
+      responses:
+        "201":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaylistResponseDto"
+      security: &a9
+        - bearer: []
+      tags: &a10
+        - playlists
+  /v1/playlists/mine:
+    get:
+      operationId: PlaylistsController_mine_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PlaylistResponseDto"
+      security: *a9
+      tags: *a10
+  /v1/playlists/discover:
+    get:
+      operationId: PlaylistsController_discover_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PlaylistDiscoveryResponseDto"
+      security: *a9
+      tags: *a10
+  /v1/playlists/{id}:
+    get:
+      operationId: PlaylistsController_get_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaylistResponseDto"
+        "404":
+          description: Private or unavailable playlist.
+      security: *a9
+      tags: *a10
+    patch:
+      operationId: PlaylistsController_update_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlaylistDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaylistMutationResponseDto"
+        "409":
+          description: Mutation ID reused or revision is stale.
+      security: *a9
+      tags: *a10
+    delete:
+      operationId: PlaylistsController_remove_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a9
+      tags: *a10
+  /v1/playlists/{id}/invitations/{userId}:
+    post:
+      operationId: PlaylistsController_invite_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: userId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaylistInvitationMutationDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaylistMutationResponseDto"
+        "409":
+          description: Mutation ID reused or revision is stale.
+      security: *a9
+      tags: *a10
+    delete:
+      operationId: PlaylistsController_removeInvite_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: userId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaylistInvitationMutationDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaylistMutationResponseDto"
+        "409":
+          description: Mutation ID reused or revision is stale.
+      security: *a9
+      tags: *a10
+  /v1/playlists/{id}/invitations:
+    get:
+      operationId: PlaylistsController_listInvitations_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PlaylistInvitationResponseDto"
+      security: *a9
+      tags: *a10
+  /v1/playlists/{id}/items:
+    post:
+      operationId: PlaylistsController_add_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddPlaylistItemDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaylistMutationResponseDto"
+        "409":
+          description: Mutation ID reused or revision is stale.
+      security: *a9
+      tags: *a10
+  /v1/playlists/{id}/items/{itemId}:
+    delete:
+      operationId: PlaylistsController_removeItem_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: itemId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaylistItemMutationBodyDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaylistMutationResponseDto"
+        "409":
+          description: Mutation ID reused or revision is stale.
+      security: *a9
+      tags: *a10
+  /v1/playlists/{id}/items/{itemId}/move:
+    post:
+      operationId: PlaylistsController_move_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: itemId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaylistItemMutationBodyDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaylistMutationResponseDto"
+        "409":
+          description: Mutation ID reused or revision is stale.
+      security: *a9
+      tags: *a10
 info:
   title: Music Room API
   description: Authoritative HTTP API for Music Room clients and integrations.
@@ -1898,3 +2189,270 @@ components:
         - selected
         - playbackStatus
         - queue
+    CreatePlaylistDto:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        description:
+          type: string
+          maxLength: 1000
+        visibility:
+          type: string
+          enum:
+            - public
+            - private
+          default: public
+        editPolicy:
+          type: string
+          enum:
+            - everyone
+            - invited_only
+          default: everyone
+      required:
+        - title
+    PlaylistItemResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        canonicalTrackId:
+          type: string
+        position:
+          type: number
+        addedByUserId:
+          type: string
+        createdAt:
+          type: string
+      required:
+        - id
+        - canonicalTrackId
+        - position
+        - addedByUserId
+        - createdAt
+    PlaylistResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerUserId:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        visibility:
+          type: string
+          enum: &a11
+            - public
+            - private
+        editPolicy:
+          type: string
+          enum: &a12
+            - everyone
+            - invited_only
+        currentRevision:
+          type: number
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlaylistItemResponseDto"
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+      required:
+        - id
+        - ownerUserId
+        - title
+        - description
+        - visibility
+        - editPolicy
+        - currentRevision
+        - items
+        - createdAt
+        - updatedAt
+    PlaylistTasteOverlapDto:
+      type: object
+      properties:
+        score:
+          type: number
+        sharedCount:
+          type: number
+      required:
+        - score
+        - sharedCount
+    PlaylistDiscoveryResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerUserId:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        visibility:
+          type: string
+          enum: *a11
+        editPolicy:
+          type: string
+          enum: *a12
+        currentRevision:
+          type: number
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlaylistItemResponseDto"
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+        tasteOverlap:
+          $ref: "#/components/schemas/PlaylistTasteOverlapDto"
+      required:
+        - id
+        - ownerUserId
+        - title
+        - description
+        - visibility
+        - editPolicy
+        - currentRevision
+        - items
+        - createdAt
+        - updatedAt
+        - tasteOverlap
+    UpdatePlaylistDto:
+      type: object
+      properties:
+        clientMutationId:
+          type: string
+        baseRevision:
+          type: number
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        description:
+          type: string
+          maxLength: 1000
+          nullable: true
+        visibility:
+          type: string
+          enum:
+            - public
+            - private
+        editPolicy:
+          type: string
+          enum:
+            - everyone
+            - invited_only
+      required:
+        - clientMutationId
+        - baseRevision
+    PlaylistMutationResponseDto:
+      type: object
+      properties:
+        mutationId:
+          type: string
+        clientMutationId:
+          type: string
+        revision:
+          type: number
+        playlist:
+          $ref: "#/components/schemas/PlaylistResponseDto"
+        item:
+          $ref: "#/components/schemas/PlaylistItemResponseDto"
+        itemId:
+          type: string
+        position:
+          type: number
+        removed:
+          type: boolean
+        playlistId:
+          type: string
+        invitedUserId:
+          type: string
+      required:
+        - mutationId
+        - clientMutationId
+        - revision
+    PlaylistInvitationMutationDto:
+      type: object
+      properties:
+        clientMutationId:
+          type: string
+        baseRevision:
+          type: number
+      required:
+        - clientMutationId
+        - baseRevision
+    PlaylistPublicProfileDto:
+      type: object
+      properties:
+        displayName:
+          type: string
+        bio:
+          type: string
+      required:
+        - displayName
+        - bio
+    PlaylistInviteeSummaryDto:
+      type: object
+      properties:
+        id:
+          type: string
+        public:
+          $ref: "#/components/schemas/PlaylistPublicProfileDto"
+      required:
+        - id
+        - public
+    PlaylistInvitationResponseDto:
+      type: object
+      properties:
+        playlistId:
+          type: string
+        invitedUserId:
+          type: string
+        invitedByUserId:
+          type: string
+        createdAt:
+          type: string
+        user:
+          $ref: "#/components/schemas/PlaylistInviteeSummaryDto"
+      required:
+        - playlistId
+        - invitedUserId
+        - invitedByUserId
+        - createdAt
+        - user
+    AddPlaylistItemDto:
+      type: object
+      properties:
+        clientMutationId:
+          type: string
+        baseRevision:
+          type: number
+        canonicalTrackId:
+          type: string
+        position:
+          type: number
+      required:
+        - clientMutationId
+        - baseRevision
+        - canonicalTrackId
+    PlaylistItemMutationBodyDto:
+      type: object
+      properties:
+        clientMutationId:
+          type: string
+        baseRevision:
+          type: number
+      required:
+        - clientMutationId
+        - baseRevision

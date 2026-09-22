@@ -259,28 +259,36 @@ duplicate requests, simultaneous proposal of one track, and vote/advance races.
 
 ### 9.2 Music Playlist Editor
 
-Playlist state has visibility (`PUBLIC` default or `PRIVATE`) and edit policy
-(`EVERYONE` default or `INVITED_ONLY`). Visibility grants read/discovery; edit policy
-grants mutation. Both must allow the caller.
+Playlist state has visibility (`public` default or `private`) and edit policy (`everyone`
+default or `invited_only`). Visibility grants read/discovery; edit policy grants mutation.
+Private playlists are concealed as not found from non-invitees. A block between owner and
+viewer overrides public visibility and invitations.
 
-Items have stable IDs independent of track ID, allowing duplicate tracks. Commands use
-stable item/anchor IDs rather than trusting a screen index. Every add, remove, or move
-contains `operationId` and `baseVersion`.
+Items have stable UUIDs independent of canonical track ID, so duplicate tracks remain
+distinct. Integer positions are kept contiguous and unique per playlist. A deferred
+PostgreSQL unique constraint allows a transaction to shift positions without an
+intermediate collision.
 
-Concurrency strategy:
+Every metadata, invitation, add, remove, and move mutation requires `baseRevision` and a
+`clientMutationId`. Creation starts at revision zero; deletion is terminal and
+owner-only. Collaboration writes acquire involved user rows in sorted UUID order, then
+lock the playlist row `FOR UPDATE`, then recheck block, invitation, edit policy, and
+revision inside the transaction. This matches the social block lock order and gives
+revocation an explicit serialization point.
 
-1. Begin a PostgreSQL transaction and lock the playlist row `FOR UPDATE`.
-2. Return the previous result if `operationId` already exists.
-3. If `baseVersion` differs, return `409 PLAYLIST_VERSION_CONFLICT` with the current
-   version; no partial change is made.
-4. Validate item and anchor IDs, apply one operation, normalize integer positions,
-   increment the playlist version, and store the operation/outbox record atomically.
-5. Broadcast the committed operation/version. A stale client refetches and may reissue
-   a still-valid user intent against the new version.
+For each write, PostgreSQL returns the stored result for an identical mutation retry;
+reusing its ID with a different actor/type/payload is a conflict. A stale revision
+returns `409 PLAYLIST_REVISION_CONFLICT` without changing state. The successful edit,
+single revision increment, idempotency record, and response snapshot commit atomically.
+This favors explainable serialization over a CRDT: competing edits either commit in
+lock order or receive a conflict, never silently overwrite each other.
 
-This deliberately favors explainable serialization over a CRDT. Simultaneous moves of
-the same or different tracks cannot silently overwrite one another: one commits and the
-other receives an explicit conflict. Parallel database tests prove that behavior.
+Public playlist discovery uses a deterministic provider-neutral taste projection. It
+compares unique normalized user track-title and artist preferences to the playlist's
+canonical track titles and artists, returning `100 * shared preferences / preferences`
+and the shared count. Ties sort by playlist update time descending and UUID ascending.
+Genres are not scored until canonical catalog genre metadata exists; they are not
+guessed from provider data or title text.
 
 ### 9.3 Music Control Delegation
 
