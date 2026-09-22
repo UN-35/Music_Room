@@ -4,10 +4,10 @@ Music Room is an Android-first, connected, collaborative music application for t
 curriculum. The planned product implements Music Track Vote, Music Playlist Editor, and
 Music Control Delegation.
 
-**Current status:** Milestone 5 provides profiles, privacy filtering, friendships,
-provider-neutral preferences, a credential-free DemoProvider catalog, provider
-connections, mobile-installation registration, playback-device synchronization, and
-simulated playback. Music Room services remain intentionally unimplemented.
+**Current status:** Milestone 6 Track Vote remains in its final evidence gate. Milestone
+7 backend Pass A is in progress with playlist persistence, policies, revisioned REST
+mutations, and taste-ranked public discovery. Playlist realtime and mobile workflows are
+not part of this pass.
 
 ## Foundation stack
 

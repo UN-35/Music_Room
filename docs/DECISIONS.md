@@ -67,16 +67,19 @@ measured need cannot fit this model.
 
 **Status:** Accepted, 2026-09-07
 
-**Decision:** Lock one playlist row per operation, require `baseVersion`, use stable item
-IDs plus idempotency keys, and reject stale edits with `409` and current version.
+**Decision:** Lock one playlist row per operation, require `baseRevision` and a
+`clientMutationId`, use stable item IDs, return the original result for an identical
+retry, and reject stale edits with `409`.
 
 **Why:** It guarantees no silent lost update for same-track or different-track races and
 is substantially easier to prove than a CRDT or operational transform. Collaborative
 playlists are small enough that per-playlist serialization is a reasonable first bound.
 
-**Consequences:** Concurrent editors can see conflicts and must resync/reissue. One very
-hot playlist has serialized write throughput. Revisit only if measured conflict rate or
-latency is unacceptable; do not replace correctness with last-write-wins.
+**Consequences:** Concurrent editors can see conflicts and must resync/reissue. Playlist
+positions are contiguous integers protected by a deferred unique constraint; a playlist
+row lock serializes all edits. One very hot playlist has serialized write throughput.
+Revisit only if measured conflict rate or latency is unacceptable; do not replace
+correctness with last-write-wins.
 
 ## ADR-006: Database constraints and locks define vote correctness
 

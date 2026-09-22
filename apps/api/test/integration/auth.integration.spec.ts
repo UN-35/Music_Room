@@ -101,6 +101,9 @@ describe("identity API with PostgreSQL", () => {
     await dataSource.query(
       "TRUNCATE TABLE users, audit_logs RESTART IDENTITY CASCADE",
     );
+    await dataSource.query(
+      "TRUNCATE TABLE canonical_artists, canonical_tracks RESTART IDENTITY CASCADE",
+    );
   });
 
   async function registerVerifyLogin(
