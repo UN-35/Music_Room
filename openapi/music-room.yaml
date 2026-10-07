@@ -1438,6 +1438,173 @@ paths:
           description: Mutation ID reused or revision is stale.
       security: *a9
       tags: *a10
+  /v1/control/devices:
+    get:
+      operationId: ControlController_devices_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ControllableDeviceResponseDto"
+      security: &a11
+        - bearer: []
+      summary: List owned and delegated controllable devices
+      tags: &a12
+        - control
+  /v1/control/grants:
+    post:
+      operationId: ControlController_createGrant_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateControlGrantDto"
+      responses:
+        "201":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlGrantResponseDto"
+      security: *a11
+      tags: *a12
+  /v1/control/grants/issued:
+    get:
+      operationId: ControlController_issued_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ControlGrantResponseDto"
+      security: *a11
+      tags: *a12
+  /v1/control/grants/shared:
+    get:
+      operationId: ControlController_shared_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ControlGrantResponseDto"
+      security: *a11
+      tags: *a12
+  /v1/control/grants/{id}:
+    patch:
+      operationId: ControlController_updateGrant_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateControlGrantDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlGrantResponseDto"
+      security: *a11
+      tags: *a12
+    delete:
+      operationId: ControlController_revokeGrant_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "204":
+          description: ""
+      security: *a11
+      tags: *a12
+  /v1/control/devices/{deviceId}/commands:
+    post:
+      operationId: ControlController_submit_v1
+      parameters:
+        - name: deviceId
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitControlCommandDto"
+      responses:
+        "202":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlCommandResponseDto"
+      security: *a11
+      tags: *a12
+  /v1/control/commands:
+    get:
+      operationId: ControlController_history_v1
+      parameters:
+        - name: deviceId
+          required: false
+          in: query
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ControlCommandResponseDto"
+      security: *a11
+      tags: *a12
+  /v1/control/commands/{id}:
+    get:
+      operationId: ControlController_command_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlCommandResponseDto"
+      security: *a11
+      tags: *a12
 info:
   title: Music Room API
   description: Authoritative HTTP API for Music Room clients and integrations.
@@ -2254,12 +2421,12 @@ components:
           nullable: true
         visibility:
           type: string
-          enum: &a11
+          enum: &a13
             - public
             - private
         editPolicy:
           type: string
-          enum: &a12
+          enum: &a14
             - everyone
             - invited_only
         canEdit:
@@ -2310,10 +2477,10 @@ components:
           nullable: true
         visibility:
           type: string
-          enum: *a11
+          enum: *a13
         editPolicy:
           type: string
-          enum: *a12
+          enum: *a14
         canEdit:
           type: boolean
         currentRevision:
@@ -2470,3 +2637,210 @@ components:
       required:
         - clientMutationId
         - baseRevision
+    ControllableDeviceResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerUserId:
+          type: string
+        providerConnectionId:
+          type: string
+        provider:
+          type: string
+        displayName:
+          type: string
+        providerDeviceId:
+          type: string
+        deviceType:
+          type: string
+        isAvailable:
+          type: boolean
+        role:
+          type: string
+          enum:
+            - owner
+            - grantee
+        permissions:
+          type: array
+          items:
+            type: string
+            enum: &a15
+              - play
+              - pause
+              - resume
+              - stop
+              - next
+        grantId:
+          type: string
+      required:
+        - id
+        - ownerUserId
+        - providerConnectionId
+        - provider
+        - displayName
+        - providerDeviceId
+        - deviceType
+        - isAvailable
+        - role
+        - permissions
+    CreateControlGrantDto:
+      type: object
+      properties:
+        granteeUserId:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        permissions:
+          type: array
+          items:
+            type: string
+            enum: *a15
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - granteeUserId
+        - deviceId
+        - permissions
+    ControlGrantResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerUserId:
+          type: string
+        granteeUserId:
+          type: string
+        providerConnectionId:
+          type: string
+        deviceId:
+          type: string
+        providerDeviceId:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+            enum: *a15
+        expiresAt:
+          type: string
+          nullable: true
+        revokedAt:
+          type: string
+          nullable: true
+        active:
+          type: boolean
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+      required:
+        - id
+        - ownerUserId
+        - granteeUserId
+        - providerConnectionId
+        - deviceId
+        - providerDeviceId
+        - permissions
+        - expiresAt
+        - revokedAt
+        - active
+        - createdAt
+        - updatedAt
+    UpdateControlGrantDto:
+      type: object
+      properties:
+        permissions:
+          type: array
+          items:
+            type: string
+            enum: *a15
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+    SubmitControlCommandDto:
+      type: object
+      properties:
+        clientMutationId:
+          type: string
+          format: uuid
+        grantId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: *a15
+        trackId:
+          type: string
+          format: uuid
+      required:
+        - clientMutationId
+        - type
+    ControlCommandResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerUserId:
+          type: string
+        actorUserId:
+          type: string
+        grantId:
+          type: string
+          nullable: true
+        providerConnectionId:
+          type: string
+        deviceId:
+          type: string
+        commandType:
+          type: string
+          enum: *a15
+        payload:
+          type: object
+        sequence:
+          type: number
+        clientMutationId:
+          type: string
+        status:
+          type: string
+          enum:
+            - pending
+            - processing
+            - succeeded
+            - failed
+        providerErrorCode:
+          type: string
+          nullable: true
+        providerResult:
+          type: object
+          nullable: true
+        createdAt:
+          type: string
+        startedAt:
+          type: string
+          nullable: true
+        completedAt:
+          type: string
+          nullable: true
+      required:
+        - id
+        - ownerUserId
+        - actorUserId
+        - grantId
+        - providerConnectionId
+        - deviceId
+        - commandType
+        - payload
+        - sequence
+        - clientMutationId
+        - status
+        - providerErrorCode
+        - providerResult
+        - createdAt
+        - startedAt
+        - completedAt

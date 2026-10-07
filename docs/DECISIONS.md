@@ -101,14 +101,19 @@ only with measured evidence and equivalent correctness tests.
 
 **Decision:** Authorize/persist commands with per-device sequence numbers, then execute
 them through a leased worker that permits one in-flight provider command per device.
+Commit the processing lease before the provider call and complete the command in a new
+transaction afterward. Recover an expired ambiguous execution as failed without replay.
 
 **Why:** Provider endpoints can reorder or fail commands, and network calls must not sit
 inside long database transactions. Durable command state gives clear pending/success/
 failure UX and recovery.
 
-**Consequences:** Control adds small queue latency and worker complexity. Leases,
-idempotency, and provider observations must be tested. Revisit for direct execution only
-if the chosen provider offers a stronger ordered/idempotent contract.
+**Consequences:** Control adds small queue latency and worker complexity. Different devices
+can progress concurrently, but one hot device is intentionally serialized. Because the
+current adapters expose no provider idempotency key, replay after a crash could duplicate
+a side effect; the worker therefore chooses at-most-once execution and terminally fails an
+expired in-flight command so the queue can advance. Revisit retry of ambiguous commands
+only when an adapter provides a durable idempotency contract.
 
 ## ADR-008: Provider-neutral domain with mandatory DemoProvider
 

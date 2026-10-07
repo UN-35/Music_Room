@@ -9,6 +9,14 @@ import type { ClientMetadata } from "../common/request/client-metadata";
 import { AuditLogEntity } from "./audit-log.entity";
 
 export type AuditMetadata = Record<string, string | number | boolean | null>;
+export interface StoredClientMetadata {
+  installationId: string;
+  platform: string;
+  device: string;
+  appVersion: string;
+  requestId: string;
+  ipHash: string;
+}
 
 @Injectable()
 export class AuditService {
@@ -34,6 +42,31 @@ export class AuditService {
     metadata?: AuditMetadata;
     manager?: EntityManager;
   }): Promise<void> {
+    return this.recordStored({
+      actorUserId: input.actorUserId ?? null,
+      action: input.action,
+      outcome: input.outcome,
+      client: {
+        installationId: input.client.installationId,
+        platform: input.client.platform,
+        device: input.client.device,
+        appVersion: input.client.appVersion,
+        requestId: input.client.requestId,
+        ipHash: this.hashIp(input.client.ipAddress),
+      },
+      metadata: input.metadata ?? {},
+      ...(input.manager ? { manager: input.manager } : {}),
+    });
+  }
+
+  async recordStored(input: {
+    actorUserId?: string | null;
+    action: string;
+    outcome: string;
+    client: StoredClientMetadata;
+    metadata?: AuditMetadata;
+    manager?: EntityManager;
+  }): Promise<void> {
     const repository = input.manager
       ? input.manager.getRepository(AuditLogEntity)
       : this.auditRepository;
@@ -41,12 +74,7 @@ export class AuditService {
     await repository.save(
       repository.create({
         actorUserId: input.actorUserId ?? null,
-        installationId: input.client.installationId,
-        platform: input.client.platform,
-        device: input.client.device,
-        appVersion: input.client.appVersion,
-        requestId: input.client.requestId,
-        ipHash: this.hashIp(input.client.ipAddress),
+        ...input.client,
         action: input.action,
         outcome: input.outcome,
         metadata: input.metadata ?? {},

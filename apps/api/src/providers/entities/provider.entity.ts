@@ -2,6 +2,7 @@ import { Column, Entity, PrimaryGeneratedColumn, Unique } from "typeorm";
 
 @Entity({ name: "provider_connections" })
 @Unique("UQ_provider_connections_user_provider", ["userId", "provider"])
+@Unique("UQ_provider_connections_control_owner", ["id", "userId"])
 export class ProviderConnectionEntity {
   @PrimaryGeneratedColumn("uuid") id!: string;
   @Column({ name: "user_id", type: "uuid" }) userId!: string;
@@ -60,6 +61,11 @@ export class MobileInstallationEntity {
 
 @Entity({ name: "playback_devices" })
 @Unique("UQ_playback_devices_connection_provider_id", [
+  "connectionId",
+  "providerDeviceId",
+])
+@Unique("UQ_playback_devices_control_reference", [
+  "id",
   "connectionId",
   "providerDeviceId",
 ])

@@ -11,6 +11,7 @@ import { SocialModule } from "./social/social.module";
 import { ProvidersModule } from "./providers/providers.module";
 import { VoteEventsModule } from "./vote-events/vote-events.module";
 import { PlaylistsModule } from "./playlists/playlists.module";
+import { ControlModule } from "./control/control.module";
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { PlaylistsModule } from "./playlists/playlists.module";
     ProvidersModule,
     VoteEventsModule,
     PlaylistsModule,
+    ControlModule,
   ],
   providers: [{ provide: APP_GUARD, useExisting: AccessTokenGuard }],
 })

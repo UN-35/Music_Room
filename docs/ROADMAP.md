@@ -145,6 +145,11 @@ domain logic.
 
 ## Milestone 8 - Music Control Delegation
 
+**Progress:** Pass A is in progress. The backend schema, per-device grant policy,
+sequenced command queue, leased worker, provider-neutral failure history, REST contract,
+and PostgreSQL integration tests are implemented. Executed PostgreSQL evidence,
+realtime device status, mobile workflows, and the focused control load smoke remain.
+
 **What gets built:** Per-device friend grants, permission/expiry/revocation controls,
 sequenced command queue and worker lease, provider execution/result state, live device
 status, and owner/grantee mobile workflows.
