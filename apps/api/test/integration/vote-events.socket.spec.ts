@@ -33,7 +33,7 @@ function withHeaders(test: HttpTest): HttpTest {
   return test.set(clientHeaders);
 }
 
-describe("Track Vote Socket.IO integration", () => {
+describe("Realtime Socket.IO integration", () => {
   let app: INestApplication;
   let server: Parameters<typeof request>[0];
   let mail: Mail;
@@ -127,6 +127,51 @@ describe("Track Vote Socket.IO integration", () => {
       .send({ canonicalTrackId: trackId })
       .expect(201);
     await notification;
+    socket.disconnect();
+  });
+
+  it("emits playlist changes and deletion to an authorized public viewer", async () => {
+    const owner = await user();
+    const viewer = await user();
+    const created = await withHeaders(request(server).post("/v1/playlists"))
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .send({ title: "Shared socket playlist" })
+      .expect(201);
+    const playlistId = (JSON.parse(created.text) as { id: string }).id;
+    const socket = connect(viewer.accessToken);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", () => {
+        socket.emit(
+          "join_playlist",
+          { playlistId },
+          (result: { joined: boolean }) =>
+            result.joined ? resolve() : reject(new Error("join denied")),
+        );
+      });
+      socket.once("connect_error", reject);
+    });
+
+    const changed = new Promise<{ revision: number }>((resolve) =>
+      socket.once("playlist.item_added", resolve),
+    );
+    await withHeaders(request(server).post(`/v1/playlists/${playlistId}/items`))
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .send({
+        canonicalTrackId: trackId,
+        baseRevision: 0,
+        clientMutationId: randomUUID(),
+      })
+      .expect(200);
+    await expect(changed).resolves.toMatchObject({ revision: 1 });
+
+    const deleted = new Promise<{ revision: number }>((resolve) =>
+      socket.once("playlist.deleted", resolve),
+    );
+    await withHeaders(request(server).delete(`/v1/playlists/${playlistId}`))
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .expect(204);
+    await expect(deleted).resolves.toMatchObject({ revision: 2 });
+    expect(socket.connected).toBe(true);
     socket.disconnect();
   });
 

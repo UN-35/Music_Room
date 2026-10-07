@@ -122,8 +122,10 @@ remain required before closing this milestone.
 
 ## Milestone 7 - Music Playlist Editor
 
-**Progress:** Backend/database Pass A is in progress. Realtime collaboration and the
-Flutter editor remain for a later pass.
+**Progress:** Backend/database behavior, authorized realtime notifications, the Flutter
+editor, and a focused playlist conflict smoke are implemented. The PostgreSQL/Socket.IO
+integration run, two-emulator convergence evidence, and executed load evidence remain
+before milestone closure.
 
 **What gets built:** Playlist CRUD/discovery/invitations, public/private visibility,
 everyone/invited edit policies, stable playlist items, revisioned add/remove/move,

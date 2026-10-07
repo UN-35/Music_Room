@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../auth/data/authenticated_http_client.dart';
@@ -113,7 +114,11 @@ class SocialApi {
       return text;
     } on ApiFailure {
       rethrow;
-    } on Object {
+    } on Object catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Social API request error: $error');
+        debugPrint('$stackTrace');
+      }
       throw const ApiFailure(message: 'The backend is unavailable.');
     }
   }

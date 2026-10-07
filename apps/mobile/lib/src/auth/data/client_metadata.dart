@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:uuid/uuid.dart';
 
@@ -19,9 +18,9 @@ class PlatformClientMetadataProvider implements ClientMetadataProvider {
   Future<Map<String, String>> headers() async {
     final installationId = await _storage.installationId();
     final package = await PackageInfo.fromPlatform();
-    var platform = Platform.operatingSystem;
-    var device = Platform.operatingSystemVersion;
-    if (Platform.isAndroid) {
+    var platform = kIsWeb ? 'web' : defaultTargetPlatform.name;
+    var device = kIsWeb ? 'browser' : 'unknown';
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       final android = await DeviceInfoPlugin().androidInfo;
       platform = 'android';
       device =

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../domain/auth_models.dart';
@@ -159,8 +160,21 @@ class HttpAuthApi implements AuthApi {
     String? accessToken,
     Map<String, Object?>? body,
   }) async {
+    late final Map<String, String> headers;
     try {
-      final headers = await _metadata.headers();
+      headers = await _metadata.headers();
+    } on Object catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Auth client metadata setup failed: $error');
+        debugPrint('$stackTrace');
+      }
+      throw ApiFailure(
+        code: 'CLIENT_SETUP_FAILED',
+        message: kDebugMode ? 'Client setup failed: $error' : 'Secure client setup failed. Open the app from localhost or HTTPS.',
+      );
+    }
+
+    try {
       if (accessToken != null) headers['Authorization'] = 'Bearer $accessToken';
       final request = http.Request(method, baseUrl.resolve(path));
       request.headers.addAll(headers);
@@ -186,8 +200,17 @@ class HttpAuthApi implements AuthApi {
       return _ApiResponse(json, json['message'] as String? ?? '');
     } on ApiFailure {
       rethrow;
-    } on Object {
-      throw const ApiFailure(message: 'The backend is unavailable.');
+    } on Object catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Auth API request error: $error');
+        debugPrint('$stackTrace');
+      }
+      throw ApiFailure(
+        code: 'BACKEND_UNAVAILABLE',
+        message: kDebugMode
+            ? 'Backend request failed: $error'
+            : 'The backend is unavailable.',
+      );
     }
   }
 }

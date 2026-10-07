@@ -5,9 +5,9 @@ curriculum. The planned product implements Music Track Vote, Music Playlist Edit
 Music Control Delegation.
 
 **Current status:** Milestone 6 Track Vote remains in its final evidence gate. Milestone
-7 backend Pass A is in progress with playlist persistence, policies, revisioned REST
-mutations, and taste-ranked public discovery. Playlist realtime and mobile workflows are
-not part of this pass.
+7 now includes playlist persistence, policies, revisioned REST mutations, taste-ranked
+discovery, authorized realtime notifications, and a responsive Flutter editor. The
+two-emulator convergence and playlist load evidence gates remain open.
 
 ## Foundation stack
 
@@ -160,7 +160,20 @@ make vote-load
 ```
 
 If k6 is unavailable, use the official image:
-`docker run --rm -i -e ACCESS_TOKEN -e EVENT_ID -e TRACK_ID -v "$PWD:/work" grafana/k6 run /work/load/vote-track-smoke.js`.
+`docker run --rm -i -e ACCESS_TOKENS -e EVENT_ID -e TRACK_ID -v "$PWD:/work" grafana/k6 run /work/load/vote-track-smoke.js`.
+
+The playlist conflict smoke creates a public collaborative playlist with stable duplicate
+items, then races revisioned moves and verifies that every write either commits in order
+or returns the explicit stale-revision conflict:
+
+```sh
+PLAYLIST_LOAD_USERS=10 make playlist-load-setup
+. /tmp/music-room-playlist-load.env
+make playlist-load
+```
+
+If k6 is unavailable, use the official image:
+`docker run --rm -i -e ACCESS_TOKENS -e PLAYLIST_ID -v "$PWD:/work" grafana/k6 run /work/load/playlist-conflict-smoke.js`.
 
 ## Important structure
 

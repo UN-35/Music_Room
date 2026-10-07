@@ -13,6 +13,8 @@ import {
 export class PlaylistItemResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() canonicalTrackId!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty({ type: [String] }) artists!: string[];
   @ApiProperty() position!: number;
   @ApiProperty() addedByUserId!: string;
   @ApiProperty() createdAt!: string;
@@ -24,6 +26,7 @@ export class PlaylistResponseDto {
   @ApiProperty({ type: String, nullable: true }) description!: string | null;
   @ApiProperty({ enum: ["public", "private"] }) visibility!: string;
   @ApiProperty({ enum: ["everyone", "invited_only"] }) editPolicy!: string;
+  @ApiProperty() canEdit!: boolean;
   @ApiProperty() currentRevision!: number;
   @ApiProperty({ type: [PlaylistItemResponseDto] })
   items!: PlaylistItemResponseDto[];

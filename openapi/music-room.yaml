@@ -2220,6 +2220,12 @@ components:
           type: string
         canonicalTrackId:
           type: string
+        title:
+          type: string
+        artists:
+          type: array
+          items:
+            type: string
         position:
           type: number
         addedByUserId:
@@ -2229,6 +2235,8 @@ components:
       required:
         - id
         - canonicalTrackId
+        - title
+        - artists
         - position
         - addedByUserId
         - createdAt
@@ -2254,6 +2262,8 @@ components:
           enum: &a12
             - everyone
             - invited_only
+        canEdit:
+          type: boolean
         currentRevision:
           type: number
         items:
@@ -2271,6 +2281,7 @@ components:
         - description
         - visibility
         - editPolicy
+        - canEdit
         - currentRevision
         - items
         - createdAt
@@ -2303,6 +2314,8 @@ components:
         editPolicy:
           type: string
           enum: *a12
+        canEdit:
+          type: boolean
         currentRevision:
           type: number
         items:
@@ -2322,6 +2335,7 @@ components:
         - description
         - visibility
         - editPolicy
+        - canEdit
         - currentRevision
         - items
         - createdAt

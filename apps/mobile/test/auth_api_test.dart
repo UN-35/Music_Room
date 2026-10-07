@@ -17,6 +17,13 @@ class FixedMetadata implements ClientMetadataProvider {
   };
 }
 
+class FailingMetadata implements ClientMetadataProvider {
+  @override
+  Future<Map<String, String>> headers() async => throw UnsupportedError(
+    'secure storage requires a secure browser context',
+  );
+}
+
 void main() {
   test(
     'logout falls back to refresh-backed revocation after access expiry',
@@ -85,6 +92,58 @@ void main() {
           isA<ApiFailure>()
               .having((failure) => failure.code, 'code', 'INVALID_CREDENTIALS')
               .having((failure) => failure.statusCode, 'status', 401),
+        ),
+      );
+    },
+  );
+
+  test(
+    'classifies client setup failures separately from backend outages',
+    () async {
+      final api = HttpAuthApi(
+        Uri.parse('http://localhost:3000'),
+        FailingMetadata(),
+        client: MockClient((_) async {
+          fail('The HTTP request must not be sent if metadata setup fails.');
+        }),
+      );
+
+      await expectLater(
+        api.register('listener@example.com', 'a-long-test-password'),
+        throwsA(
+          isA<ApiFailure>()
+              .having((failure) => failure.code, 'code', 'CLIENT_SETUP_FAILED')
+              .having(
+                (failure) => failure.message,
+                'message',
+                contains('secure storage requires a secure browser context'),
+              ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'preserves transport exception in debug registration failures',
+    () async {
+      final api = HttpAuthApi(
+        Uri.parse('http://localhost:3000'),
+        FixedMetadata(),
+        client: MockClient((_) async {
+          throw http.ClientException('browser fetch blocked');
+        }),
+      );
+
+      await expectLater(
+        api.register('listener@example.com', 'a-long-test-password'),
+        throwsA(
+          isA<ApiFailure>()
+              .having((failure) => failure.code, 'code', 'BACKEND_UNAVAILABLE')
+              .having(
+                (failure) => failure.message,
+                'message',
+                contains('browser fetch blocked'),
+              ),
         ),
       );
     },

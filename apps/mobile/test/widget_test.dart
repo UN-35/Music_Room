@@ -68,6 +68,8 @@ void main() {
 
     expect(find.text('listener@example.com'), findsOneWidget);
     expect(storage.session?.refreshToken, testTokens.refreshToken);
+    await tester.drag(find.byType(ListView), const Offset(0, -100));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('logout-button')));
     await tester.pumpAndSettle();
     expect(find.text('Listen together'), findsOneWidget);

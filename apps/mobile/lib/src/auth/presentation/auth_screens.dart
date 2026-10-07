@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/api_config.dart';
 import '../../health/health_client.dart';
+import '../../playlists/playlist_api.dart';
+import '../../playlists/playlist_realtime.dart';
+import '../../playlists/playlist_screen.dart';
 import '../../providers/provider_api.dart';
 import '../../providers/provider_screen.dart';
 import '../../social/social_api.dart';
@@ -495,6 +498,44 @@ class AccountScreen extends ConsumerWidget {
               },
               icon: const Icon(Icons.how_to_vote_outlined),
               label: const Text('Track Vote'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('playlists-button'),
+              onPressed: () {
+                final metadata = PlatformClientMetadataProvider(
+                  SecureSessionStorage(),
+                );
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PlaylistScreen(
+                      api: PlaylistApi(
+                        auth.baseUrl,
+                        metadata,
+                        accessToken: () => auth.accessToken,
+                        refreshSession: auth.refreshForAuthenticatedRequest,
+                        invalidateSession: auth.invalidateFromTransport,
+                      ),
+                      currentUserId: auth.user!.id,
+                      socialApi: SocialApi(
+                        auth.baseUrl,
+                        metadata,
+                        accessToken: () => auth.accessToken,
+                        refreshSession: auth.refreshForAuthenticatedRequest,
+                        invalidateSession: auth.invalidateFromTransport,
+                      ),
+                      realtime: PlaylistRealtime(
+                        baseUrl: auth.baseUrl,
+                        accessToken: () => auth.accessToken,
+                        refreshSession: auth.refreshForAuthenticatedRequest,
+                        invalidateSession: auth.invalidateFromTransport,
+                      ),
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.queue_music_outlined),
+              label: const Text('Playlists'),
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(

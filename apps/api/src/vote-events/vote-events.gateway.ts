@@ -13,11 +13,19 @@ import { AccessTokenService } from "../auth/services/access-token.service";
 import { AuthSessionEntity } from "../auth/entities/auth-session.entity";
 import { UserEntity } from "../auth/entities/user.entity";
 import { ACCESS_TOKEN_TYPE, AccountStatus } from "../auth/auth.constants";
+import { BlockEntity } from "../social/entities/block.entity";
+import {
+  PlaylistEntity,
+  PlaylistInvitationEntity,
+} from "../playlists/entities/playlist.entity";
 import { VoteEventsService } from "./vote-events.service";
 import { VoteOutboxEntity } from "./entities/vote-event.entity";
 type AuthSocket = Socket & { userId?: string; sessionId?: string };
 @Injectable()
-@WebSocketGateway({ namespace: "/events", cors: { origin: false } })
+@WebSocketGateway({
+  namespace: "/events",
+  cors: { origin: true, credentials: false },
+})
 export class VoteEventsGateway {
   @WebSocketServer() server!: Server;
   constructor(
@@ -26,6 +34,12 @@ export class VoteEventsGateway {
     private readonly sessions: Repository<AuthSessionEntity>,
     @InjectRepository(UserEntity)
     private readonly users: Repository<UserEntity>,
+    @InjectRepository(PlaylistEntity)
+    private readonly playlists: Repository<PlaylistEntity>,
+    @InjectRepository(PlaylistInvitationEntity)
+    private readonly playlistInvitations: Repository<PlaylistInvitationEntity>,
+    @InjectRepository(BlockEntity)
+    private readonly blocks: Repository<BlockEntity>,
     @Inject(forwardRef(() => VoteEventsService))
     private readonly events: VoteEventsService,
   ) {}
@@ -104,6 +118,24 @@ export class VoteEventsGateway {
     return { joined: true };
   }
 
+  @SubscribeMessage("join_playlist")
+  async joinPlaylist(
+    @ConnectedSocket() socket: AuthSocket,
+    @MessageBody() body: { playlistId?: string },
+  ): Promise<{ joined: boolean }> {
+    if (
+      !socket.userId ||
+      !socket.sessionId ||
+      !(await this.isSessionValid(socket.userId, socket.sessionId)) ||
+      !body?.playlistId ||
+      !(await this.authorizePlaylistView(socket.userId, body.playlistId))
+    ) {
+      return { joined: false };
+    }
+    await socket.join(`playlist:${body.playlistId}`);
+    return { joined: true };
+  }
+
   private async isSessionValid(
     userId: string,
     sessionId: string,
@@ -123,9 +155,8 @@ export class VoteEventsGateway {
   }
   async emitCommitted(row: VoteOutboxEntity): Promise<boolean> {
     if (!this.server) return false;
-    const sockets = await this.server
-      .in(`vote-event:${row.aggregateId}`)
-      .fetchSockets();
+    const room = this.roomFor(row);
+    const sockets = await this.server.in(room).fetchSockets();
     for (const socket of sockets) {
       const candidate = socket as unknown as AuthSocket;
       if (
@@ -134,7 +165,7 @@ export class VoteEventsGateway {
         !(await this.isCurrentViewer(
           candidate.userId,
           candidate.sessionId,
-          row.aggregateId,
+          row,
         ))
       ) {
         candidate.disconnect(true);
@@ -145,14 +176,72 @@ export class VoteEventsGateway {
     return true;
   }
 
+  private roomFor(row: VoteOutboxEntity): string {
+    return row.topic.startsWith("playlist.")
+      ? `playlist:${row.aggregateId}`
+      : `vote-event:${row.aggregateId}`;
+  }
+
   private async isCurrentViewer(
     userId: string,
     sessionId: string,
-    eventId: string,
+    row: VoteOutboxEntity,
   ): Promise<boolean> {
+    if (row.topic.startsWith("playlist.")) {
+      if (row.topic === "playlist.deleted") {
+        return (
+          (await this.isSessionValid(userId, sessionId)) &&
+          (await this.authorizeDeletedPlaylistView(userId, row))
+        );
+      }
+      return Boolean(
+        (await this.isSessionValid(userId, sessionId)) &&
+        (await this.authorizePlaylistView(userId, row.aggregateId)),
+      );
+    }
     return Boolean(
       (await this.isSessionValid(userId, sessionId)) &&
-      (await this.events.authorizeView(userId, eventId)),
+      (await this.events.authorizeView(userId, row.aggregateId)),
     );
+  }
+
+  private async authorizeDeletedPlaylistView(
+    userId: string,
+    row: VoteOutboxEntity,
+  ): Promise<boolean> {
+    const ownerUserId = row.payload.ownerUserId;
+    if (typeof ownerUserId !== "string") return false;
+    if (ownerUserId === userId) return true;
+    const blocked = await this.blocks.exists({
+      where: [
+        { blockerId: ownerUserId, blockedId: userId },
+        { blockerId: userId, blockedId: ownerUserId },
+      ],
+    });
+    if (blocked) return false;
+    if (row.payload.visibility === "public") return true;
+    const audience = row.payload.authorizedUserIds;
+    return Array.isArray(audience) && audience.includes(userId);
+  }
+
+  private async authorizePlaylistView(
+    userId: string,
+    playlistId: string,
+  ): Promise<boolean> {
+    const playlist = await this.playlists.findOneBy({ id: playlistId });
+    if (!playlist) return false;
+    if (playlist.ownerUserId === userId) return true;
+    const blocked = await this.blocks.exists({
+      where: [
+        { blockerId: playlist.ownerUserId, blockedId: userId },
+        { blockerId: userId, blockedId: playlist.ownerUserId },
+      ],
+    });
+    if (blocked) return false;
+    if (playlist.visibility === "public") return true;
+    return this.playlistInvitations.existsBy({
+      playlistId,
+      invitedUserId: userId,
+    });
   }
 }
