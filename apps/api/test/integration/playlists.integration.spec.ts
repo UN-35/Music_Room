@@ -151,6 +151,7 @@ describe("playlists with PostgreSQL", () => {
     await service.invite(owner, privatePlaylist.id, invited, mutation(0));
     const visible = await service.get(invited, privatePlaylist.id);
     expect(visible.id).toBe(privatePlaylist.id);
+    expect(visible.canEdit).toBe(true);
     expect((await service.discover(invited)).map((row) => row.id)).toContain(
       privatePlaylist.id,
     );
@@ -285,7 +286,12 @@ describe("playlists with PostgreSQL", () => {
     );
     expect(moved.position).toBe(0);
     const snapshot = (await service.get(owner, id)) as {
-      items: { id: string; position: number }[];
+      items: {
+        id: string;
+        position: number;
+        title: string;
+        artists: string[];
+      }[];
       currentRevision: number;
     };
     expect(snapshot.items.map((item) => item.id)).toEqual([
@@ -293,6 +299,10 @@ describe("playlists with PostgreSQL", () => {
       firstItem,
     ]);
     expect(snapshot.items.map((item) => item.position)).toEqual([0, 1]);
+    expect(snapshot.items[0]).toMatchObject({
+      title: "Repeat track",
+      artists: [],
+    });
 
     await service.removeItem(
       owner,
@@ -407,6 +417,65 @@ describe("playlists with PostgreSQL", () => {
     };
     expect(snapshot.currentRevision).toBe(2);
     expect(snapshot.items).toHaveLength(1);
+  });
+
+  it("updates updatedAt exactly once for a committed mutation and not for retries or stale edits", async () => {
+    type TimestampRow = {
+      createdAt: Date;
+      updatedAt: Date;
+      revision?: number;
+    };
+    const owner = await user();
+    const id = (await playlist(owner)).id;
+    await dataSource.query(
+      `UPDATE playlists SET updated_at = now() - interval '1 hour' WHERE id = $1`,
+      [id],
+    );
+    const before = await dataSource.query<TimestampRow[]>(
+      `SELECT created_at AS "createdAt", updated_at AS "updatedAt" FROM playlists WHERE id = $1`,
+      [id],
+    );
+    const trackId = await track("Timestamp track");
+    const request = Object.assign(new AddPlaylistItemDto(), mutation(0), {
+      canonicalTrackId: trackId,
+    });
+    const committed = await service.add(owner, id, request);
+    const afterCommit = await dataSource.query<TimestampRow[]>(
+      `SELECT created_at AS "createdAt", updated_at AS "updatedAt", current_revision AS "revision" FROM playlists WHERE id = $1`,
+      [id],
+    );
+    expect(new Date(afterCommit[0]!.createdAt).getTime()).toBe(
+      new Date(before[0]!.createdAt).getTime(),
+    );
+    expect(new Date(afterCommit[0]!.updatedAt).getTime()).toBeGreaterThan(
+      new Date(before[0]!.updatedAt).getTime(),
+    );
+    expect(afterCommit[0]!.revision).toBe(1);
+    const committedUpdatedAt = afterCommit[0]!.updatedAt;
+    expect(await service.add(owner, id, request)).toEqual(committed);
+    const afterRetry = await dataSource.query<TimestampRow[]>(
+      `SELECT updated_at AS "updatedAt" FROM playlists WHERE id = $1`,
+      [id],
+    );
+    expect(new Date(afterRetry[0]!.updatedAt).getTime()).toBe(
+      new Date(committedUpdatedAt).getTime(),
+    );
+
+    const stale = Object.assign(new AddPlaylistItemDto(), mutation(0), {
+      canonicalTrackId: await track("Stale timestamp track"),
+    });
+    const staleError = await captureError(service.add(owner, id, stale));
+    expect(staleError).toBeInstanceOf(HttpException);
+    expect((staleError as HttpException).getResponse()).toMatchObject({
+      code: "PLAYLIST_REVISION_CONFLICT",
+    });
+    const afterFailure = await dataSource.query<TimestampRow[]>(
+      `SELECT updated_at AS "updatedAt" FROM playlists WHERE id = $1`,
+      [id],
+    );
+    expect(new Date(afterFailure[0]!.updatedAt).getTime()).toBe(
+      new Date(committedUpdatedAt).getTime(),
+    );
   });
 
   it("serializes simultaneous same-item and different-item moves without corrupting order", async () => {

@@ -19,6 +19,10 @@ import { VoteEventsController } from "./vote-events.controller";
 import { VoteEventsService } from "./vote-events.service";
 import { VoteEventsGateway } from "./vote-events.gateway";
 import { OutboxDispatcher } from "./outbox-dispatcher.service";
+import {
+  PlaylistEntity,
+  PlaylistInvitationEntity,
+} from "../playlists/entities/playlist.entity";
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -32,6 +36,8 @@ import { OutboxDispatcher } from "./outbox-dispatcher.service";
       AuthSessionEntity,
       UserEntity,
       ProfileEntity,
+      PlaylistEntity,
+      PlaylistInvitationEntity,
     ]),
     AuditModule,
     AuthModule,

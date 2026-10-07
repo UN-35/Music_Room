@@ -26,6 +26,7 @@ import {
   PlaylistItemEntity,
   PlaylistMutationEntity,
 } from "./entities/playlist.entity";
+import { VoteOutboxEntity } from "../vote-events/entities/vote-event.entity";
 import {
   AddPlaylistItemDto,
   CreatePlaylistDto,
@@ -73,7 +74,7 @@ export class PlaylistsService {
         currentRevision: 0,
       }),
     );
-    return this.response(this.db.manager, playlist);
+    return this.response(this.db.manager, playlist, true);
   }
 
   async list(userId: string): Promise<MutationResponse[]> {
@@ -81,7 +82,9 @@ export class PlaylistsService {
       where: { ownerUserId: userId },
       order: { updatedAt: "DESC", id: "ASC" },
     });
-    return Promise.all(rows.map((row) => this.response(this.db.manager, row)));
+    return Promise.all(
+      rows.map((row) => this.response(this.db.manager, row, true)),
+    );
   }
 
   async discover(userId: string): Promise<MutationResponse[]> {
@@ -120,8 +123,13 @@ export class PlaylistsService {
     const ranked = await Promise.all(
       visible.map(async (playlist) => {
         const overlap = await this.tasteOverlap(playlist.id, preferences);
+        const canEdit = await this.canEdit(this.db.manager, playlist, userId);
         return {
-          playlistResponse: await this.response(this.db.manager, playlist),
+          playlistResponse: await this.response(
+            this.db.manager,
+            playlist,
+            canEdit,
+          ),
           tasteOverlap: overlap,
           updatedAt: playlist.updatedAt.getTime(),
           playlistId: playlist.id,
@@ -144,7 +152,11 @@ export class PlaylistsService {
   async get(userId: string, id: string): Promise<MutationResponse> {
     const playlist = await this.playlist(id);
     if (!(await this.canView(playlist, userId))) throw this.notFound();
-    return this.response(this.db.manager, playlist);
+    return this.response(
+      this.db.manager,
+      playlist,
+      await this.canEdit(this.db.manager, playlist, userId),
+    );
   }
 
   async update(
@@ -179,7 +191,7 @@ export class PlaylistsService {
         if (dto.visibility !== undefined) playlist.visibility = dto.visibility;
         if (dto.editPolicy !== undefined) playlist.editPolicy = dto.editPolicy;
         await manager.getRepository(PlaylistEntity).save(playlist);
-        return { playlist: await this.response(manager, playlist) };
+        return { playlist: await this.response(manager, playlist, true) };
       },
     );
   }
@@ -191,6 +203,33 @@ export class PlaylistsService {
       await lockUsers(manager, userId);
       const locked = await this.lock(manager, id);
       if (locked.ownerUserId !== userId) throw new ForbiddenException();
+      const invited = await manager
+        .getRepository(PlaylistInvitationEntity)
+        .find({ where: { playlistId: id }, select: { invitedUserId: true } });
+      const audience = [
+        userId,
+        ...(
+          await Promise.all(
+            invited.map(async (row) =>
+              (await this.isBlockedWith(manager, userId, row.invitedUserId))
+                ? null
+                : row.invitedUserId,
+            ),
+          )
+        ).filter((value): value is string => value !== null),
+      ];
+      const currentRevision = locked.currentRevision + 1;
+      await manager.getRepository(VoteOutboxEntity).insert({
+        topic: "playlist.deleted",
+        aggregateId: id,
+        payload: {
+          playlistId: id,
+          revision: currentRevision,
+          ownerUserId: locked.ownerUserId,
+          visibility: locked.visibility,
+          authorizedUserIds: audience,
+        },
+      });
       await manager.getRepository(PlaylistEntity).delete(id);
     });
   }
@@ -344,7 +383,7 @@ export class PlaylistsService {
           addedByUserId: userId,
         }),
       );
-      return { item: this.itemResponse(item) };
+      return { item: await this.itemResponse(manager, item) };
     });
   }
 
@@ -469,6 +508,7 @@ export class PlaylistsService {
       }
 
       const result = await apply(manager, playlist);
+      playlist.updatedAt = new Date();
       playlist.currentRevision += 1;
       await manager.getRepository(PlaylistEntity).save(playlist);
       if (
@@ -505,8 +545,38 @@ export class PlaylistsService {
           response,
         },
       });
+      await manager.getRepository(VoteOutboxEntity).insert({
+        topic: this.topicForMutation(kind),
+        aggregateId: playlistId,
+        payload: {
+          playlistId,
+          revision: playlist.currentRevision,
+          mutationId,
+          clientMutationId: dto.clientMutationId,
+          mutationType: kind,
+          result,
+        },
+      });
       return response;
     });
+  }
+
+  private topicForMutation(kind: string): string {
+    switch (kind) {
+      case "update":
+        return "playlist.metadata_changed";
+      case "invite":
+      case "remove_invitation":
+        return "playlist.invitation_changed";
+      case "add_item":
+        return "playlist.item_added";
+      case "remove_item":
+        return "playlist.item_removed";
+      case "move_item":
+        return "playlist.item_moved";
+      default:
+        return "playlist.changed";
+    }
   }
 
   private normalizedRequest(dto: PlaylistMutationDto): Record<string, unknown> {
@@ -664,18 +734,96 @@ export class PlaylistsService {
   private async response(
     manager: EntityManager,
     playlist: PlaylistEntity,
+    canEdit: boolean,
   ): Promise<MutationResponse> {
-    const items = await manager.getRepository(PlaylistItemEntity).find({
-      where: { playlistId: playlist.id },
-      order: { position: "ASC", id: "ASC" },
-    });
-    return { ...playlist, items: items.map((item) => this.itemResponse(item)) };
+    const rows = await manager
+      .getRepository(PlaylistItemEntity)
+      .createQueryBuilder("item")
+      .innerJoin(
+        CanonicalTrackEntity,
+        "track",
+        "track.id = item.canonical_track_id",
+      )
+      .leftJoin(
+        TrackArtistEntity,
+        "trackArtist",
+        "trackArtist.track_id = track.id",
+      )
+      .leftJoin(
+        CanonicalArtistEntity,
+        "artist",
+        "artist.id = trackArtist.artist_id",
+      )
+      .select("item.id", "id")
+      .addSelect("item.canonical_track_id", "canonicalTrackId")
+      .addSelect("item.position", "position")
+      .addSelect("item.added_by_user_id", "addedByUserId")
+      .addSelect("item.created_at", "createdAt")
+      .addSelect("track.title", "title")
+      .addSelect("artist.name", "artist")
+      .where("item.playlist_id = :playlistId", { playlistId: playlist.id })
+      .orderBy("item.position", "ASC")
+      .addOrderBy("item.id", "ASC")
+      .addOrderBy("artist.name", "ASC")
+      .getRawMany<{
+        id: string;
+        canonicalTrackId: string;
+        position: number;
+        addedByUserId: string;
+        createdAt: Date;
+        title: string;
+        artist: string | null;
+      }>();
+    const items = new Map<string, MutationResponse>();
+    for (const row of rows) {
+      const existing = items.get(row.id);
+      if (existing) {
+        if (row.artist) (existing.artists as string[]).push(row.artist);
+        continue;
+      }
+      items.set(row.id, {
+        id: row.id,
+        canonicalTrackId: row.canonicalTrackId,
+        title: row.title,
+        artists: row.artist ? [row.artist] : [],
+        position: row.position,
+        addedByUserId: row.addedByUserId,
+        createdAt: row.createdAt.toISOString(),
+      });
+    }
+    return {
+      ...playlist,
+      canEdit,
+      items: [...items.values()],
+    };
   }
 
-  private itemResponse(item: PlaylistItemEntity): MutationResponse {
+  private async itemResponse(
+    manager: EntityManager,
+    item: PlaylistItemEntity,
+  ): Promise<MutationResponse> {
+    const track = await manager
+      .getRepository(CanonicalTrackEntity)
+      .findOneByOrFail({ id: item.canonicalTrackId });
+    const artists = await manager
+      .getRepository(TrackArtistEntity)
+      .createQueryBuilder("trackArtist")
+      .innerJoin(
+        CanonicalArtistEntity,
+        "artist",
+        "artist.id = trackArtist.artist_id",
+      )
+      .select("artist.name", "name")
+      .where("trackArtist.track_id = :trackId", {
+        trackId: item.canonicalTrackId,
+      })
+      .orderBy("artist.name", "ASC")
+      .getRawMany<{ name: string }>();
     return {
       id: item.id,
       canonicalTrackId: item.canonicalTrackId,
+      title: track.title,
+      artists: artists.map((artist) => artist.name),
       position: item.position,
       addedByUserId: item.addedByUserId,
       createdAt: item.createdAt.toISOString(),

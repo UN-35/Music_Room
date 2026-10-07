@@ -50,6 +50,12 @@ export async function createApplication(
 
 export function configureApplication(app: INestApplication): void {
   app.enableShutdownHooks();
+  // The Flutter web client sends authenticated requests from its dev origin.
+  // Tokens are carried in headers, so credentialed browser cookies are not needed.
+  app.enableCors({
+    credentials: false,
+    origin: true,
+  });
   app.enableVersioning({
     type: VersioningType.URI,
     defaultVersion: "1",

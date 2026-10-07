@@ -1,7 +1,8 @@
 # Music Room mobile
 
-Android-first Flutter client for Music Room. Milestone 2 contains only the application
-shell and backend health check.
+Android-first Flutter client for Music Room. The app currently covers authentication,
+profiles and friendships, music-provider/device setup, Track Vote, and the collaborative
+playlist editor.
 
 The default Android emulator backend is `http://10.0.2.2:3000`. Override it at build
 time with:

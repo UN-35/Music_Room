@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../domain/auth_models.dart';
@@ -78,7 +79,11 @@ class AuthenticatedHttpClient {
       return await http.Response.fromStream(streamed);
     } on ApiFailure {
       rethrow;
-    } on Object {
+    } on Object catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Authenticated HTTP request error: $error');
+        debugPrint('$stackTrace');
+      }
       throw const ApiFailure(message: 'The backend is unavailable.');
     }
   }

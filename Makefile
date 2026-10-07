@@ -12,6 +12,7 @@ DART ?= dart
 	migration-run migration-revert migration-show migration-generate \
 	openapi-generate openapi-check mobile-run mobile-analyze mobile-test \
 	mobile-format-check mobile-check vote-load vote-load-setup \
+	playlist-load playlist-load-setup \
 	repository-check check
 
 help: ## Show available commands.
@@ -108,5 +109,13 @@ vote-load: ## Run the Track Vote k6 smoke with temporary supplied credentials.
 
 vote-load-setup: ## Create temporary verified users/event IDs under /tmp for vote-load.
 	node scripts/setup-vote-load.mjs
+
+playlist-load: ## Run the playlist conflict k6 smoke with temporary supplied credentials.
+	@test -n "$(ACCESS_TOKENS)" -a -n "$(PLAYLIST_ID)" || (printf '%s\n' 'Set ACCESS_TOKENS and PLAYLIST_ID.' && exit 1)
+	@command -v k6 >/dev/null || (printf '%s\n' 'k6 is not installed; see README for the Docker command.' && exit 1)
+	k6 run load/playlist-conflict-smoke.js
+
+playlist-load-setup: ## Create temporary verified users/playlist IDs under /tmp for playlist-load.
+	node scripts/setup-playlist-load.mjs
 
 check: repository-check backend-check mobile-check ## Run all local foundation checks.
