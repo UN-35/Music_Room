@@ -293,17 +293,40 @@ guessed from provider data or title text.
 ### 9.3 Music Control Delegation
 
 A playback device belongs to one user and one provider connection. A `control_grant`
-is specific to that device and accepted friend, with allowed commands (play/pause,
-skip, seek, volume, queue), optional expiry, and revocation timestamp. The owner can
-grant different permissions to different friends and revoke immediately.
+is specific to that canonical playback-device row, its provider connection, and one
+accepted friend. Permissions are limited to capabilities already present in the provider
+boundary: play, pause, resume, stop, and next. Volume is not exposed because the current
+provider abstraction has no volume capability. Optional expiry and revocation timestamps
+allow the owner to grant different permissions to different friends and revoke immediately.
+
+Grant authorization is re-evaluated for every delegated command while the involved user
+rows and grant row are locked. The connection owner, grantee, connection, canonical device,
+and provider-device identifier must all match. The grant must be unexpired and unrevoked,
+the friendship must still be accepted, and neither user may block the other. Friendship
+removal, a block in either direction, expiry, or revocation therefore stops new delegated
+commands immediately. Owner-issued commands use the same queue without a grant.
 
 Every command is authorized by the backend and assigned a monotonically increasing
-per-device sequence under a device-row lock. It is then persisted as `PENDING`. A
-worker processes only the earliest command for a device and marks that device busy with
-a renewable lease. This serializes provider calls per device without holding a database
-transaction open across the network. Success/failure and observed playback state are
-persisted, audited, and emitted live. Expired worker leases are safely recoverable;
-idempotency keys prevent duplicate command creation.
+per-device sequence under a `control_device_queues` row lock. The sequence increment,
+idempotency record, pending command, and request audit commit together. A worker claims
+only the earliest pending command for a device and records a bounded renewable lease.
+Locked queue selection uses `SKIP LOCKED`, so separate devices can be claimed and executed
+concurrently while one device has at most one in-flight provider call.
+
+The worker commits `PROCESSING` and the lease before calling the provider. The network call
+then occurs with no PostgreSQL transaction open. A short completion transaction verifies
+the lease token, persists success or a provider-neutral failure, updates observed playback
+state, and releases the device queue. A live worker renews its lease. If a worker disappears,
+lease recovery marks the ambiguous command failed with `worker_lease_expired` and never
+replays it; this is the at-most-once boundary required because the current providers do not
+offer an idempotency key. The next sequence may then proceed. This recovers queue progress
+without risking duplicate playback side effects.
+
+The accepted provider-neutral failure vocabulary is unavailable, timeout, auth expired,
+rate limited, device unavailable, and unsupported command. Failures retain sequence and
+history and never rewrite an earlier result or strand later commands. Identical retries by
+the same actor and `clientMutationId` return the original command; reusing the identifier
+for another device, grant, command, or payload is a conflict.
 
 Provider failure never rewrites history as success. The UI shows pending, applied, or
 failed state rather than claiming control optimistically.
@@ -347,14 +370,13 @@ material using the dedicated `FIELD_ENCRYPTION_KEY`. Mobile installations identi
 installation, while playback devices identify a provider-owned player through a
 connection. They have separate tables, API resources, and mobile labels.
 
-The current provider API supports catalog search/resolution, provider connection status,
-installation registration, device synchronization/listing/status, and provider-neutral
-playback commands. Demo sync marks missing devices unavailable rather than deleting them.
-Provider errors map to stable API errors, and known device rows survive failed sync.
-Concurrent catalog, connection, installation, and device writes use PostgreSQL
-`ON CONFLICT` upserts and re-reads. Playback acquires a pessimistic device-row lock
-before the provider side effect and persists the observed state in the same transaction.
-This is intentionally simpler than the durable command queue reserved for Milestone 8.
+The provider API supports catalog search/resolution, provider connection status,
+installation registration, and device synchronization/listing/status. Demo sync marks
+missing devices unavailable rather than deleting them. Provider errors map to stable API
+errors, and known device rows survive failed sync. Concurrent catalog, connection,
+installation, and device writes use PostgreSQL `ON CONFLICT` upserts and re-reads. New
+owner and delegated playback workflows use the durable control-command queue; provider
+execution is outside its database transactions.
 
 `SpotifyMusicProvider` is optional and isolated:
 

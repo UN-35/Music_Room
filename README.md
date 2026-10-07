@@ -7,7 +7,8 @@ Music Control Delegation.
 **Current status:** Milestone 6 Track Vote remains in its final evidence gate. Milestone
 7 now includes playlist persistence, policies, revisioned REST mutations, taste-ranked
 discovery, authorized realtime notifications, and a responsive Flutter editor. The
-two-emulator convergence and playlist load evidence gates remain open.
+two-emulator convergence and playlist load evidence gates remain open. Milestone 8
+Music Control Delegation Pass A is in progress; it is not a completed milestone.
 
 ## Foundation stack
 

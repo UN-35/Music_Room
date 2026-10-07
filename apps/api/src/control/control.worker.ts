@@ -1,0 +1,419 @@
+import { randomUUID } from "node:crypto";
+
+import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { DataSource } from "typeorm";
+
+import { AuditService } from "../audit/audit.service";
+import { ProviderTrackMappingEntity } from "../providers/entities/catalog.entity";
+import {
+  PlaybackDeviceEntity,
+  ProviderConnectionEntity,
+} from "../providers/entities/provider.entity";
+import { ProviderRegistry } from "../providers/provider.registry";
+import {
+  ProviderError,
+  type ProviderPlaybackState,
+} from "../providers/provider.types";
+import { ControlClock } from "./control.clock";
+import {
+  ControlCommandEntity,
+  ControlDeviceQueueEntity,
+} from "./entities/control.entity";
+import {
+  CONTROL_BATCH_SIZE,
+  CONTROL_LEASE_MS,
+  CONTROL_POLL_MS,
+} from "./control.types";
+
+export interface ClaimedControlCommand {
+  command: ControlCommandEntity;
+  leaseOwner: string;
+}
+
+@Injectable()
+export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
+  private timer: NodeJS.Timeout | undefined;
+  private drainPromise: Promise<number> | undefined;
+  private enabled = true;
+
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly registry: ProviderRegistry,
+    private readonly clock: ControlClock,
+    private readonly audit: AuditService,
+  ) {}
+
+  onModuleInit(): void {
+    this.timer = setInterval(() => void this.nudge(), CONTROL_POLL_MS);
+    void this.nudge();
+  }
+
+  onModuleDestroy(): void {
+    this.stop();
+  }
+
+  stop(): void {
+    this.enabled = false;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  start(): void {
+    if (this.enabled) return;
+    this.enabled = true;
+    this.timer = setInterval(() => void this.nudge(), CONTROL_POLL_MS);
+  }
+
+  nudge(): Promise<number> {
+    if (!this.enabled) return Promise.resolve(0);
+    return this.processAvailable();
+  }
+
+  processAvailable(limit = CONTROL_BATCH_SIZE): Promise<number> {
+    if (!this.drainPromise) {
+      this.drainPromise = this.drain(limit).finally(() => {
+        this.drainPromise = undefined;
+      });
+    }
+    return this.drainPromise;
+  }
+
+  async claimNext(): Promise<ClaimedControlCommand | null> {
+    return this.dataSource.transaction(async (manager) => {
+      const now = this.clock.now();
+      const queueRepository = manager.getRepository(ControlDeviceQueueEntity);
+      const expired = await queueRepository
+        .createQueryBuilder("queue")
+        .setLock("pessimistic_write")
+        .setOnLocked("skip_locked")
+        .where("queue.lease_expires_at <= :now", { now })
+        .take(CONTROL_BATCH_SIZE)
+        .getMany();
+      for (const queue of expired) {
+        if (queue.leaseCommandId) {
+          const abandoned = await manager
+            .getRepository(ControlCommandEntity)
+            .createQueryBuilder("command")
+            .setLock("pessimistic_write")
+            .where(
+              "command.id = :id AND command.device_id = :deviceId AND command.status = 'processing'",
+              { id: queue.leaseCommandId, deviceId: queue.deviceId },
+            )
+            .getOne();
+          if (abandoned) {
+            abandoned.status = "failed";
+            abandoned.providerErrorCode = "worker_lease_expired";
+            abandoned.providerResult = { recovered: true, replayed: false };
+            abandoned.completedAt = now;
+            await manager.getRepository(ControlCommandEntity).save(abandoned);
+            await this.audit.recordStored({
+              actorUserId: abandoned.actorUserId,
+              action: "control.command.execute",
+              outcome: "failed",
+              client: abandoned.requestContext,
+              metadata: {
+                commandId: abandoned.id,
+                deviceId: abandoned.deviceId,
+                commandType: abandoned.commandType,
+                sequence: abandoned.sequence,
+                providerErrorCode: abandoned.providerErrorCode,
+              },
+              manager,
+            });
+          }
+        }
+        queue.leaseCommandId = null;
+        queue.leaseOwner = null;
+        queue.leaseExpiresAt = null;
+        queue.updatedAt = now;
+        await queueRepository.save(queue);
+      }
+
+      const queue = await queueRepository
+        .createQueryBuilder("queue")
+        .setLock("pessimistic_write")
+        .setOnLocked("skip_locked")
+        .where(
+          "(queue.lease_expires_at IS NULL OR queue.lease_expires_at <= :now)",
+          { now },
+        )
+        .andWhere(
+          `EXISTS (
+            SELECT 1 FROM control_commands pending
+            WHERE pending.device_id = queue.device_id
+              AND pending.status = 'pending'
+          )`,
+        )
+        .orderBy("queue.updated_at", "ASC")
+        .addOrderBy("queue.device_id", "ASC")
+        .getOne();
+      if (!queue) return null;
+
+      const command = await manager
+        .getRepository(ControlCommandEntity)
+        .createQueryBuilder("command")
+        .setLock("pessimistic_write")
+        .where("command.device_id = :deviceId AND command.status = 'pending'", {
+          deviceId: queue.deviceId,
+        })
+        .orderBy("command.sequence", "ASC")
+        .getOne();
+      if (!command) return null;
+
+      const leaseOwner = randomUUID();
+      command.status = "processing";
+      command.executionAttempts += 1;
+      command.startedAt ??= now;
+      await manager.getRepository(ControlCommandEntity).save(command);
+      queue.leaseCommandId = command.id;
+      queue.leaseOwner = leaseOwner;
+      queue.leaseExpiresAt = new Date(now.getTime() + CONTROL_LEASE_MS);
+      queue.updatedAt = now;
+      await queueRepository.save(queue);
+      return { command, leaseOwner };
+    });
+  }
+
+  private async drain(limit: number): Promise<number> {
+    let processed = 0;
+    while (processed < limit) {
+      const claims: ClaimedControlCommand[] = [];
+      while (processed + claims.length < limit) {
+        const claim = await this.claimNext();
+        if (!claim) break;
+        claims.push(claim);
+      }
+      if (!claims.length) break;
+      await Promise.all(claims.map((claim) => this.execute(claim)));
+      processed += claims.length;
+    }
+    return processed;
+  }
+
+  private async execute(claim: ClaimedControlCommand): Promise<void> {
+    const heartbeat = setInterval(
+      () => void this.renewLease(claim).catch(() => undefined),
+      Math.floor(CONTROL_LEASE_MS / 3),
+    );
+    try {
+      const state = await this.executeProvider(claim.command);
+      await this.completeSuccess(claim, state);
+    } catch (error) {
+      await this.completeFailure(claim, error);
+    } finally {
+      clearInterval(heartbeat);
+    }
+  }
+
+  private async executeProvider(
+    command: ControlCommandEntity,
+  ): Promise<ProviderPlaybackState> {
+    const [connection, device] = await Promise.all([
+      this.dataSource.getRepository(ProviderConnectionEntity).findOneBy({
+        id: command.providerConnectionId,
+        userId: command.ownerUserId,
+      }),
+      this.dataSource.getRepository(PlaybackDeviceEntity).findOneBy({
+        id: command.deviceId,
+        connectionId: command.providerConnectionId,
+        providerDeviceId: command.providerDeviceId,
+      }),
+    ]);
+    if (!connection || connection.status !== "connected")
+      throw new ProviderError(
+        "authentication_required",
+        "The provider connection is unavailable.",
+      );
+    if (!device || !device.isAvailable || !device.canPlay)
+      throw new ProviderError(
+        "device_unavailable",
+        "The playback device is unavailable.",
+      );
+    const provider = this.registry.get(connection.provider);
+    const context = this.registry.context(connection);
+    if (command.commandType === "play") {
+      const trackId = command.payload.trackId;
+      if (typeof trackId !== "string")
+        throw new ProviderError("unsupported", "The play payload is invalid.");
+      const mapping = await this.dataSource
+        .getRepository(ProviderTrackMappingEntity)
+        .findOneBy({
+          provider: connection.provider,
+          canonicalTrackId: trackId,
+        });
+      if (!mapping)
+        throw new ProviderError(
+          "unsupported",
+          "The track is not resolved for this provider.",
+        );
+      return provider.playTrack(
+        context,
+        command.providerDeviceId,
+        mapping.providerTrackId,
+      );
+    }
+    if (command.commandType === "pause")
+      return provider.pause(context, command.providerDeviceId);
+    if (command.commandType === "resume")
+      return provider.resume(context, command.providerDeviceId);
+    if (command.commandType === "stop")
+      return provider.stop(context, command.providerDeviceId);
+    return provider.next(context, command.providerDeviceId);
+  }
+
+  private async renewLease(claim: ClaimedControlCommand): Promise<void> {
+    const now = this.clock.now();
+    await this.dataSource.getRepository(ControlDeviceQueueEntity).update(
+      {
+        deviceId: claim.command.deviceId,
+        leaseCommandId: claim.command.id,
+        leaseOwner: claim.leaseOwner,
+      },
+      {
+        leaseExpiresAt: new Date(now.getTime() + CONTROL_LEASE_MS),
+        updatedAt: now,
+      },
+    );
+  }
+
+  private async completeSuccess(
+    claim: ClaimedControlCommand,
+    state: ProviderPlaybackState,
+  ): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const locked = await this.lockClaim(manager, claim);
+      if (!locked) return;
+      const { command, queue } = locked;
+      const connection = await manager
+        .getRepository(ProviderConnectionEntity)
+        .findOneByOrFail({ id: command.providerConnectionId });
+      let canonicalTrackId: string | null = null;
+      if (state.providerTrackId)
+        canonicalTrackId =
+          (
+            await manager.getRepository(ProviderTrackMappingEntity).findOneBy({
+              provider: connection.provider,
+              providerTrackId: state.providerTrackId,
+            })
+          )?.canonicalTrackId ?? null;
+      command.status = "succeeded";
+      command.providerErrorCode = null;
+      command.providerResult = {
+        playbackStatus: state.status,
+        canonicalTrackId,
+        positionMs: state.positionMs,
+      };
+      command.completedAt = this.clock.now();
+      await manager.getRepository(ControlCommandEntity).save(command);
+      await manager.getRepository(PlaybackDeviceEntity).update(
+        { id: command.deviceId },
+        {
+          playbackStatus: state.status,
+          canonicalTrackId,
+          positionMs: state.positionMs,
+          updatedAt: this.clock.now(),
+        },
+      );
+      await this.audit.recordStored({
+        actorUserId: command.actorUserId,
+        action: "control.command.execute",
+        outcome: "success",
+        client: command.requestContext,
+        metadata: {
+          commandId: command.id,
+          deviceId: command.deviceId,
+          commandType: command.commandType,
+          sequence: command.sequence,
+        },
+        manager,
+      });
+      await this.releaseQueue(manager, queue);
+    });
+  }
+
+  private async completeFailure(
+    claim: ClaimedControlCommand,
+    error: unknown,
+  ): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const locked = await this.lockClaim(manager, claim);
+      if (!locked) return;
+      const { command, queue } = locked;
+      command.status = "failed";
+      command.providerErrorCode = this.failureCode(error);
+      command.providerResult = {
+        retryAfterSeconds:
+          error instanceof ProviderError
+            ? (error.retryAfterSeconds ?? null)
+            : null,
+      };
+      command.completedAt = this.clock.now();
+      await manager.getRepository(ControlCommandEntity).save(command);
+      await this.audit.recordStored({
+        actorUserId: command.actorUserId,
+        action: "control.command.execute",
+        outcome: "failed",
+        client: command.requestContext,
+        metadata: {
+          commandId: command.id,
+          deviceId: command.deviceId,
+          commandType: command.commandType,
+          sequence: command.sequence,
+          providerErrorCode: command.providerErrorCode,
+        },
+        manager,
+      });
+      await this.releaseQueue(manager, queue);
+    });
+  }
+
+  private async lockClaim(
+    manager: import("typeorm").EntityManager,
+    claim: ClaimedControlCommand,
+  ): Promise<{
+    command: ControlCommandEntity;
+    queue: ControlDeviceQueueEntity;
+  } | null> {
+    const queue = await manager
+      .getRepository(ControlDeviceQueueEntity)
+      .createQueryBuilder("queue")
+      .setLock("pessimistic_write")
+      .where(
+        "queue.device_id = :deviceId AND queue.lease_command_id = :commandId AND queue.lease_owner = :leaseOwner",
+        {
+          deviceId: claim.command.deviceId,
+          commandId: claim.command.id,
+          leaseOwner: claim.leaseOwner,
+        },
+      )
+      .getOne();
+    if (!queue) return null;
+    const command = await manager
+      .getRepository(ControlCommandEntity)
+      .createQueryBuilder("command")
+      .setLock("pessimistic_write")
+      .where("command.id = :id AND command.status = 'processing'", {
+        id: claim.command.id,
+      })
+      .getOne();
+    return command ? { command, queue } : null;
+  }
+
+  private async releaseQueue(
+    manager: import("typeorm").EntityManager,
+    queue: ControlDeviceQueueEntity,
+  ): Promise<void> {
+    queue.leaseCommandId = null;
+    queue.leaseOwner = null;
+    queue.leaseExpiresAt = null;
+    queue.updatedAt = this.clock.now();
+    await manager.getRepository(ControlDeviceQueueEntity).save(queue);
+  }
+
+  private failureCode(error: unknown): string {
+    if (!(error instanceof ProviderError)) return "unavailable";
+    if (error.code === "authentication_required") return "auth_expired";
+    if (error.code === "unsupported") return "unsupported_command";
+    return error.code;
+  }
+}

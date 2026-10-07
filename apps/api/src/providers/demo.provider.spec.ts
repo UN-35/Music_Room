@@ -63,6 +63,7 @@ describe("DemoProvider", () => {
     "rate_limited",
     "timeout",
     "device_unavailable",
+    "unsupported",
   ] as const)("exposes stable %s failures", async (failure) => {
     const provider = new DemoProvider();
     provider.setFailure(failure);

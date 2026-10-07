@@ -61,7 +61,14 @@ type Failure =
   | "authentication_required"
   | "rate_limited"
   | "timeout"
-  | "device_unavailable";
+  | "device_unavailable"
+  | "unsupported";
+
+export interface DemoProviderExecution {
+  connectionId: string;
+  providerDeviceId: string;
+  command: "play" | "pause" | "resume" | "stop" | "next";
+}
 
 @Injectable()
 export class DemoProvider implements MusicProvider {
@@ -76,9 +83,29 @@ export class DemoProvider implements MusicProvider {
   } as const;
   private failure: Failure | null = null;
   private readonly states = new Map<string, ProviderPlaybackState>();
+  private readonly executions: DemoProviderExecution[] = [];
+  private commandHook:
+    ((execution: DemoProviderExecution) => Promise<void>) | undefined;
 
   setFailure(failure: Failure | null): void {
     this.failure = failure;
+  }
+
+  setCommandHook(
+    hook?: (execution: DemoProviderExecution) => Promise<void>,
+  ): void {
+    this.commandHook = hook;
+  }
+
+  executionHistory(): DemoProviderExecution[] {
+    return this.executions.map((execution) => ({ ...execution }));
+  }
+
+  resetTestState(): void {
+    this.failure = null;
+    this.commandHook = undefined;
+    this.executions.length = 0;
+    this.states.clear();
   }
 
   async searchTracks(query: string): Promise<ProviderTrack[]> {
@@ -127,6 +154,7 @@ export class DemoProvider implements MusicProvider {
   ): Promise<ProviderPlaybackState> {
     this.checkDevice(context, providerDeviceId);
     await this.resolveTrack(providerTrackId);
+    await this.beforeCommand(context, providerDeviceId, "play");
     const state = this.state(context, providerDeviceId);
     state.status = "playing";
     state.providerTrackId = providerTrackId;
@@ -140,6 +168,7 @@ export class DemoProvider implements MusicProvider {
   ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
     this.checkDevice(context, providerDeviceId);
+    await this.beforeCommand(context, providerDeviceId, "pause");
     const state = this.state(context, providerDeviceId);
     state.status = "paused";
     return { ...state };
@@ -151,6 +180,7 @@ export class DemoProvider implements MusicProvider {
   ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
     this.checkDevice(context, providerDeviceId);
+    await this.beforeCommand(context, providerDeviceId, "resume");
     const state = this.state(context, providerDeviceId);
     state.status = state.providerTrackId ? "playing" : "stopped";
     return { ...state };
@@ -162,6 +192,7 @@ export class DemoProvider implements MusicProvider {
   ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
     this.checkDevice(context, providerDeviceId);
+    await this.beforeCommand(context, providerDeviceId, "stop");
     const state = this.state(context, providerDeviceId);
     state.status = "stopped";
     state.positionMs = 0;
@@ -174,6 +205,7 @@ export class DemoProvider implements MusicProvider {
   ): Promise<ProviderPlaybackState> {
     await Promise.resolve();
     this.checkDevice(context, providerDeviceId);
+    await this.beforeCommand(context, providerDeviceId, "next");
     const state = this.state(context, providerDeviceId);
     const index = TRACKS.findIndex(
       (track) => track.providerTrackId === state.providerTrackId,
@@ -201,6 +233,20 @@ export class DemoProvider implements MusicProvider {
     };
     this.states.set(key, created);
     return created;
+  }
+
+  private async beforeCommand(
+    context: ProviderContext,
+    providerDeviceId: string,
+    command: DemoProviderExecution["command"],
+  ): Promise<void> {
+    const execution = {
+      connectionId: context.connectionId,
+      providerDeviceId,
+      command,
+    };
+    this.executions.push(execution);
+    await this.commandHook?.({ ...execution });
   }
 
   private checkFailure(): void {

@@ -1,0 +1,588 @@
+import { randomUUID } from "node:crypto";
+
+import { HttpException, type INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { DataSource } from "typeorm";
+
+import { AppModule } from "../../src/app.module";
+import { AuditLogEntity } from "../../src/audit/audit-log.entity";
+import { AccountStatus } from "../../src/auth/auth.constants";
+import { UserEntity } from "../../src/auth/entities/user.entity";
+import type { ClientMetadata } from "../../src/common/request/client-metadata";
+import { ControlClock } from "../../src/control/control.clock";
+import {
+  CreateControlGrantDto,
+  SubmitControlCommandDto,
+} from "../../src/control/control.dto";
+import { ControlService } from "../../src/control/control.service";
+import { ControlCommandWorker } from "../../src/control/control.worker";
+import {
+  ControlCommandEntity,
+  DeviceControlGrantEntity,
+} from "../../src/control/entities/control.entity";
+import {
+  CanonicalTrackEntity,
+  ProviderTrackMappingEntity,
+} from "../../src/providers/entities/catalog.entity";
+import {
+  PlaybackDeviceEntity,
+  ProviderConnectionEntity,
+} from "../../src/providers/entities/provider.entity";
+import { DemoProvider } from "../../src/providers/demo.provider";
+import { BlockEntity } from "../../src/social/entities/block.entity";
+import { FriendshipEntity } from "../../src/social/entities/friendship.entity";
+
+const client: ClientMetadata = {
+  installationId: "control-integration",
+  platform: "test",
+  device: "postgres",
+  appVersion: "test",
+  requestId: "control-request",
+  ipAddress: "127.0.0.1",
+};
+
+class FakeControlClock extends ControlClock {
+  private current = new Date("2026-10-07T12:00:00.000Z");
+
+  override now(): Date {
+    return new Date(this.current);
+  }
+
+  reset(): void {
+    this.current = new Date("2026-10-07T12:00:00.000Z");
+  }
+
+  advance(milliseconds: number): void {
+    this.current = new Date(this.current.getTime() + milliseconds);
+  }
+}
+
+describe("delegated device control with PostgreSQL", () => {
+  let app: INestApplication;
+  let dataSource: DataSource;
+  let service: ControlService;
+  let worker: ControlCommandWorker;
+  let provider: DemoProvider;
+  const clock = new FakeControlClock();
+  let createdTrackIds: string[] = [];
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(ControlClock)
+      .useValue(clock)
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    dataSource = app.get(DataSource);
+    service = app.get(ControlService);
+    worker = app.get(ControlCommandWorker);
+    provider = app.get(DemoProvider);
+    worker.stop();
+  });
+
+  afterAll(async () => app.close());
+
+  beforeEach(async () => {
+    worker.stop();
+    provider.resetTestState();
+    clock.reset();
+    createdTrackIds = [];
+    await dataSource.query(
+      "TRUNCATE TABLE users, audit_logs RESTART IDENTITY CASCADE",
+    );
+  });
+
+  afterEach(async () => {
+    await dataSource.query(
+      "TRUNCATE TABLE users, audit_logs RESTART IDENTITY CASCADE",
+    );
+    if (createdTrackIds.length)
+      await dataSource.query(
+        "DELETE FROM canonical_tracks WHERE id = ANY($1::uuid[])",
+        [createdTrackIds],
+      );
+  });
+
+  async function user(): Promise<string> {
+    const id = randomUUID();
+    await dataSource.getRepository(UserEntity).insert({
+      id,
+      email: `${id}@example.test`,
+      emailNormalized: `${id}@example.test`,
+      status: AccountStatus.Active,
+      emailVerifiedAt: clock.now(),
+    });
+    return id;
+  }
+
+  async function friend(left: string, right: string): Promise<void> {
+    const [a, b] = [left, right].sort() as [string, string];
+    await dataSource.getRepository(FriendshipEntity).insert({
+      userAId: a,
+      userBId: b,
+      requesterId: left,
+      status: "accepted",
+    });
+  }
+
+  async function connection(ownerUserId: string): Promise<string> {
+    const existing = await dataSource
+      .getRepository(ProviderConnectionEntity)
+      .findOneBy({ userId: ownerUserId, provider: "demo" });
+    if (existing) return existing.id;
+    const created = await dataSource
+      .getRepository(ProviderConnectionEntity)
+      .save({
+        userId: ownerUserId,
+        provider: "demo",
+        status: "connected",
+        providerSubject: null,
+        scopes: [],
+        encryptedAccessToken: null,
+        encryptedRefreshToken: null,
+        tokenExpiresAt: null,
+      });
+    return created.id;
+  }
+
+  async function device(
+    ownerUserId: string,
+    providerDeviceId = "demo-device-living-room",
+  ): Promise<PlaybackDeviceEntity> {
+    const connectionId = await connection(ownerUserId);
+    return dataSource.getRepository(PlaybackDeviceEntity).save({
+      connectionId,
+      providerDeviceId,
+      displayName: providerDeviceId,
+      deviceType: "speaker",
+      isAvailable: true,
+      canPlay: true,
+      lastSyncError: null,
+      lastSyncedAt: clock.now(),
+      playbackStatus: "stopped",
+      canonicalTrackId: null,
+      positionMs: 0,
+    });
+  }
+
+  async function mappedTrack(): Promise<string> {
+    const existing = await dataSource
+      .getRepository(ProviderTrackMappingEntity)
+      .findOneBy({
+        provider: "demo",
+        providerTrackId: "demo-track-blue-hour",
+      });
+    if (existing) return existing.canonicalTrackId;
+    const id = randomUUID();
+    createdTrackIds.push(id);
+    await dataSource.getRepository(CanonicalTrackEntity).insert({
+      id,
+      title: `Control ${id}`,
+      normalizedTitle: `control ${id}`,
+      identityKey: `control-${id}`,
+      durationMs: 214000,
+      explicit: false,
+    });
+    await dataSource.getRepository(ProviderTrackMappingEntity).insert({
+      provider: "demo",
+      providerTrackId: "demo-track-blue-hour",
+      canonicalTrackId: id,
+      providerTitle: "Blue Hour",
+    });
+    return id;
+  }
+
+  async function grant(
+    ownerUserId: string,
+    granteeUserId: string,
+    deviceId: string,
+    permissions: Array<"play" | "pause" | "resume" | "stop" | "next"> = [
+      "pause",
+    ],
+  ): Promise<{ id: string }> {
+    return service.createGrant(
+      ownerUserId,
+      Object.assign(new CreateControlGrantDto(), {
+        granteeUserId,
+        deviceId,
+        permissions,
+      }),
+      client,
+    ) as Promise<{ id: string }>;
+  }
+
+  function command(
+    type: "play" | "pause" | "resume" | "stop" | "next",
+    extra: Partial<SubmitControlCommandDto> = {},
+  ): SubmitControlCommandDto {
+    return Object.assign(new SubmitControlCommandDto(), {
+      clientMutationId: randomUUID(),
+      type,
+      ...extra,
+    });
+  }
+
+  async function errorOf(operation: Promise<unknown>): Promise<HttpException> {
+    try {
+      await operation;
+      throw new Error("Expected operation to fail");
+    } catch (error) {
+      if (!(error instanceof HttpException)) throw error;
+      return error;
+    }
+  }
+
+  async function expectCode(
+    operation: Promise<unknown>,
+    code: string,
+  ): Promise<void> {
+    const error = await errorOf(operation);
+    expect(error.getResponse()).toMatchObject({ code });
+  }
+
+  it("enforces the complete owner, friendship, device, permission, expiry, revocation, removal, and block matrix", async () => {
+    const owner = await user();
+    const grantee = await user();
+    const stranger = await user();
+    await friend(owner, grantee);
+    await friend(owner, stranger);
+    const first = await device(owner);
+    const second = await device(owner, "demo-device-headphones");
+
+    await expect(
+      service.submitCommand(owner, first.id, command("pause"), client),
+    ).resolves.toMatchObject({
+      ownerUserId: owner,
+      grantId: null,
+      sequence: 1,
+    });
+    await expectCode(
+      service.submitCommand(grantee, first.id, command("pause"), client),
+      "CONTROL_COMMAND_DENIED",
+    );
+
+    const allowed = await grant(owner, grantee, first.id, ["pause"]);
+    await expect(
+      service.submitCommand(
+        grantee,
+        first.id,
+        command("pause", { grantId: allowed.id }),
+        client,
+      ),
+    ).resolves.toMatchObject({ actorUserId: grantee, grantId: allowed.id });
+    await expectCode(
+      service.submitCommand(
+        grantee,
+        second.id,
+        command("pause", { grantId: allowed.id }),
+        client,
+      ),
+      "CONTROL_COMMAND_DENIED",
+    );
+    await expectCode(
+      service.submitCommand(
+        grantee,
+        first.id,
+        command("next", { grantId: allowed.id }),
+        client,
+      ),
+      "CONTROL_COMMAND_DENIED",
+    );
+    await expectCode(
+      service.submitCommand(stranger, first.id, command("pause"), client),
+      "CONTROL_COMMAND_DENIED",
+    );
+
+    await dataSource
+      .getRepository(DeviceControlGrantEntity)
+      .update(
+        { id: allowed.id },
+        { expiresAt: new Date(clock.now().getTime() - 1) },
+      );
+    await expectCode(
+      service.submitCommand(
+        grantee,
+        first.id,
+        command("pause", { grantId: allowed.id }),
+        client,
+      ),
+      "CONTROL_COMMAND_DENIED",
+    );
+
+    await service.revokeGrant(owner, allowed.id, client);
+    await expectCode(
+      service.submitCommand(
+        grantee,
+        first.id,
+        command("pause", { grantId: allowed.id }),
+        client,
+      ),
+      "CONTROL_COMMAND_DENIED",
+    );
+
+    const removable = await grant(owner, grantee, second.id, ["pause"]);
+    const [a, b] = [owner, grantee].sort() as [string, string];
+    await dataSource
+      .getRepository(FriendshipEntity)
+      .delete({ userAId: a, userBId: b });
+    await expectCode(
+      service.submitCommand(
+        grantee,
+        second.id,
+        command("pause", { grantId: removable.id }),
+        client,
+      ),
+      "CONTROL_COMMAND_DENIED",
+    );
+
+    await friend(owner, grantee);
+    await dataSource.getRepository(BlockEntity).insert({
+      blockerId: grantee,
+      blockedId: owner,
+    });
+    await expectCode(
+      service.submitCommand(
+        grantee,
+        second.id,
+        command("pause", { grantId: removable.id }),
+        client,
+      ),
+      "CONTROL_COMMAND_DENIED",
+    );
+
+    const audits = await dataSource.getRepository(AuditLogEntity).find({
+      where: { actorUserId: grantee },
+    });
+    expect(audits.some((row) => row.action === "control.command.submit")).toBe(
+      true,
+    );
+    expect(JSON.stringify(audits)).not.toMatch(/access.?token|refresh.?token/i);
+  });
+
+  it("assigns ordered unique sequences under a barrier and returns the same command for an idempotent retry", async () => {
+    const owner = await user();
+    const playback = await device(owner);
+    let arrivals = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const writes = Array.from({ length: 12 }, async (_, index) => {
+      arrivals += 1;
+      if (arrivals === 12) release();
+      await barrier;
+      return service.submitCommand(
+        owner,
+        playback.id,
+        command(index % 2 ? "pause" : "resume"),
+        client,
+      ) as Promise<{ id: string; sequence: number }>;
+    });
+    const accepted = await Promise.all(writes);
+    expect(accepted.map((row) => row.sequence).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 12 }, (_, index) => index + 1),
+    );
+    expect(new Set(accepted.map((row) => row.id)).size).toBe(12);
+
+    const retryInput = command("pause");
+    const [first, retry] = await Promise.all([
+      service.submitCommand(owner, playback.id, retryInput, client),
+      service.submitCommand(owner, playback.id, retryInput, client),
+    ]);
+    expect(retry).toEqual(first);
+    expect(
+      await dataSource.getRepository(ControlCommandEntity).countBy({
+        actorUserId: owner,
+        clientMutationId: retryInput.clientMutationId,
+      }),
+    ).toBe(1);
+  });
+
+  it("executes one device in sequence, never repeats a command, and progresses different devices concurrently", async () => {
+    const owner = await user();
+    const first = await device(owner);
+    const second = await device(owner, "demo-device-headphones");
+    const firstCommands = ["pause", "resume", "next"] as const;
+    for (const type of firstCommands)
+      await service.submitCommand(owner, first.id, command(type), client);
+    await worker.processAvailable(3);
+    expect(
+      provider
+        .executionHistory()
+        .filter((entry) => entry.providerDeviceId === first.providerDeviceId)
+        .map((entry) => entry.command),
+    ).toEqual(firstCommands);
+    await worker.processAvailable(3);
+    expect(provider.executionHistory()).toHaveLength(3);
+
+    await service.submitCommand(owner, first.id, command("pause"), client);
+    await service.submitCommand(owner, second.id, command("pause"), client);
+    let arrivals = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    provider.setCommandHook(async () => {
+      arrivals += 1;
+      if (arrivals === 2) open();
+      await gate;
+    });
+    await worker.processAvailable(2);
+    expect(arrivals).toBe(2);
+    const executionAudits = await dataSource
+      .getRepository(AuditLogEntity)
+      .findBy({ action: "control.command.execute" });
+    expect(executionAudits).toHaveLength(5);
+    expect(executionAudits[0]).toMatchObject({
+      actorUserId: owner,
+      installationId: client.installationId,
+      platform: client.platform,
+      appVersion: client.appVersion,
+      outcome: "success",
+    });
+  });
+
+  it("recovers an expired lease without replaying an ambiguous provider call", async () => {
+    const owner = await user();
+    const playback = await device(owner);
+    const first = (await service.submitCommand(
+      owner,
+      playback.id,
+      command("pause"),
+      client,
+    )) as { id: string };
+    const second = (await service.submitCommand(
+      owner,
+      playback.id,
+      command("resume"),
+      client,
+    )) as { id: string };
+    await expect(worker.claimNext()).resolves.toMatchObject({
+      command: { id: first.id },
+    });
+    clock.advance(20_000);
+    await worker.processAvailable(1);
+    await expect(service.command(owner, first.id)).resolves.toMatchObject({
+      status: "failed",
+      providerErrorCode: "worker_lease_expired",
+      providerResult: { recovered: true, replayed: false },
+    });
+    await expect(service.command(owner, second.id)).resolves.toMatchObject({
+      status: "succeeded",
+    });
+    expect(provider.executionHistory()).toEqual([
+      expect.objectContaining({ command: "resume" }),
+    ]);
+  });
+
+  it("maps provider-neutral failures and does not block a later command", async () => {
+    const owner = await user();
+    const playback = await device(owner);
+    const failures = [
+      ["unavailable", "unavailable"],
+      ["timeout", "timeout"],
+      ["authentication_required", "auth_expired"],
+      ["rate_limited", "rate_limited"],
+      ["device_unavailable", "device_unavailable"],
+      ["unsupported", "unsupported_command"],
+    ] as const;
+    for (const [failure, expected] of failures) {
+      const accepted = (await service.submitCommand(
+        owner,
+        playback.id,
+        command("pause"),
+        client,
+      )) as { id: string };
+      provider.setFailure(failure);
+      await worker.processAvailable(1);
+      await expect(service.command(owner, accepted.id)).resolves.toMatchObject({
+        status: "failed",
+        providerErrorCode: expected,
+      });
+      provider.setFailure(null);
+    }
+    const later = (await service.submitCommand(
+      owner,
+      playback.id,
+      command("resume"),
+      client,
+    )) as { id: string };
+    await worker.processAvailable(1);
+    await expect(service.command(owner, later.id)).resolves.toMatchObject({
+      status: "succeeded",
+    });
+  });
+
+  it("serializes revoke versus command so only a pre-revocation command can be accepted", async () => {
+    const owner = await user();
+    const grantee = await user();
+    await friend(owner, grantee);
+    const playback = await device(owner);
+    const delegated = await grant(owner, grantee, playback.id, ["pause"]);
+    let arrivals = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const submissionPromise = (async (): Promise<Record<string, unknown>> => {
+      arrivals += 1;
+      if (arrivals === 2) release();
+      await barrier;
+      return service.submitCommand(
+        grantee,
+        playback.id,
+        command("pause", { grantId: delegated.id }),
+        client,
+      );
+    })();
+    const revocationPromise = (async (): Promise<void> => {
+      arrivals += 1;
+      if (arrivals === 2) release();
+      await barrier;
+      return service.revokeGrant(owner, delegated.id, client);
+    })();
+    const [submission, revocation] = await Promise.allSettled([
+      submissionPromise,
+      revocationPromise,
+    ] as const);
+    expect(revocation.status).toBe("fulfilled");
+    const stored = await dataSource.getRepository(ControlCommandEntity).findBy({
+      actorUserId: grantee,
+      deviceId: playback.id,
+    });
+    if (submission.status === "fulfilled") {
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({ grantId: delegated.id, sequence: 1 });
+    } else {
+      const reason: unknown = submission.reason;
+      expect(reason).toBeInstanceOf(HttpException);
+      if (reason instanceof HttpException)
+        expect(reason.getResponse()).toMatchObject({
+          code: "CONTROL_COMMAND_DENIED",
+        });
+      expect(stored).toHaveLength(0);
+    }
+    const revoked = await dataSource
+      .getRepository(DeviceControlGrantEntity)
+      .findOneByOrFail({
+        id: delegated.id,
+      });
+    expect(revoked.revokedAt).toBeInstanceOf(Date);
+  });
+
+  it("validates play payloads against the owning provider mapping", async () => {
+    const owner = await user();
+    const playback = await device(owner);
+    const trackId = await mappedTrack();
+    await expect(
+      service.submitCommand(
+        owner,
+        playback.id,
+        command("play", { trackId }),
+        client,
+      ),
+    ).resolves.toMatchObject({ payload: { trackId }, sequence: 1 });
+  });
+});
