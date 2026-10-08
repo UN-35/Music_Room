@@ -4,13 +4,12 @@ Music Room is an Android-first, connected, collaborative music application for t
 curriculum. The planned product implements Music Track Vote, Music Playlist Editor, and
 Music Control Delegation.
 
-**Current status:** Milestone 6 Track Vote remains in its final evidence gate. Milestone
-7 now includes playlist persistence, policies, revisioned REST mutations, taste-ranked
-discovery, authorized realtime notifications, and a responsive Flutter editor. The
-two-emulator convergence and playlist load evidence gates remain open. Milestone 8 now
-includes its backend, authorized realtime delivery, owner/grantee Flutter workflows, and
-focused control load scenario. Executed PostgreSQL/socket and load evidence remain open;
-Milestone 8 is not complete.
+**Current status:** Milestones 6-8 are complete. Hosted PostgreSQL 17 and Socket.IO
+integration suites now prove the Track Vote race/policy matrix, playlist revision and
+two-client reconnect convergence, and delegated-control authorization, sequencing,
+lease, failure, and realtime behavior. Hosted k6 vote, playlist-conflict, and control
+smokes pass their correctness and latency thresholds. Milestone 9 has not started; the
+final Android physical-device release smoke remains scheduled for Milestones 10/12.
 
 ## Foundation stack
 
