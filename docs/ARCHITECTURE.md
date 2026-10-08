@@ -345,6 +345,15 @@ must still have an exact-device active grant, accepted friendship, and no block 
 direction. Grant lifecycle and social access-loss notices are sent only to the named owner
 and grantee so an already-open client can immediately remove stale controls. Revoked,
 expired, blocked, and removed friends receive no later command or device-state events.
+This narrow lifecycle exception is intentional: authorization may already be gone when
+the revocation/access-loss row is dispatched, so applying ordinary live-grant checks
+would prevent the affected grantee from learning that controls must disappear. Those
+notices contain only grant/device and participant identifiers, permissions, timestamps,
+and a stable loss reason. They contain no playback state, command history, provider
+connection secrets, access or refresh tokens, raw IP address, or worker lease owner.
+Every ordinary command or device-state event still resolves the device and provider
+connection and revalidates the exact active grant, friendship, expiry, revocation, and
+both block directions at delivery time.
 
 Flutter's Control / Device Sharing area lists owned and shared devices, restricts visible
 actions to the exact five provider capabilities, and uses canonical catalog UUIDs for
