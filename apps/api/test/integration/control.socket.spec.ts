@@ -285,7 +285,10 @@ describe("Control Socket.IO outbox integration", () => {
     if (!first || !second) throw new Error("Demo devices missing");
     await grant(owner, grantee, first.id);
     await grant(owner, otherDeviceGrantee, second.id);
-    const [otherConnectionDevice] = await devices(owner);
+    const existingDeviceIds = new Set([first.id, second.id]);
+    const otherConnectionDevice = (await devices(owner)).find(
+      (candidate) => !existingDeviceIds.has(candidate.id),
+    );
     if (!otherConnectionDevice) throw new Error("Second connection missing");
     await grant(owner, providerMismatchGrantee, otherConnectionDevice.id);
     await outbox.nudge();

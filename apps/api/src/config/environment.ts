@@ -13,6 +13,7 @@ export interface EnvironmentVariables extends Record<string, unknown> {
   REFRESH_TOKEN_PEPPER: string;
   ACTION_TOKEN_PEPPER: string;
   FIELD_ENCRYPTION_KEY: string;
+  CONTROL_WORKER_ENABLED: boolean;
   ACCESS_TOKEN_TTL_SECONDS: number;
   REFRESH_TOKEN_TTL_SECONDS: number;
   VERIFICATION_TOKEN_TTL_SECONDS: number;
@@ -114,6 +115,8 @@ export function validateEnvironment(
     API_PORT: rawConfig.API_PORT ?? 3000,
     API_PUBLIC_URL: rawConfig.API_PUBLIC_URL ?? "http://localhost:3000",
     DATABASE_SSL: rawConfig.DATABASE_SSL ?? false,
+    CONTROL_WORKER_ENABLED:
+      rawConfig.CONTROL_WORKER_ENABLED ?? rawConfig.APP_ENV !== "test",
     ACCESS_TOKEN_TTL_SECONDS: rawConfig.ACCESS_TOKEN_TTL_SECONDS ?? 900,
     REFRESH_TOKEN_TTL_SECONDS: rawConfig.REFRESH_TOKEN_TTL_SECONDS ?? 2_592_000,
     VERIFICATION_TOKEN_TTL_SECONDS:
@@ -148,6 +151,7 @@ export function validateEnvironment(
     REFRESH_TOKEN_PEPPER: readSecret(config, "REFRESH_TOKEN_PEPPER"),
     ACTION_TOKEN_PEPPER: readSecret(config, "ACTION_TOKEN_PEPPER"),
     FIELD_ENCRYPTION_KEY: readSecret(config, "FIELD_ENCRYPTION_KEY"),
+    CONTROL_WORKER_ENABLED: readBoolean(config, "CONTROL_WORKER_ENABLED"),
     ACCESS_TOKEN_TTL_SECONDS: readPositiveInteger(
       config,
       "ACCESS_TOKEN_TTL_SECONDS",
