@@ -18,12 +18,27 @@ describe("validateEnvironment", () => {
       API_PORT: 3000,
       API_PUBLIC_URL: "http://localhost:3000",
       DATABASE_SSL: false,
+      CONTROL_WORKER_ENABLED: true,
       ACCESS_TOKEN_TTL_SECONDS: 900,
       REFRESH_TOKEN_TTL_SECONDS: 2_592_000,
       VERIFICATION_TOKEN_TTL_SECONDS: 3_600,
       PASSWORD_RESET_TOKEN_TTL_SECONDS: 1_800,
       RECENT_AUTH_WINDOW_SECONDS: 300,
     });
+  });
+
+  it("disables the autonomous control worker in test environments unless explicitly enabled", () => {
+    expect(
+      validateEnvironment({ ...validEnvironment, APP_ENV: "test" })
+        .CONTROL_WORKER_ENABLED,
+    ).toBe(false);
+    expect(
+      validateEnvironment({
+        ...validEnvironment,
+        APP_ENV: "test",
+        CONTROL_WORKER_ENABLED: "true",
+      }).CONTROL_WORKER_ENABLED,
+    ).toBe(true);
   });
 
   it("rejects a missing PostgreSQL URL", () => {

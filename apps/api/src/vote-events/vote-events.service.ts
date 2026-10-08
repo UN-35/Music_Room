@@ -395,6 +395,7 @@ export class VoteEventsService {
     client: ClientMetadata,
   ): Promise<Json> {
     const result = await this.dataSource.transaction(async (manager) => {
+      await lockUsers(manager, userId);
       const event = await this.lockEvent(manager, eventId);
       if (event.hostUserId !== userId)
         throw new ForbiddenException({

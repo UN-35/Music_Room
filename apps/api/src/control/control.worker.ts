@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { DataSource } from "typeorm";
 
 import { AuditService } from "../audit/audit.service";
@@ -35,16 +36,20 @@ export interface ClaimedControlCommand {
 export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | undefined;
   private drainPromise: Promise<number> | undefined;
-  private enabled = true;
+  private enabled: boolean;
 
   constructor(
     private readonly dataSource: DataSource,
     private readonly registry: ProviderRegistry,
     private readonly clock: ControlClock,
     private readonly audit: AuditService,
-  ) {}
+    config: ConfigService,
+  ) {
+    this.enabled = config.getOrThrow<boolean>("CONTROL_WORKER_ENABLED");
+  }
 
   onModuleInit(): void {
+    if (!this.enabled) return;
     this.timer = setInterval(() => void this.nudge(), CONTROL_POLL_MS);
     void this.nudge();
   }

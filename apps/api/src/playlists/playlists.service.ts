@@ -760,11 +760,11 @@ export class PlaylistsService {
       .addSelect("item.added_by_user_id", "addedByUserId")
       .addSelect("item.created_at", "createdAt")
       .addSelect("track.title", "title")
-      .addSelect("artist.name", "artist")
+      .addSelect("artist.displayName", "artist")
       .where("item.playlist_id = :playlistId", { playlistId: playlist.id })
       .orderBy("item.position", "ASC")
       .addOrderBy("item.id", "ASC")
-      .addOrderBy("artist.name", "ASC")
+      .addOrderBy("artist.displayName", "ASC")
       .getRawMany<{
         id: string;
         canonicalTrackId: string;
@@ -813,11 +813,11 @@ export class PlaylistsService {
         "artist",
         "artist.id = trackArtist.artist_id",
       )
-      .select("artist.name", "name")
+      .select("artist.displayName", "name")
       .where("trackArtist.track_id = :trackId", {
         trackId: item.canonicalTrackId,
       })
-      .orderBy("artist.name", "ASC")
+      .orderBy("artist.displayName", "ASC")
       .getRawMany<{ name: string }>();
     return {
       id: item.id,
