@@ -160,7 +160,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
       .where("queue.lease_expires_at <= :now", { now })
       .andWhere("command.status = 'processing'")
       .orderBy("command.started_at", "ASC")
-      .take(CONTROL_BATCH_SIZE)
+      .limit(CONTROL_BATCH_SIZE)
       .getMany();
 
     for (const candidate of candidates) {

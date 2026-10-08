@@ -1,4 +1,9 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from "@nestjs/common";
 import { DataSource } from "typeorm";
 import { VoteOutboxEntity } from "./entities/vote-event.entity";
 import { VoteEventsGateway } from "./vote-events.gateway";
@@ -8,7 +13,8 @@ const POLL_MS = 1000;
 
 @Injectable()
 export class OutboxDispatcher implements OnModuleInit, OnModuleDestroy {
-  private timer?: NodeJS.Timeout;
+  private readonly logger = new Logger(OutboxDispatcher.name);
+  private timer: NodeJS.Timeout | undefined;
   private drainPromise: Promise<void> | undefined;
 
   constructor(
@@ -17,12 +23,19 @@ export class OutboxDispatcher implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    this.timer = setInterval(() => void this.nudge(), POLL_MS);
-    void this.nudge();
+    this.timer = setInterval(() => this.nudgeInBackground(), POLL_MS);
+    this.nudgeInBackground();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    await this.drainPromise?.catch((error: unknown) => {
+      this.logger.error(
+        "Outbox drain failed during shutdown.",
+        error instanceof Error ? error.stack : String(error),
+      );
+    });
   }
 
   nudge(): Promise<void> {
@@ -32,6 +45,15 @@ export class OutboxDispatcher implements OnModuleInit, OnModuleDestroy {
       });
     }
     return this.drainPromise;
+  }
+
+  private nudgeInBackground(): void {
+    void this.nudge().catch((error: unknown) => {
+      this.logger.error(
+        "Outbox drain failed; committed events remain pending for retry.",
+        error instanceof Error ? error.stack : String(error),
+      );
+    });
   }
 
   private async drain(): Promise<void> {
