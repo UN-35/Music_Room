@@ -479,7 +479,7 @@ export class ControlService {
         );
         return accepted;
       });
-      void this.worker.nudge();
+      this.worker.nudgeInBackground();
       return this.commandResponse(command);
     } catch (error) {
       await this.audit.record({
