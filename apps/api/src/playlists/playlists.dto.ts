@@ -107,6 +107,10 @@ export class PlaylistInvitationMutationDto extends PlaylistMutationDto {}
 
 export class PlaylistItemMutationBodyDto extends PlaylistMutationDto {}
 
+export class MovePlaylistItemBodyDto extends PlaylistMutationDto {
+  @ApiProperty() @IsInt() @Min(0) position!: number;
+}
+
 export class PlaylistMutationResponseDto {
   @ApiProperty() mutationId!: string;
   @ApiProperty() clientMutationId!: string;

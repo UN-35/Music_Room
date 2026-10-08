@@ -225,9 +225,14 @@ describe("Realtime Socket.IO integration", () => {
     )
       .set("authorization", `Bearer ${collaborator.accessToken}`)
       .expect(200);
-    const staleRevision = (
-      JSON.parse(clientBBeforeDisconnect.text) as { currentRevision: number }
-    ).currentRevision;
+    type Snapshot = {
+      currentRevision: number;
+      items: Array<{ id: string; position: number }>;
+    };
+    const staleSnapshot = JSON.parse(clientBBeforeDisconnect.text) as Snapshot;
+    const staleRevision = staleSnapshot.currentRevision;
+    const staleItem = staleSnapshot.items[0];
+    if (!staleItem) throw new Error("Initial playlist item missing");
     expect(staleRevision).toBe(1);
 
     clientB.disconnect();
@@ -243,6 +248,22 @@ describe("Realtime Socket.IO integration", () => {
       })
       .expect(200);
     await expect(secondA).resolves.toMatchObject({ revision: 2 });
+    const movedA = new Promise<{ revision: number }>((resolve) =>
+      clientA.once("playlist.item_moved", resolve),
+    );
+    await withHeaders(
+      request(server).post(
+        `/v1/playlists/${playlistId}/items/${staleItem.id}/move`,
+      ),
+    )
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .send({
+        position: 1,
+        baseRevision: 2,
+        clientMutationId: randomUUID(),
+      })
+      .expect(200);
+    await expect(movedA).resolves.toMatchObject({ revision: 3 });
 
     clientB = await connectAndJoin(collaborator.accessToken);
     const [ownerSnapshotResponse, collaboratorSnapshotResponse] =
@@ -254,16 +275,12 @@ describe("Realtime Socket.IO integration", () => {
           .set("authorization", `Bearer ${collaborator.accessToken}`)
           .expect(200),
       ]);
-    type Snapshot = {
-      currentRevision: number;
-      items: Array<{ id: string; position: number }>;
-    };
     const ownerSnapshot = JSON.parse(ownerSnapshotResponse.text) as Snapshot;
     const collaboratorSnapshot = JSON.parse(
       collaboratorSnapshotResponse.text,
     ) as Snapshot;
     expect(collaboratorSnapshot.currentRevision).toBeGreaterThan(staleRevision);
-    expect(collaboratorSnapshot.currentRevision).toBe(2);
+    expect(collaboratorSnapshot.currentRevision).toBe(3);
     expect(
       collaboratorSnapshot.items.map((item) => [item.id, item.position]),
     ).toEqual(ownerSnapshot.items.map((item) => [item.id, item.position]));
