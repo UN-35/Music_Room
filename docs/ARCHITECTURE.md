@@ -254,8 +254,9 @@ Concurrency strategy:
    queued candidate, marks it playing, advances event revision, and commits once.
 6. Socket.IO publishes the new revision after commit.
 
-Parallel tests will cover many users voting for one candidate, different candidates,
-duplicate requests, simultaneous proposal of one track, and vote/advance races.
+Hosted PostgreSQL tests cover many users voting for one candidate, different candidates,
+duplicate requests, simultaneous proposal of one track, deterministic distinct advances,
+vote/advance ordering, and invite/block authorization races.
 
 ### 9.2 Music Playlist Editor
 
@@ -544,6 +545,13 @@ and metadata/content licensing mistakes. Mitigations reduce rather than erase th
 
 Tests must be deterministic. Concurrency tests coordinate transactions with barriers;
 they do not rely on random sleeps and a lucky scheduler.
+
+The M6-M8 evidence closure runs all six PostgreSQL/Socket.IO suites explicitly (58 tests:
+19 identity/provider, 13 vote concurrency, 9 playlist, 7 control, and 10 socket tests).
+It also runs two independent authenticated playlist clients through a disconnect,
+intervening add/move, revision gap, reconnect, authoritative REST resync, and identical
+stable-item convergence. Separate hosted k6 smokes retain expected playlist `409`
+conflicts as a named result rather than misclassifying them as transport failures.
 
 ## 15. Capacity and load-test method
 

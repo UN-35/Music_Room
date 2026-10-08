@@ -99,7 +99,7 @@ test, and terms/constraint recheck against official documentation.
 
 **Dependencies:** Milestones 3-4.
 
-## Milestone 6 - Music Track Vote (in progress: reliability evidence pass)
+## Milestone 6 - Music Track Vote (complete)
 
 **What gets built:** Event creation/discovery/invitations, public/private visibility,
 all three voting policies, suggestions, votes, ranked queue, host advance, live updates,
@@ -114,18 +114,21 @@ advance chooses exactly one deterministic winner.
 transactional parallel tests with synchronization barriers, REST/WebSocket e2e, audit
 metadata tests, mobile integration, and focused k6 vote burst smoke test.
 
-**Dependencies:** Milestones 4-5. The current slice includes the event schema, policy-checked
-REST API, deterministic queue/advance logic, an independent PostgreSQL outbox dispatcher,
-revalidated authenticated Socket.IO room delivery, and a location-aware mobile workflow.
-The full barrier concurrency matrix, multi-client revocation e2e, and executed k6 evidence
-remain required before closing this milestone.
+**Dependencies:** Milestones 4-5. The completed slice includes the event schema,
+policy-checked REST API, deterministic queue/advance logic, an independent PostgreSQL
+outbox dispatcher, revalidated authenticated Socket.IO room delivery, and a
+location-aware mobile workflow. Hosted PostgreSQL tests cover the barrier-controlled
+vote/advance/invite/block races and multi-client revocation; the focused vote k6 smoke
+passes with no unexpected failures.
 
-## Milestone 7 - Music Playlist Editor
+## Milestone 7 - Music Playlist Editor (complete)
 
-**Progress:** Backend/database behavior, authorized realtime notifications, the Flutter
-editor, and a focused playlist conflict smoke are implemented. The PostgreSQL/Socket.IO
-integration run, two-emulator convergence evidence, and executed load evidence remain
-before milestone closure.
+**Progress:** Complete. Backend/database behavior, authorized realtime notifications,
+the Flutter editor, and the playlist conflict workload are implemented and executed.
+Two independent authenticated realtime clients prove disconnect, intervening edits,
+revision-gap REST resync, and convergence on identical ordered stable-item state. The
+final Android physical-device release smoke remains a Milestone 10/12 activity, not a
+playlist correctness gap.
 
 **What gets built:** Playlist CRUD/discovery/invitations, public/private visibility,
 everyone/invited edit policies, stable playlist items, revisioned add/remove/move,
@@ -143,13 +146,14 @@ tests, two-client mobile integration, and k6 conflict smoke test.
 **Dependencies:** Milestones 4-6; it reuses catalog and real-time foundations, not event
 domain logic.
 
-## Milestone 8 - Music Control Delegation
+## Milestone 8 - Music Control Delegation (complete)
 
-**Progress:** Pass B is implemented but evidence remains open. The backend schema,
-per-device grant policy, sequenced command queue, leased worker, provider-neutral failure
-history, REST contract, authorized outbox/Socket.IO events, owner/grantee Flutter
-workflows, and focused control load smoke are implemented. Executed PostgreSQL/socket
-integration evidence and k6 load evidence remain; this milestone is not complete.
+**Progress:** Complete. The backend schema, per-device grant policy, sequenced command
+queue, leased worker, provider-neutral failure history, REST contract, authorized
+outbox/Socket.IO events, owner/grantee Flutter workflows, and focused control load smoke
+are implemented. Hosted PostgreSQL/socket tests prove authorization, sequencing,
+different-device concurrency, idempotency, lease recovery, failure progression, races,
+and delivery isolation; the control k6 smoke passes with no unexpected failures.
 
 **What gets built:** Per-device friend grants, permission/expiry/revocation controls,
 sequenced command queue and worker lease, provider execution/result state, live device
