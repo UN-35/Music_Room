@@ -1426,7 +1426,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PlaylistItemMutationBodyDto"
+              $ref: "#/components/schemas/MovePlaylistItemBodyDto"
       responses:
         "200":
           description: ""
@@ -2637,6 +2637,19 @@ components:
       required:
         - clientMutationId
         - baseRevision
+    MovePlaylistItemBodyDto:
+      type: object
+      properties:
+        clientMutationId:
+          type: string
+        baseRevision:
+          type: number
+        position:
+          type: number
+      required:
+        - clientMutationId
+        - baseRevision
+        - position
     ControllableDeviceResponseDto:
       type: object
       properties:

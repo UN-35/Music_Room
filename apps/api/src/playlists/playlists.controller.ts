@@ -29,6 +29,7 @@ import {
   AddPlaylistItemDto,
   CreatePlaylistDto,
   MovePlaylistItemDto,
+  MovePlaylistItemBodyDto,
   PlaylistInvitationMutationDto,
   PlaylistInvitationResponseDto,
   PlaylistItemMutationBodyDto,
@@ -192,7 +193,7 @@ export class PlaylistsController {
     @Param("id", ParseUUIDPipe) id: string,
     @Param("itemId", ParseUUIDPipe) itemId: string,
     @CurrentPrincipal() principal: AuthPrincipal,
-    @Body() body: PlaylistItemMutationBodyDto,
+    @Body() body: MovePlaylistItemBodyDto,
   ): Promise<unknown> {
     const dto = Object.assign(new MovePlaylistItemDto(), body, { itemId });
     return this.service.move(principal.userId, id, dto);

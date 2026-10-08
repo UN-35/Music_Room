@@ -280,17 +280,14 @@ describe("Control Socket.IO outbox integration", () => {
     await friend(owner, grantee);
     await friend(owner, otherDeviceGrantee);
     await friend(owner, friendWithoutGrant);
-    await friend(owner, providerMismatchGrantee);
+    await friend(unrelated, providerMismatchGrantee);
     const [first, second] = await devices(owner);
     if (!first || !second) throw new Error("Demo devices missing");
     await grant(owner, grantee, first.id);
     await grant(owner, otherDeviceGrantee, second.id);
-    const existingDeviceIds = new Set([first.id, second.id]);
-    const otherConnectionDevice = (await devices(owner)).find(
-      (candidate) => !existingDeviceIds.has(candidate.id),
-    );
+    const [otherConnectionDevice] = await devices(unrelated);
     if (!otherConnectionDevice) throw new Error("Second connection missing");
-    await grant(owner, providerMismatchGrantee, otherConnectionDevice.id);
+    await grant(unrelated, providerMismatchGrantee, otherConnectionDevice.id);
     await outbox.nudge();
 
     const sockets = await Promise.all([
