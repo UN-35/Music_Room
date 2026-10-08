@@ -88,7 +88,7 @@ describe("identity API with PostgreSQL", () => {
       .compile();
     app = moduleRef.createNestApplication();
     configureApplication(app);
-    await app.init();
+    await app.listen(0, "127.0.0.1");
     server = app.getHttpServer() as Parameters<typeof request>[0];
     dataSource = app.get(DataSource);
   });
