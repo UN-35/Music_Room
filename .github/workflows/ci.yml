@@ -32,7 +32,7 @@ jobs:
           docker compose --env-file .env.example -f infra/compose.yaml config --quiet
 
   backend:
-    name: Backend
+    name: Backend validation and PostgreSQL integration
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -86,10 +86,10 @@ jobs:
       - name: Format, lint, typecheck, test, and build
         working-directory: apps/api
         run: npm run validate
-      - name: Check dependency advisories
+      - name: List PostgreSQL and Socket.IO integration suites
         working-directory: apps/api
-        run: npm audit --audit-level=high
-      - name: Run PostgreSQL identity integration tests
+        run: npx jest --config jest.integration.config.js --listTests
+      - name: Run all PostgreSQL and Socket.IO integration suites
         working-directory: apps/api
         run: npm run test:integration
       - name: Verify migration mechanism and OpenAPI contract
@@ -114,8 +114,132 @@ jobs:
           curl --fail --silent http://127.0.0.1:3000/openapi.json > /dev/null
           curl --fail --silent http://127.0.0.1:3000/docs/ > /dev/null
 
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - name: Install locked dependencies
+        working-directory: apps/api
+        run: npm ci
+      - name: Fail on high or critical advisories
+        working-directory: apps/api
+        run: npm audit --audit-level=high
+
+  collaboration-load-smoke:
+    name: k6 collaboration smokes
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.11-alpine3.24
+        env:
+          POSTGRES_DB: music_room
+          POSTGRES_USER: music_room
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U music_room -d music_room"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7.4.9-alpine3.21
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      mailpit:
+        image: axllent/mailpit:v1.30.0
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      APP_VERSION: 0.1.0
+      API_HOST: 127.0.0.1
+      API_PORT: 3000
+      API_PUBLIC_URL: http://127.0.0.1:3000
+      API_URL: http://127.0.0.1:3000
+      MAILPIT_URL: http://127.0.0.1:8025
+      DATABASE_URL: postgresql://music_room@127.0.0.1:5432/music_room
+      DATABASE_SSL: "false"
+      REDIS_URL: redis://127.0.0.1:6379
+      ACCESS_TOKEN_SIGNING_KEY: ci-access-token-signing-key-32-chars
+      REFRESH_TOKEN_PEPPER: ci-refresh-token-pepper-at-least-32
+      ACTION_TOKEN_PEPPER: ci-action-token-pepper-at-least-32
+      FIELD_ENCRYPTION_KEY: ci-field-encryption-key-at-least-32
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 1025
+      SMTP_FROM: no-reply@music-room.test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - uses: grafana/setup-k6-action@v1
+      - name: Install locked dependencies
+        working-directory: apps/api
+        run: npm ci
+      - name: Migrate and build API
+        working-directory: apps/api
+        run: |
+          npm run migration:run
+          npm run build
+      - name: Run Track Vote, playlist, and control smokes
+        run: |
+          mkdir -p k6-results
+          (cd apps/api && npm start > /tmp/music-room-load-api.log 2>&1) &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/v1/health/ready > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+
+          node scripts/setup-vote-load.mjs
+          . /tmp/music-room-vote-load.env
+          k6 run --summary-export=k6-results/vote.json load/vote-track-smoke.js
+
+          node scripts/setup-playlist-load.mjs
+          . /tmp/music-room-playlist-load.env
+          k6 run --summary-export=k6-results/playlist.json load/playlist-conflict-smoke.js
+
+          node scripts/setup-control-load.mjs
+          . /tmp/music-room-control-load.env
+          k6 run --summary-export=k6-results/control.json load/control-command-smoke.js
+      - name: Store k6 summaries and API log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: collaboration-k6-summaries
+          if-no-files-found: warn
+          path: |
+            k6-results/*.json
+            /tmp/music-room-load-api.log
+
   mobile:
-    name: Flutter Android
+    name: Flutter Android and Web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -139,3 +263,6 @@ jobs:
       - name: Build Android debug APK
         working-directory: apps/mobile
         run: flutter build apk --debug --no-pub
+      - name: Build Flutter Web
+        working-directory: apps/mobile
+        run: flutter build web --no-pub

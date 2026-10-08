@@ -32,5 +32,5 @@ for (let i = 0; i < Number(process.env.VOTE_LOAD_USERS || 10); i += 1) {
 const tracks = await json(`${api}/v1/catalog/tracks/search?q=blue`, { headers: { ...headers, authorization: `Bearer ${users[0]}` } });
 const event = await json(`${api}/v1/vote-events`, { method: "POST", headers: { ...headers, authorization: `Bearer ${users[0]}` }, body: JSON.stringify({ title: `Load ${randomUUID()}` }) });
 await mkdir(out.substring(0, out.lastIndexOf("/")), { recursive: true });
-await writeFile(out, `ACCESS_TOKENS=${users.join(",")}\nEVENT_ID=${event.id}\nTRACK_ID=${tracks[0].id}\n`, { mode: 0o600 });
+await writeFile(out, `export ACCESS_TOKENS=${users.join(",")}\nexport EVENT_ID=${event.id}\nexport TRACK_ID=${tracks[0].id}\n`, { mode: 0o600 });
 console.log(`Wrote temporary load setup to ${out}`);
