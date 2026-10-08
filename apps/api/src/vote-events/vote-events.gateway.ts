@@ -8,7 +8,7 @@ import {
 } from "@nestjs/websockets";
 import type { Server, Socket } from "socket.io";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { DataSource, Repository } from "typeorm";
 import { AccessTokenService } from "../auth/services/access-token.service";
 import { AuthSessionEntity } from "../auth/entities/auth-session.entity";
 import { UserEntity } from "../auth/entities/user.entity";
@@ -20,6 +20,12 @@ import {
 } from "../playlists/entities/playlist.entity";
 import { VoteEventsService } from "./vote-events.service";
 import { VoteOutboxEntity } from "./entities/vote-event.entity";
+import { DeviceControlGrantEntity } from "../control/entities/control.entity";
+import {
+  PlaybackDeviceEntity,
+  ProviderConnectionEntity,
+} from "../providers/entities/provider.entity";
+import { FriendshipEntity } from "../social/entities/friendship.entity";
 type AuthSocket = Socket & { userId?: string; sessionId?: string };
 @Injectable()
 @WebSocketGateway({
@@ -29,6 +35,7 @@ type AuthSocket = Socket & { userId?: string; sessionId?: string };
 export class VoteEventsGateway {
   @WebSocketServer() server!: Server;
   constructor(
+    private readonly dataSource: DataSource,
     private readonly tokens: AccessTokenService,
     @InjectRepository(AuthSessionEntity)
     private readonly sessions: Repository<AuthSessionEntity>,
@@ -155,6 +162,24 @@ export class VoteEventsGateway {
   }
   async emitCommitted(row: VoteOutboxEntity): Promise<boolean> {
     if (!this.server) return false;
+    if (row.topic.startsWith("control.")) {
+      const sockets = await this.server.fetchSockets();
+      for (const socket of sockets) {
+        const candidate = socket as unknown as AuthSocket;
+        if (
+          !candidate.userId ||
+          !candidate.sessionId ||
+          !(await this.isSessionValid(candidate.userId, candidate.sessionId))
+        ) {
+          candidate.disconnect(true);
+          continue;
+        }
+        if (await this.authorizeControlEvent(candidate.userId, row)) {
+          candidate.emit(row.topic, { ...row.payload, eventId: row.id });
+        }
+      }
+      return true;
+    }
     const room = this.roomFor(row);
     const sockets = await this.server.in(room).fetchSockets();
     for (const socket of sockets) {
@@ -171,7 +196,7 @@ export class VoteEventsGateway {
         candidate.disconnect(true);
         continue;
       }
-      candidate.emit(row.topic, row.payload);
+      candidate.emit(row.topic, { ...row.payload, eventId: row.id });
     }
     return true;
   }
@@ -243,5 +268,69 @@ export class VoteEventsGateway {
       playlistId,
       invitedUserId: userId,
     });
+  }
+
+  private async authorizeControlEvent(
+    userId: string,
+    row: VoteOutboxEntity,
+  ): Promise<boolean> {
+    if (
+      row.topic === "control.grant_created" ||
+      row.topic === "control.grant_updated" ||
+      row.topic === "control.grant_revoked" ||
+      row.topic === "control.access_changed"
+    ) {
+      return (
+        row.payload.ownerUserId === userId ||
+        row.payload.granteeUserId === userId
+      );
+    }
+
+    const device = await this.dataSource
+      .getRepository(PlaybackDeviceEntity)
+      .findOneBy({ id: row.aggregateId });
+    if (!device) return false;
+    const connection = await this.dataSource
+      .getRepository(ProviderConnectionEntity)
+      .findOneBy({ id: device.connectionId });
+    if (!connection) return false;
+    if (connection.userId === userId) return true;
+
+    const grant = await this.dataSource
+      .getRepository(DeviceControlGrantEntity)
+      .createQueryBuilder("grant")
+      .where("grant.grantee_user_id = :userId", { userId })
+      .andWhere("grant.owner_user_id = :ownerUserId", {
+        ownerUserId: connection.userId,
+      })
+      .andWhere("grant.provider_connection_id = :connectionId", {
+        connectionId: connection.id,
+      })
+      .andWhere("grant.device_id = :deviceId", { deviceId: device.id })
+      .andWhere("grant.provider_device_id = :providerDeviceId", {
+        providerDeviceId: device.providerDeviceId,
+      })
+      .andWhere("grant.revoked_at IS NULL")
+      .andWhere("(grant.expires_at IS NULL OR grant.expires_at > :now)", {
+        now: new Date(),
+      })
+      .getOne();
+    if (!grant) return false;
+
+    const [a, b] = [connection.userId, userId].sort() as [string, string];
+    const [friend, blocked] = await Promise.all([
+      this.dataSource.getRepository(FriendshipEntity).existsBy({
+        userAId: a,
+        userBId: b,
+        status: "accepted",
+      }),
+      this.blocks.exists({
+        where: [
+          { blockerId: connection.userId, blockedId: userId },
+          { blockerId: userId, blockedId: connection.userId },
+        ],
+      }),
+    ]);
+    return friend && !blocked;
   }
 }

@@ -31,6 +31,7 @@ import {
 import { DemoProvider } from "../../src/providers/demo.provider";
 import { BlockEntity } from "../../src/social/entities/block.entity";
 import { FriendshipEntity } from "../../src/social/entities/friendship.entity";
+import { VoteOutboxEntity } from "../../src/vote-events/entities/vote-event.entity";
 
 const client: ClientMetadata = {
   installationId: "control-integration",
@@ -90,13 +91,13 @@ describe("delegated device control with PostgreSQL", () => {
     clock.reset();
     createdTrackIds = [];
     await dataSource.query(
-      "TRUNCATE TABLE users, audit_logs RESTART IDENTITY CASCADE",
+      "TRUNCATE TABLE users, audit_logs, outbox_events RESTART IDENTITY CASCADE",
     );
   });
 
   afterEach(async () => {
     await dataSource.query(
-      "TRUNCATE TABLE users, audit_logs RESTART IDENTITY CASCADE",
+      "TRUNCATE TABLE users, audit_logs, outbox_events RESTART IDENTITY CASCADE",
     );
     if (createdTrackIds.length)
       await dataSource.query(
@@ -475,6 +476,18 @@ describe("delegated device control with PostgreSQL", () => {
     expect(provider.executionHistory()).toEqual([
       expect.objectContaining({ command: "resume" }),
     ]);
+    await expect(
+      dataSource.getRepository(VoteOutboxEntity).findOneByOrFail({
+        topic: "control.command_failed",
+        aggregateId: playback.id,
+      }),
+    ).resolves.toMatchObject({
+      payload: {
+        commandId: first.id,
+        status: "failed",
+        providerErrorCode: "worker_lease_expired",
+      },
+    });
   });
 
   it("maps provider-neutral failures and does not block a later command", async () => {

@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/api_config.dart';
+import '../../control/control_api.dart';
+import '../../control/control_realtime.dart';
+import '../../control/control_screen.dart';
 import '../../health/health_client.dart';
 import '../../playlists/playlist_api.dart';
 import '../../playlists/playlist_realtime.dart';
@@ -450,6 +453,47 @@ class AccountScreen extends ConsumerWidget {
               ),
               icon: const Icon(Icons.headphones_outlined),
               label: const Text('Music and devices'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('control-sharing-button'),
+              onPressed: () {
+                final metadata = PlatformClientMetadataProvider(
+                  SecureSessionStorage(),
+                );
+                final social = SocialApi(
+                  auth.baseUrl,
+                  metadata,
+                  accessToken: () => auth.accessToken,
+                  refreshSession: auth.refreshForAuthenticatedRequest,
+                  invalidateSession: auth.invalidateFromTransport,
+                );
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ControlScreen(
+                      api: ControlApi(
+                        auth.baseUrl,
+                        metadata,
+                        accessToken: () => auth.accessToken,
+                        refreshSession: auth.refreshForAuthenticatedRequest,
+                        invalidateSession: auth.invalidateFromTransport,
+                      ),
+                      currentUserId: auth.user!.id,
+                      loadFriends: () async => (await social.friends())
+                          .whereType<Map<String, Object?>>()
+                          .toList(),
+                      realtime: ControlRealtime(
+                        baseUrl: auth.baseUrl,
+                        accessToken: () => auth.accessToken,
+                        refreshSession: auth.refreshForAuthenticatedRequest,
+                        invalidateSession: auth.invalidateFromTransport,
+                      ),
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.admin_panel_settings_outlined),
+              label: const Text('Control / Device Sharing'),
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(

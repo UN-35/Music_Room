@@ -2656,6 +2656,17 @@ components:
           type: string
         isAvailable:
           type: boolean
+        playbackStatus:
+          type: string
+          enum:
+            - stopped
+            - playing
+            - paused
+        canonicalTrackId:
+          type: string
+          nullable: true
+        positionMs:
+          type: number
         role:
           type: string
           enum:
@@ -2682,6 +2693,9 @@ components:
         - providerDeviceId
         - deviceType
         - isAvailable
+        - playbackStatus
+        - canonicalTrackId
+        - positionMs
         - role
         - permissions
     CreateControlGrantDto:

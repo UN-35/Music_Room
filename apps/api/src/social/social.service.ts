@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, Repository } from "typeorm";
+import { DataSource, EntityManager, Repository } from "typeorm";
 import { AuditService } from "../audit/audit.service";
 import type { ClientMetadata } from "../common/request/client-metadata";
 import { UserEntity } from "../auth/entities/user.entity";
@@ -14,6 +14,8 @@ import { PreferenceEntity } from "./entities/preference.entity";
 import { ProfileEntity } from "./entities/profile.entity";
 import type { ProfilePatchDto, PreferenceDto } from "./social.dto";
 import { lockUsers } from "../common/database/lock-users";
+import { DeviceControlGrantEntity } from "../control/entities/control.entity";
+import { VoteOutboxEntity } from "../vote-events/entities/vote-event.entity";
 
 type Viewer = "owner" | "friend" | "stranger" | "anonymous" | "blocked";
 
@@ -216,6 +218,12 @@ export class SocialService {
             message: "This relationship action is unavailable.",
           });
         await repository.remove(row);
+        await this.enqueueControlAccessChanged(
+          manager,
+          userId,
+          targetId,
+          "friendship_removed",
+        );
       }
       await this.audit.record({
         actorUserId: userId,
@@ -293,6 +301,12 @@ export class SocialService {
         await manager
           .getRepository(FriendshipEntity)
           .delete({ userAId: a, userBId: b });
+        await this.enqueueControlAccessChanged(
+          manager,
+          userId,
+          targetId,
+          "blocked",
+        );
       } else await blockRepo.delete({ blockerId: userId, blockedId: targetId });
       await this.audit.record({
         actorUserId: userId,
@@ -451,5 +465,39 @@ export class SocialService {
       artists: rows.filter((r) => r.kind === "artist").map((r) => r.value),
       tracks: rows.filter((r) => r.kind === "track").map((r) => r.value),
     };
+  }
+
+  private async enqueueControlAccessChanged(
+    manager: EntityManager,
+    leftUserId: string,
+    rightUserId: string,
+    reason: "blocked" | "friendship_removed",
+  ): Promise<void> {
+    const grants = await manager
+      .getRepository(DeviceControlGrantEntity)
+      .createQueryBuilder("grant")
+      .where(
+        "((grant.owner_user_id = :leftUserId AND grant.grantee_user_id = :rightUserId) OR (grant.owner_user_id = :rightUserId AND grant.grantee_user_id = :leftUserId))",
+        { leftUserId, rightUserId },
+      )
+      .andWhere("grant.revoked_at IS NULL")
+      .getMany();
+    const outbox = manager.getRepository(VoteOutboxEntity);
+    for (const grant of grants) {
+      await outbox.save(
+        outbox.create({
+          topic: "control.access_changed",
+          aggregateId: grant.deviceId,
+          payload: {
+            grantId: grant.id,
+            deviceId: grant.deviceId,
+            ownerUserId: grant.ownerUserId,
+            granteeUserId: grant.granteeUserId,
+            reason,
+          },
+          publishedAt: null,
+        }),
+      );
+    }
   }
 }
