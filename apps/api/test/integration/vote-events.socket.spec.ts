@@ -175,6 +175,180 @@ describe("Realtime Socket.IO integration", () => {
     socket.disconnect();
   });
 
+  it("converges two independent playlist clients through a reconnect revision gap and authoritative REST resync", async () => {
+    const owner = await user();
+    const collaborator = await user();
+    const created = await withHeaders(request(server).post("/v1/playlists"))
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .send({ title: "Two-client convergence", editPolicy: "everyone" })
+      .expect(201);
+    const playlistId = (JSON.parse(created.text) as { id: string }).id;
+
+    const connectAndJoin = async (accessToken: string): Promise<Socket> => {
+      const socket = connect(accessToken);
+      await new Promise<void>((resolve, reject) => {
+        socket.once("connect", () => {
+          socket.emit(
+            "join_playlist",
+            { playlistId },
+            (result: { joined: boolean }) =>
+              result.joined
+                ? resolve()
+                : reject(new Error("playlist join denied")),
+          );
+        });
+        socket.once("connect_error", reject);
+      });
+      return socket;
+    };
+
+    const clientA = await connectAndJoin(owner.accessToken);
+    let clientB = await connectAndJoin(collaborator.accessToken);
+    const firstA = new Promise<{ revision: number }>((resolve) =>
+      clientA.once("playlist.item_added", resolve),
+    );
+    const firstB = new Promise<{ revision: number }>((resolve) =>
+      clientB.once("playlist.item_added", resolve),
+    );
+    await withHeaders(request(server).post(`/v1/playlists/${playlistId}/items`))
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .send({
+        canonicalTrackId: trackId,
+        baseRevision: 0,
+        clientMutationId: randomUUID(),
+      })
+      .expect(200);
+    await expect(firstA).resolves.toMatchObject({ revision: 1 });
+    await expect(firstB).resolves.toMatchObject({ revision: 1 });
+    const clientBBeforeDisconnect = await withHeaders(
+      request(server).get(`/v1/playlists/${playlistId}`),
+    )
+      .set("authorization", `Bearer ${collaborator.accessToken}`)
+      .expect(200);
+    const staleRevision = (
+      JSON.parse(clientBBeforeDisconnect.text) as { currentRevision: number }
+    ).currentRevision;
+    expect(staleRevision).toBe(1);
+
+    clientB.disconnect();
+    const secondA = new Promise<{ revision: number }>((resolve) =>
+      clientA.once("playlist.item_added", resolve),
+    );
+    await withHeaders(request(server).post(`/v1/playlists/${playlistId}/items`))
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .send({
+        canonicalTrackId: trackId,
+        baseRevision: 1,
+        clientMutationId: randomUUID(),
+      })
+      .expect(200);
+    await expect(secondA).resolves.toMatchObject({ revision: 2 });
+
+    clientB = await connectAndJoin(collaborator.accessToken);
+    const [ownerSnapshotResponse, collaboratorSnapshotResponse] =
+      await Promise.all([
+        withHeaders(request(server).get(`/v1/playlists/${playlistId}`))
+          .set("authorization", `Bearer ${owner.accessToken}`)
+          .expect(200),
+        withHeaders(request(server).get(`/v1/playlists/${playlistId}`))
+          .set("authorization", `Bearer ${collaborator.accessToken}`)
+          .expect(200),
+      ]);
+    type Snapshot = {
+      currentRevision: number;
+      items: Array<{ id: string; position: number }>;
+    };
+    const ownerSnapshot = JSON.parse(ownerSnapshotResponse.text) as Snapshot;
+    const collaboratorSnapshot = JSON.parse(
+      collaboratorSnapshotResponse.text,
+    ) as Snapshot;
+    expect(collaboratorSnapshot.currentRevision).toBeGreaterThan(staleRevision);
+    expect(collaboratorSnapshot.currentRevision).toBe(2);
+    expect(
+      collaboratorSnapshot.items.map((item) => [item.id, item.position]),
+    ).toEqual(ownerSnapshot.items.map((item) => [item.id, item.position]));
+    expect(ownerSnapshot.items).toHaveLength(2);
+    expect(new Set(ownerSnapshot.items.map((item) => item.id)).size).toBe(2);
+
+    clientA.disconnect();
+    clientB.disconnect();
+  });
+
+  it("disconnects only the invitee whose event access is revoked and denies rejoin after REST resync", async () => {
+    const host = await user();
+    const invitee = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Revoked socket event", visibility: "private" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    await withHeaders(
+      request(server).post(
+        `/v1/vote-events/${eventId}/invitations/${invitee.id}`,
+      ),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .expect(204);
+
+    const sockets = [connect(host.accessToken), connect(invitee.accessToken)];
+    await Promise.all(
+      sockets.map(
+        (socket) =>
+          new Promise<void>((resolve, reject) => {
+            socket.once("connect", () => {
+              socket.emit(
+                "join_event",
+                { eventId },
+                (result: { joined: boolean }) =>
+                  result.joined ? resolve() : reject(new Error("join denied")),
+              );
+            });
+            socket.once("connect_error", reject);
+          }),
+      ),
+    );
+    const [hostSocket, inviteeSocket] = sockets;
+    if (!hostSocket || !inviteeSocket) throw new Error("Sockets missing");
+    const hostNotification = new Promise<Record<string, unknown>>((resolve) =>
+      hostSocket.once("vote.access_changed", resolve),
+    );
+    const inviteeDisconnected = new Promise<void>((resolve) =>
+      inviteeSocket.once("disconnect", () => resolve()),
+    );
+
+    await withHeaders(
+      request(server).delete(
+        `/v1/vote-events/${eventId}/invitations/${invitee.id}`,
+      ),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .expect(204);
+    await expect(hostNotification).resolves.toMatchObject({
+      userId: invitee.id,
+    });
+    await inviteeDisconnected;
+    expect(hostSocket.connected).toBe(true);
+
+    const reconnected = connect(invitee.accessToken);
+    const joined = await new Promise<boolean>((resolve, reject) => {
+      reconnected.once("connect", () => {
+        reconnected.emit(
+          "join_event",
+          { eventId },
+          (result: { joined: boolean }) => resolve(result.joined),
+        );
+      });
+      reconnected.once("connect_error", reject);
+    });
+    expect(joined).toBe(false);
+    await withHeaders(request(server).get(`/v1/vote-events/${eventId}`))
+      .set("authorization", `Bearer ${invitee.accessToken}`)
+      .expect(404);
+
+    hostSocket.disconnect();
+    reconnected.disconnect();
+  });
+
   it("rejects a revoked session at socket connection", async () => {
     const host = await user();
     await withHeaders(request(server).post("/v1/auth/logout"))

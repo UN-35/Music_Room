@@ -45,6 +45,18 @@ interface TestUser {
   accessToken: string;
 }
 
+function expectPublicControlPayload(payload: Record<string, unknown>): void {
+  const serialized = JSON.stringify(payload).toLowerCase();
+  for (const forbidden of [
+    "accesstoken",
+    "refreshtoken",
+    "credential",
+    "leaseowner",
+    "ipaddress",
+  ])
+    expect(serialized).not.toContain(forbidden);
+}
+
 describe("Control Socket.IO outbox integration", () => {
   let app: INestApplication;
   let server: Parameters<typeof request>[0];
@@ -188,29 +200,126 @@ describe("Control Socket.IO outbox integration", () => {
       .expect(202);
   }
 
+  it("delivers minimal grant lifecycle payloads only to the owner and affected grantee", async () => {
+    const owner = await user();
+    const grantee = await user();
+    const friendWithoutGrant = await user();
+    await friend(owner, grantee);
+    await friend(owner, friendWithoutGrant);
+    const [device] = await devices(owner);
+    if (!device) throw new Error("Demo device missing");
+    const [ownerSocket, granteeSocket, noGrantSocket] = await Promise.all([
+      connect(owner),
+      connect(grantee),
+      connect(friendWithoutGrant),
+    ]);
+    let leaked = false;
+    noGrantSocket.on("control.grant_created", () => (leaked = true));
+    noGrantSocket.on("control.grant_updated", () => (leaked = true));
+
+    const ownerCreated = new Promise<Record<string, unknown>>((resolve) =>
+      ownerSocket.once("control.grant_created", resolve),
+    );
+    const granteeCreated = new Promise<Record<string, unknown>>((resolve) =>
+      granteeSocket.once("control.grant_created", resolve),
+    );
+    const created = await withHeaders(
+      request(server).post("/v1/control/grants"),
+    )
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .send({
+        granteeUserId: grantee.id,
+        deviceId: device.id,
+        permissions: ["pause", "resume"],
+      })
+      .expect(201);
+    const grantId = (JSON.parse(created.text) as { id: string }).id;
+    await outbox.nudge();
+    const createdPayloads = await Promise.all([ownerCreated, granteeCreated]);
+    for (const payload of createdPayloads) {
+      expect(payload).toMatchObject({
+        grantId,
+        deviceId: device.id,
+        ownerUserId: owner.id,
+        granteeUserId: grantee.id,
+        permissions: ["pause", "resume"],
+      });
+      expectPublicControlPayload(payload);
+    }
+
+    const ownerUpdated = new Promise<Record<string, unknown>>((resolve) =>
+      ownerSocket.once("control.grant_updated", resolve),
+    );
+    const granteeUpdated = new Promise<Record<string, unknown>>((resolve) =>
+      granteeSocket.once("control.grant_updated", resolve),
+    );
+    await withHeaders(request(server).patch(`/v1/control/grants/${grantId}`))
+      .set("authorization", `Bearer ${owner.accessToken}`)
+      .send({ permissions: ["pause"] })
+      .expect(200);
+    await outbox.nudge();
+    const updatedPayloads = await Promise.all([ownerUpdated, granteeUpdated]);
+    for (const payload of updatedPayloads) {
+      expect(payload).toMatchObject({ grantId, permissions: ["pause"] });
+      expectPublicControlPayload(payload);
+    }
+    expect(leaked).toBe(false);
+
+    ownerSocket.disconnect();
+    granteeSocket.disconnect();
+    noGrantSocket.disconnect();
+  });
+
   it("delivers accepted-processing-succeeded and device state only to the owner and exact authorized grantee", async () => {
     const owner = await user();
     const grantee = await user();
     const otherDeviceGrantee = await user();
+    const friendWithoutGrant = await user();
+    const providerMismatchGrantee = await user();
     const unrelated = await user();
     await friend(owner, grantee);
     await friend(owner, otherDeviceGrantee);
+    await friend(owner, friendWithoutGrant);
+    await friend(owner, providerMismatchGrantee);
     const [first, second] = await devices(owner);
     if (!first || !second) throw new Error("Demo devices missing");
     await grant(owner, grantee, first.id);
     await grant(owner, otherDeviceGrantee, second.id);
+    const [otherConnectionDevice] = await devices(owner);
+    if (!otherConnectionDevice) throw new Error("Second connection missing");
+    await grant(owner, providerMismatchGrantee, otherConnectionDevice.id);
     await outbox.nudge();
 
     const sockets = await Promise.all([
       connect(owner),
       connect(grantee),
       connect(otherDeviceGrantee),
+      connect(friendWithoutGrant),
+      connect(providerMismatchGrantee),
       connect(unrelated),
     ]);
-    const [ownerSocket, granteeSocket, otherSocket, unrelatedSocket] = sockets;
+    const [
+      ownerSocket,
+      granteeSocket,
+      otherSocket,
+      noGrantSocket,
+      mismatchSocket,
+      unrelatedSocket,
+    ] = sockets;
+    if (
+      !ownerSocket ||
+      !granteeSocket ||
+      !otherSocket ||
+      !noGrantSocket ||
+      !mismatchSocket ||
+      !unrelatedSocket
+    )
+      throw new Error("Control sockets missing");
     const ownerTopics: string[] = [];
     const granteeTopics: string[] = [];
     let otherLeak = false;
+    let noGrantLeak = false;
+    let providerMismatchLeak = false;
     let unrelatedLeak = false;
     const topics = [
       "control.command_accepted",
@@ -221,6 +330,8 @@ describe("Control Socket.IO outbox integration", () => {
       ownerSocket.on(topic, () => ownerTopics.push(topic));
       granteeSocket.on(topic, () => granteeTopics.push(topic));
       otherSocket.on(topic, () => (otherLeak = true));
+      noGrantSocket.on(topic, () => (noGrantLeak = true));
+      mismatchSocket.on(topic, () => (providerMismatchLeak = true));
       unrelatedSocket.on(topic, () => (unrelatedLeak = true));
     }
     const deviceState = new Promise<Record<string, unknown>>((resolve) =>
@@ -237,6 +348,8 @@ describe("Control Socket.IO outbox integration", () => {
     expect(ownerTopics).toEqual(topics);
     expect(granteeTopics).toEqual(topics);
     expect(otherLeak).toBe(false);
+    expect(noGrantLeak).toBe(false);
+    expect(providerMismatchLeak).toBe(false);
     expect(unrelatedLeak).toBe(false);
 
     for (const socket of sockets) socket.disconnect();
@@ -266,10 +379,21 @@ describe("Control Socket.IO outbox integration", () => {
       expect(leaked).toBe(false);
     };
 
+    const revokedLifecycle = new Promise<Record<string, unknown>>((resolve) =>
+      granteeSocket.once("control.grant_revoked", resolve),
+    );
     await withHeaders(request(server).delete(`/v1/control/grants/${grantId}`))
       .set("authorization", `Bearer ${owner.accessToken}`)
       .expect(204);
     await outbox.nudge();
+    const revokedPayload = await revokedLifecycle;
+    expect(revokedPayload).toMatchObject({
+      grantId,
+      deviceId: device.id,
+      ownerUserId: owner.id,
+      granteeUserId: grantee.id,
+    });
+    expectPublicControlPayload(revokedPayload);
     await assertNoDelegatedCommand();
 
     const expiringId = await grant(owner, grantee, device.id);
@@ -293,17 +417,42 @@ describe("Control Socket.IO outbox integration", () => {
       requesterId: owner.id,
       status: "accepted",
     });
-    await dataSource.getRepository(BlockEntity).insert({
-      blockerId: grantee.id,
-      blockedId: owner.id,
+    const blockedLifecycle = new Promise<Record<string, unknown>>((resolve) =>
+      granteeSocket.once("control.access_changed", resolve),
+    );
+    await withHeaders(request(server).post(`/v1/friends/blocks/${owner.id}`))
+      .set("authorization", `Bearer ${grantee.accessToken}`)
+      .expect(204);
+    const blockedPayload = await blockedLifecycle;
+    expect(blockedPayload).toMatchObject({
+      deviceId: device.id,
+      ownerUserId: owner.id,
+      granteeUserId: grantee.id,
+      reason: "blocked",
     });
+    expectPublicControlPayload(blockedPayload);
     await assertNoDelegatedCommand();
 
-    granteeSocket.disconnect();
     await dataSource.getRepository(BlockEntity).delete({
       blockerId: grantee.id,
       blockedId: owner.id,
     });
+    await dataSource.getRepository(FriendshipEntity).insert({
+      userAId: a,
+      userBId: b,
+      requesterId: owner.id,
+      status: "accepted",
+    });
+    await dataSource.getRepository(BlockEntity).insert({
+      blockerId: owner.id,
+      blockedId: grantee.id,
+    });
+    await assertNoDelegatedCommand();
+    await dataSource.getRepository(BlockEntity).delete({
+      blockerId: owner.id,
+      blockedId: grantee.id,
+    });
+    granteeSocket.disconnect();
     await submit(owner, device.id, "resume");
     await worker.processAvailable(1);
     await outbox.nudge();

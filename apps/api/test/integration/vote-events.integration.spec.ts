@@ -4,6 +4,7 @@ import { Test } from "@nestjs/testing";
 import { DataSource } from "typeorm";
 import request, { type Test as HttpTest } from "supertest";
 import { AppModule } from "../../src/app.module";
+import { AuditService } from "../../src/audit/audit.service";
 import { configureApplication } from "../../src/bootstrap";
 import {
   EMAIL_SENDER,
@@ -16,8 +17,11 @@ import { DemoProvider } from "../../src/providers/demo.provider";
 import {
   VoteAdvanceEntity,
   VoteEntity,
+  VoteEventInvitationEntity,
   VoteOutboxEntity,
+  VoteSuggestionEntity,
 } from "../../src/vote-events/entities/vote-event.entity";
+import { VoteEventsService } from "../../src/vote-events/vote-events.service";
 
 class Mail implements EmailSender {
   messages: EmailMessage[] = [];
@@ -44,11 +48,21 @@ function token(mail: Mail, email?: string): string {
   return match[0];
 }
 
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
 describe("Track Vote PostgreSQL integration", () => {
   let app: INestApplication;
   let server: Parameters<typeof request>[0];
   let db: DataSource;
   let mail: Mail;
+  let audit: AuditService;
+  let voteEvents: VoteEventsService;
   let trackId: string;
   let secondTrackId: string;
   beforeAll(async () => {
@@ -62,6 +76,8 @@ describe("Track Vote PostgreSQL integration", () => {
     await app.init();
     server = app.getHttpServer() as Parameters<typeof request>[0];
     db = app.get(DataSource);
+    audit = app.get(AuditService);
+    voteEvents = app.get(VoteEventsService);
     const providerTrack = (await app.get(DemoProvider).searchTracks("blue"))[0];
     if (!providerTrack) throw new Error("DemoProvider fixture missing");
     const track = await app
@@ -395,6 +411,18 @@ describe("Track Vote PostgreSQL integration", () => {
       ),
     );
     expect(responses.every((response) => response.status === 200)).toBe(true);
+    const selected = responses.map(
+      (response) =>
+        (
+          JSON.parse(response.text) as {
+            selected: { id: string; canonicalTrackId: string };
+          }
+        ).selected,
+    );
+    expect(new Set(selected.map((winner) => winner.id)).size).toBe(2);
+    expect(new Set(selected.map((winner) => winner.canonicalTrackId))).toEqual(
+      new Set([trackId, secondTrackId]),
+    );
     expect(await db.getRepository(VoteAdvanceEntity).countBy({ eventId })).toBe(
       2,
     );
@@ -428,5 +456,299 @@ describe("Track Vote PostgreSQL integration", () => {
       .set("authorization", `Bearer ${host.accessToken}`)
       .send({})
       .expect(409);
+  });
+
+  it("orders vote-before-advance through the event row lock and selects the voted winner", async () => {
+    const host = await user();
+    const voter = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Vote wins barrier" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const first = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: secondTrackId })
+      .expect(201);
+    const suggestionId = (JSON.parse(first.text) as { id: string }).id;
+
+    const entered = deferred();
+    const release = deferred();
+    const internals = voteEvents as unknown as {
+      authorizeParticipationLocked: (...args: unknown[]) => Promise<unknown>;
+    };
+    const original = internals.authorizeParticipationLocked.bind(voteEvents);
+    const hook = jest
+      .spyOn(internals, "authorizeParticipationLocked")
+      .mockImplementation(async (...args: unknown[]) => {
+        entered.resolve();
+        await release.promise;
+        return original(...args);
+      });
+    try {
+      const votePromise = withHeaders(
+        request(server).post(
+          `/v1/vote-events/${eventId}/suggestions/${suggestionId}/votes`,
+        ),
+      )
+        .set("authorization", `Bearer ${voter.accessToken}`)
+        .send({})
+        .then((response) => response);
+      await entered.promise;
+      const advancePromise = withHeaders(
+        request(server).post(`/v1/vote-events/${eventId}/advance`),
+      )
+        .set("authorization", `Bearer ${host.accessToken}`)
+        .send({ clientMutationId: randomUUID() })
+        .then((response) => response);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      release.resolve();
+      const [voteResponse, advanceResponse] = await Promise.all([
+        votePromise,
+        advancePromise,
+      ]);
+      expect(voteResponse.status).toBe(200);
+      expect(advanceResponse.status).toBe(200);
+      expect(
+        (JSON.parse(advanceResponse.text) as { selected: { id: string } })
+          .selected.id,
+      ).toBe(suggestionId);
+    } finally {
+      release.resolve();
+      hook.mockRestore();
+    }
+  });
+
+  it("orders advance-before-vote through the event row lock and rejects the late vote", async () => {
+    const host = await user();
+    const voter = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Advance wins barrier" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const suggestion = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    const suggestionId = (JSON.parse(suggestion.text) as { id: string }).id;
+
+    const entered = deferred();
+    const release = deferred();
+    const internals = voteEvents as unknown as {
+      ranked: (...args: unknown[]) => Promise<unknown[]>;
+    };
+    const original = internals.ranked.bind(voteEvents);
+    const hook = jest
+      .spyOn(internals, "ranked")
+      .mockImplementation(async (...args: unknown[]) => {
+        entered.resolve();
+        await release.promise;
+        return original(...args);
+      });
+    try {
+      const advancePromise = withHeaders(
+        request(server).post(`/v1/vote-events/${eventId}/advance`),
+      )
+        .set("authorization", `Bearer ${host.accessToken}`)
+        .send({ clientMutationId: randomUUID() })
+        .then((response) => response);
+      await entered.promise;
+      const votePromise = withHeaders(
+        request(server).post(
+          `/v1/vote-events/${eventId}/suggestions/${suggestionId}/votes`,
+        ),
+      )
+        .set("authorization", `Bearer ${voter.accessToken}`)
+        .send({})
+        .then((response) => response);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      release.resolve();
+      const [advanceResponse, voteResponse] = await Promise.all([
+        advancePromise,
+        votePromise,
+      ]);
+      expect(advanceResponse.status).toBe(200);
+      expect(voteResponse.status).toBe(409);
+      expect(await db.getRepository(VoteEntity).countBy({ suggestionId })).toBe(
+        0,
+      );
+    } finally {
+      release.resolve();
+      hook.mockRestore();
+    }
+  });
+
+  it("serializes invitation removal before a competing invited-only vote", async () => {
+    const host = await user();
+    const participant = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({
+        title: "Invitation removal barrier",
+        visibility: "private",
+        votingPolicy: "invited_only",
+      })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    await withHeaders(
+      request(server).post(
+        `/v1/vote-events/${eventId}/invitations/${participant.id}`,
+      ),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .expect(204);
+    const suggestion = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    const suggestionId = (JSON.parse(suggestion.text) as { id: string }).id;
+
+    const entered = deferred();
+    const release = deferred();
+    const internals = voteEvents as unknown as {
+      lockEvent: (...args: unknown[]) => Promise<unknown>;
+    };
+    const original = internals.lockEvent.bind(voteEvents);
+    const hook = jest
+      .spyOn(internals, "lockEvent")
+      .mockImplementation(async (...args: unknown[]) => {
+        entered.resolve();
+        await release.promise;
+        return original(...args);
+      });
+    try {
+      const removalPromise = withHeaders(
+        request(server).delete(
+          `/v1/vote-events/${eventId}/invitations/${participant.id}`,
+        ),
+      )
+        .set("authorization", `Bearer ${host.accessToken}`)
+        .then((response) => response);
+      await entered.promise;
+      const votePromise = withHeaders(
+        request(server).post(
+          `/v1/vote-events/${eventId}/suggestions/${suggestionId}/votes`,
+        ),
+      )
+        .set("authorization", `Bearer ${participant.accessToken}`)
+        .send({})
+        .then((response) => response);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      release.resolve();
+      const [removalResponse, voteResponse] = await Promise.all([
+        removalPromise,
+        votePromise,
+      ]);
+      expect(removalResponse.status).toBe(204);
+      expect(voteResponse.status).toBe(404);
+      expect(await db.getRepository(VoteEntity).countBy({ suggestionId })).toBe(
+        0,
+      );
+    } finally {
+      release.resolve();
+      hook.mockRestore();
+    }
+  });
+
+  it("makes a block win concurrent invite, suggest, and vote authorization", async () => {
+    const host = await user();
+    const participant = await user();
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "Block barrier", visibility: "public" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const suggestion = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    const suggestionId = (JSON.parse(suggestion.text) as { id: string }).id;
+
+    const entered = deferred();
+    const release = deferred();
+    const original = audit.record.bind(audit);
+    const hook = jest
+      .spyOn(audit, "record")
+      .mockImplementation(async (entry) => {
+        if (entry.action === "friend.block") {
+          entered.resolve();
+          await release.promise;
+        }
+        return original(entry);
+      });
+    try {
+      const blockPromise = withHeaders(
+        request(server).post(`/v1/friends/blocks/${participant.id}`),
+      )
+        .set("authorization", `Bearer ${host.accessToken}`)
+        .then((response) => response);
+      await entered.promise;
+      const invitePromise = withHeaders(
+        request(server).post(
+          `/v1/vote-events/${eventId}/invitations/${participant.id}`,
+        ),
+      )
+        .set("authorization", `Bearer ${host.accessToken}`)
+        .then((response) => response);
+      const suggestPromise = withHeaders(
+        request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+      )
+        .set("authorization", `Bearer ${participant.accessToken}`)
+        .send({ canonicalTrackId: secondTrackId })
+        .then((response) => response);
+      const votePromise = withHeaders(
+        request(server).post(
+          `/v1/vote-events/${eventId}/suggestions/${suggestionId}/votes`,
+        ),
+      )
+        .set("authorization", `Bearer ${participant.accessToken}`)
+        .send({})
+        .then((response) => response);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      release.resolve();
+      const [block, invite, suggest, vote] = await Promise.all([
+        blockPromise,
+        invitePromise,
+        suggestPromise,
+        votePromise,
+      ]);
+      expect(block.status).toBe(204);
+      expect(invite.status).toBe(409);
+      expect(suggest.status).toBe(404);
+      expect(vote.status).toBe(404);
+      expect(
+        await db.getRepository(VoteEventInvitationEntity).countBy({
+          eventId,
+          userId: participant.id,
+        }),
+      ).toBe(0);
+      expect(
+        await db.getRepository(VoteSuggestionEntity).countBy({
+          eventId,
+          suggesterUserId: participant.id,
+        }),
+      ).toBe(0);
+      expect(
+        await db.getRepository(VoteEntity).countBy({ userId: participant.id }),
+      ).toBe(0);
+    } finally {
+      release.resolve();
+      hook.mockRestore();
+    }
   });
 });
