@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { DataSource } from "typeorm";
 
 import { AuditService } from "../audit/audit.service";
+import { lockUsers } from "../common/database/lock-users";
 import { ProviderTrackMappingEntity } from "../providers/entities/catalog.entity";
 import {
   PlaybackDeviceEntity,
@@ -34,6 +40,7 @@ export interface ClaimedControlCommand {
 
 @Injectable()
 export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ControlCommandWorker.name);
   private timer: NodeJS.Timeout | undefined;
   private drainPromise: Promise<number> | undefined;
   private enabled: boolean;
@@ -50,8 +57,8 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     if (!this.enabled) return;
-    this.timer = setInterval(() => void this.nudge(), CONTROL_POLL_MS);
-    void this.nudge();
+    this.timer = setInterval(() => this.nudgeInBackground(), CONTROL_POLL_MS);
+    this.nudgeInBackground();
   }
 
   onModuleDestroy(): void {
@@ -67,7 +74,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
   start(): void {
     if (this.enabled) return;
     this.enabled = true;
-    this.timer = setInterval(() => void this.nudge(), CONTROL_POLL_MS);
+    this.timer = setInterval(() => this.nudgeInBackground(), CONTROL_POLL_MS);
   }
 
   nudge(): Promise<number> {
@@ -85,62 +92,10 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   async claimNext(): Promise<ClaimedControlCommand | null> {
+    await this.recoverExpiredLeases();
     return this.dataSource.transaction(async (manager) => {
       const now = this.clock.now();
       const queueRepository = manager.getRepository(ControlDeviceQueueEntity);
-      const expired = await queueRepository
-        .createQueryBuilder("queue")
-        .setLock("pessimistic_write")
-        .setOnLocked("skip_locked")
-        .where("queue.lease_expires_at <= :now", { now })
-        .take(CONTROL_BATCH_SIZE)
-        .getMany();
-      for (const queue of expired) {
-        if (queue.leaseCommandId) {
-          const abandoned = await manager
-            .getRepository(ControlCommandEntity)
-            .createQueryBuilder("command")
-            .setLock("pessimistic_write")
-            .where(
-              "command.id = :id AND command.device_id = :deviceId AND command.status = 'processing'",
-              { id: queue.leaseCommandId, deviceId: queue.deviceId },
-            )
-            .getOne();
-          if (abandoned) {
-            abandoned.status = "failed";
-            abandoned.providerErrorCode = "worker_lease_expired";
-            abandoned.providerResult = { recovered: true, replayed: false };
-            abandoned.completedAt = now;
-            await manager.getRepository(ControlCommandEntity).save(abandoned);
-            await this.audit.recordStored({
-              actorUserId: abandoned.actorUserId,
-              action: "control.command.execute",
-              outcome: "failed",
-              client: abandoned.requestContext,
-              metadata: {
-                commandId: abandoned.id,
-                deviceId: abandoned.deviceId,
-                commandType: abandoned.commandType,
-                sequence: abandoned.sequence,
-                providerErrorCode: abandoned.providerErrorCode,
-              },
-              manager,
-            });
-            await this.enqueue(
-              manager,
-              "control.command_failed",
-              abandoned.deviceId,
-              this.commandEvent(abandoned),
-            );
-          }
-        }
-        queue.leaseCommandId = null;
-        queue.leaseOwner = null;
-        queue.leaseExpiresAt = null;
-        queue.updatedAt = now;
-        await queueRepository.save(queue);
-      }
-
       const queue = await queueRepository
         .createQueryBuilder("queue")
         .setLock("pessimistic_write")
@@ -190,6 +145,81 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
       );
       return { command, leaseOwner };
     });
+  }
+
+  private async recoverExpiredLeases(): Promise<void> {
+    const now = this.clock.now();
+    const candidates = await this.dataSource
+      .getRepository(ControlCommandEntity)
+      .createQueryBuilder("command")
+      .innerJoin(
+        ControlDeviceQueueEntity,
+        "queue",
+        "queue.lease_command_id = command.id",
+      )
+      .where("queue.lease_expires_at <= :now", { now })
+      .andWhere("command.status = 'processing'")
+      .orderBy("queue.lease_expires_at", "ASC")
+      .take(CONTROL_BATCH_SIZE)
+      .getMany();
+
+    for (const candidate of candidates) {
+      await this.dataSource.transaction(async (manager) => {
+        await this.lockUsersAndDevice(manager, candidate);
+        const queue = await manager
+          .getRepository(ControlDeviceQueueEntity)
+          .createQueryBuilder("queue")
+          .setLock("pessimistic_write")
+          .where(
+            "queue.device_id = :deviceId AND queue.lease_command_id = :commandId AND queue.lease_expires_at <= :now",
+            {
+              deviceId: candidate.deviceId,
+              commandId: candidate.id,
+              now: this.clock.now(),
+            },
+          )
+          .getOne();
+        if (!queue) return;
+        const abandoned = await manager
+          .getRepository(ControlCommandEntity)
+          .createQueryBuilder("command")
+          .setLock("pessimistic_write")
+          .where("command.id = :id AND command.status = 'processing'", {
+            id: candidate.id,
+          })
+          .getOne();
+        if (!abandoned) {
+          await this.releaseQueue(manager, queue);
+          return;
+        }
+        abandoned.status = "failed";
+        abandoned.providerErrorCode = "worker_lease_expired";
+        abandoned.providerResult = { recovered: true, replayed: false };
+        abandoned.completedAt = this.clock.now();
+        await manager.getRepository(ControlCommandEntity).save(abandoned);
+        await this.audit.recordStored({
+          actorUserId: abandoned.actorUserId,
+          action: "control.command.execute",
+          outcome: "failed",
+          client: abandoned.requestContext,
+          metadata: {
+            commandId: abandoned.id,
+            deviceId: abandoned.deviceId,
+            commandType: abandoned.commandType,
+            sequence: abandoned.sequence,
+            providerErrorCode: abandoned.providerErrorCode,
+          },
+          manager,
+        });
+        await this.enqueue(
+          manager,
+          "control.command_failed",
+          abandoned.deviceId,
+          this.commandEvent(abandoned),
+        );
+        await this.releaseQueue(manager, queue);
+      });
+    }
   }
 
   private async drain(limit: number): Promise<number> {
@@ -299,6 +329,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
     state: ProviderPlaybackState,
   ): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
+      await this.lockUsersAndDevice(manager, claim.command);
       const locked = await this.lockClaim(manager, claim);
       if (!locked) return;
       const { command, queue } = locked;
@@ -373,6 +404,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
     error: unknown,
   ): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
+      await this.lockUsersAndDevice(manager, claim.command);
       const locked = await this.lockClaim(manager, claim);
       if (!locked) return;
       const { command, queue } = locked;
@@ -440,6 +472,28 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
       })
       .getOne();
     return command ? { command, queue } : null;
+  }
+
+  private async lockUsersAndDevice(
+    manager: import("typeorm").EntityManager,
+    command: ControlCommandEntity,
+  ): Promise<void> {
+    await lockUsers(manager, command.actorUserId, command.ownerUserId);
+    await manager
+      .getRepository(PlaybackDeviceEntity)
+      .createQueryBuilder("device")
+      .setLock("pessimistic_write")
+      .where("device.id = :deviceId", { deviceId: command.deviceId })
+      .getOneOrFail();
+  }
+
+  nudgeInBackground(): void {
+    void this.nudge().catch((error: unknown) => {
+      this.logger.error(
+        "Control command worker iteration failed; the queue will be retried.",
+        error instanceof Error ? error.stack : String(error),
+      );
+    });
   }
 
   private async releaseQueue(
