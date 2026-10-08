@@ -13,6 +13,7 @@ DART ?= dart
 	openapi-generate openapi-check mobile-run mobile-analyze mobile-test \
 	mobile-format-check mobile-check vote-load vote-load-setup \
 	playlist-load playlist-load-setup \
+	control-load control-load-setup \
 	repository-check check
 
 help: ## Show available commands.
@@ -117,5 +118,13 @@ playlist-load: ## Run the playlist conflict k6 smoke with temporary supplied cre
 
 playlist-load-setup: ## Create temporary verified users/playlist IDs under /tmp for playlist-load.
 	node scripts/setup-playlist-load.mjs
+
+control-load: ## Run the delegated control k6 smoke with temporary supplied actors.
+	@test -n "$(CONTROL_ACTORS_JSON)" -a -n "$(UNAUTHORIZED_TOKEN)" || (printf '%s\n' 'Set CONTROL_ACTORS_JSON and UNAUTHORIZED_TOKEN.' && exit 1)
+	@command -v k6 >/dev/null || (printf '%s\n' 'k6 is not installed; see README for setup.' && exit 1)
+	k6 run load/control-command-smoke.js
+
+control-load-setup: ## Create temporary verified users/devices/grants for control-load.
+	node scripts/setup-control-load.mjs
 
 check: repository-check backend-check mobile-check ## Run all local foundation checks.

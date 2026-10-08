@@ -7,8 +7,10 @@ Music Control Delegation.
 **Current status:** Milestone 6 Track Vote remains in its final evidence gate. Milestone
 7 now includes playlist persistence, policies, revisioned REST mutations, taste-ranked
 discovery, authorized realtime notifications, and a responsive Flutter editor. The
-two-emulator convergence and playlist load evidence gates remain open. Milestone 8
-Music Control Delegation Pass A is in progress; it is not a completed milestone.
+two-emulator convergence and playlist load evidence gates remain open. Milestone 8 now
+includes its backend, authorized realtime delivery, owner/grantee Flutter workflows, and
+focused control load scenario. Executed PostgreSQL/socket and load evidence remain open;
+Milestone 8 is not complete.
 
 ## Foundation stack
 
@@ -175,6 +177,21 @@ make playlist-load
 
 If k6 is unavailable, use the official image:
 `docker run --rm -i -e ACCESS_TOKENS -e PLAYLIST_ID -v "$PWD:/work" grafana/k6 run /work/load/playlist-conflict-smoke.js`.
+
+The delegated-control smoke creates two device owners, a grantee, and an unrelated user.
+It contends on one device, exercises a second device independently, verifies idempotent
+retry, and classifies authorization and mutation conflicts:
+
+```sh
+make control-load-setup
+. /tmp/music-room-control-load.env
+make control-load
+```
+
+This setup file contains temporary bearer tokens, is mode `0600`, and must stay outside
+the repository. Control events use the existing `/events` Socket.IO namespace and
+PostgreSQL outbox. Flutter treats them as invalidation hints and refetches authoritative
+REST state after events and reconnects.
 
 ## Important structure
 

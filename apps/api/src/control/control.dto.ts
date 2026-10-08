@@ -90,6 +90,11 @@ export class ControllableDeviceResponseDto {
   @ApiProperty() providerDeviceId!: string;
   @ApiProperty() deviceType!: string;
   @ApiProperty() isAvailable!: boolean;
+  @ApiProperty({ enum: ["stopped", "playing", "paused"] })
+  playbackStatus!: string;
+  @ApiProperty({ type: String, nullable: true })
+  canonicalTrackId!: string | null;
+  @ApiProperty() positionMs!: number;
   @ApiProperty({ enum: ["owner", "grantee"] }) role!: string;
   @ApiProperty({ enum: CONTROL_PERMISSIONS, isArray: true })
   permissions!: string[];

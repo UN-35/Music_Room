@@ -20,6 +20,7 @@ import { ProviderRegistry } from "../providers/provider.registry";
 import { ProviderError, type MusicProvider } from "../providers/provider.types";
 import { BlockEntity } from "../social/entities/block.entity";
 import { FriendshipEntity } from "../social/entities/friendship.entity";
+import { VoteOutboxEntity } from "../vote-events/entities/vote-event.entity";
 import { ControlClock } from "./control.clock";
 import type {
   CreateControlGrantDto,
@@ -188,6 +189,15 @@ export class ControlService {
         },
         manager,
       });
+      await this.enqueue(manager, "control.grant_created", created.deviceId, {
+        grantId: created.id,
+        deviceId: created.deviceId,
+        ownerUserId: created.ownerUserId,
+        granteeUserId: created.granteeUserId,
+        permissions: created.permissions,
+        expiresAt: created.expiresAt?.toISOString() ?? null,
+        revokedAt: null,
+      });
       return created;
     });
     return this.grantResponse(grant);
@@ -267,6 +277,15 @@ export class ControlService {
         metadata: { grantId: grant.id, deviceId: grant.deviceId },
         manager,
       });
+      await this.enqueue(manager, "control.grant_updated", grant.deviceId, {
+        grantId: grant.id,
+        deviceId: grant.deviceId,
+        ownerUserId: grant.ownerUserId,
+        granteeUserId: grant.granteeUserId,
+        permissions: grant.permissions,
+        expiresAt: grant.expiresAt?.toISOString() ?? null,
+        revokedAt: null,
+      });
       return grant;
     });
     return this.grantResponse(updated);
@@ -298,6 +317,15 @@ export class ControlService {
         client,
         metadata: { grantId: grant.id, deviceId: grant.deviceId },
         manager,
+      });
+      await this.enqueue(manager, "control.grant_revoked", grant.deviceId, {
+        grantId: grant.id,
+        deviceId: grant.deviceId,
+        ownerUserId: grant.ownerUserId,
+        granteeUserId: grant.granteeUserId,
+        permissions: grant.permissions,
+        expiresAt: grant.expiresAt?.toISOString() ?? null,
+        revokedAt: grant.revokedAt?.toISOString() ?? null,
       });
     });
   }
@@ -443,6 +471,12 @@ export class ControlService {
           },
           manager,
         });
+        await this.enqueue(
+          manager,
+          "control.command_accepted",
+          accepted.deviceId,
+          this.commandEvent(accepted),
+        );
         return accepted;
       });
       void this.worker.nudge();
@@ -710,6 +744,9 @@ export class ControlService {
       providerDeviceId: device.providerDeviceId,
       deviceType: device.deviceType,
       isAvailable: device.isAvailable,
+      playbackStatus: device.playbackStatus,
+      canonicalTrackId: device.canonicalTrackId,
+      positionMs: device.positionMs,
       role,
       permissions,
       ...(grantId ? { grantId } : {}),
@@ -742,5 +779,34 @@ export class ControlService {
       code: "CONTROL_COMMAND_DENIED",
       message: "The command is not authorized for this device.",
     });
+  }
+
+  private commandEvent(command: ControlCommandEntity): Response {
+    return {
+      commandId: command.id,
+      deviceId: command.deviceId,
+      sequence: command.sequence,
+      commandType: command.commandType,
+      status: command.status,
+      providerErrorCode: command.providerErrorCode,
+      providerResult: command.providerResult,
+    };
+  }
+
+  private async enqueue(
+    manager: EntityManager,
+    topic: string,
+    deviceId: string,
+    payload: Response,
+  ): Promise<void> {
+    const repository = manager.getRepository(VoteOutboxEntity);
+    await repository.save(
+      repository.create({
+        topic,
+        aggregateId: deviceId,
+        payload,
+        publishedAt: null,
+      }),
+    );
   }
 }

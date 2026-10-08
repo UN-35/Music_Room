@@ -331,6 +331,29 @@ for another device, grant, command, or payload is a conflict.
 Provider failure never rewrites history as success. The UI shows pending, applied, or
 failed state rather than claiming control optimistically.
 
+Control realtime reuses the same PostgreSQL `outbox_events` table, dispatcher, and
+authenticated `/events` Socket.IO namespace as Track Vote and playlists. Grant lifecycle,
+command pending/processing/terminal state, and successful playback-state changes are
+inserted in the transaction that persists the corresponding state. The dispatcher sees
+them only after commit. It never receives provider tokens, lease-owner identifiers, or
+credentials. Outbox UUIDs are included as delivery identifiers so clients can discard
+at-least-once duplicates.
+
+For command and playback events, delivery resolves the canonical device and provider
+connection again for each connected socket. The owner is authorized directly; a grantee
+must still have an exact-device active grant, accepted friendship, and no block in either
+direction. Grant lifecycle and social access-loss notices are sent only to the named owner
+and grantee so an already-open client can immediately remove stale controls. Revoked,
+expired, blocked, and removed friends receive no later command or device-state events.
+
+Flutter's Control / Device Sharing area lists owned and shared devices, restricts visible
+actions to the exact five provider capabilities, and uses canonical catalog UUIDs for
+play. A `clientMutationId` is created once per user intent and retained for an ambiguous
+transport retry. Socket events are projections: every notification, access change, and
+reconnect triggers a REST resync. Command UI maps durable state to Queued, Processing,
+Succeeded, or Failed and explains provider-neutral failure codes, including the
+non-replayed `worker_lease_expired` outcome.
+
 ## 10. External music provider boundary
 
 Domain code depends on small capabilities rather than one large provider class:

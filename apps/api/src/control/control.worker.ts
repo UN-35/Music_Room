@@ -14,6 +14,7 @@ import {
   ProviderError,
   type ProviderPlaybackState,
 } from "../providers/provider.types";
+import { VoteOutboxEntity } from "../vote-events/entities/vote-event.entity";
 import { ControlClock } from "./control.clock";
 import {
   ControlCommandEntity,
@@ -120,6 +121,12 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
               },
               manager,
             });
+            await this.enqueue(
+              manager,
+              "control.command_failed",
+              abandoned.deviceId,
+              this.commandEvent(abandoned),
+            );
           }
         }
         queue.leaseCommandId = null;
@@ -170,6 +177,12 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
       queue.leaseExpiresAt = new Date(now.getTime() + CONTROL_LEASE_MS);
       queue.updatedAt = now;
       await queueRepository.save(queue);
+      await this.enqueue(
+        manager,
+        "control.command_processing",
+        command.deviceId,
+        this.commandEvent(command),
+      );
       return { command, leaseOwner };
     });
   }
@@ -327,6 +340,25 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
         },
         manager,
       });
+      await this.enqueue(
+        manager,
+        "control.command_succeeded",
+        command.deviceId,
+        this.commandEvent(command),
+      );
+      await this.enqueue(
+        manager,
+        "control.device_state_changed",
+        command.deviceId,
+        {
+          deviceId: command.deviceId,
+          playbackStatus: state.status,
+          canonicalTrackId,
+          positionMs: state.positionMs,
+          commandId: command.id,
+          sequence: command.sequence,
+        },
+      );
       await this.releaseQueue(manager, queue);
     });
   }
@@ -363,6 +395,12 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
         },
         manager,
       });
+      await this.enqueue(
+        manager,
+        "control.command_failed",
+        command.deviceId,
+        this.commandEvent(command),
+      );
       await this.releaseQueue(manager, queue);
     });
   }
@@ -415,5 +453,34 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
     if (error.code === "authentication_required") return "auth_expired";
     if (error.code === "unsupported") return "unsupported_command";
     return error.code;
+  }
+
+  private commandEvent(command: ControlCommandEntity): Record<string, unknown> {
+    return {
+      commandId: command.id,
+      deviceId: command.deviceId,
+      sequence: command.sequence,
+      commandType: command.commandType,
+      status: command.status,
+      providerErrorCode: command.providerErrorCode,
+      providerResult: command.providerResult,
+    };
+  }
+
+  private async enqueue(
+    manager: import("typeorm").EntityManager,
+    topic: string,
+    deviceId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const repository = manager.getRepository(VoteOutboxEntity);
+    await repository.save(
+      repository.create({
+        topic,
+        aggregateId: deviceId,
+        payload,
+        publishedAt: null,
+      }),
+    );
   }
 }
