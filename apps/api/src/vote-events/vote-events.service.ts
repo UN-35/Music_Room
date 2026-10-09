@@ -10,6 +10,7 @@ import {
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, EntityManager, Repository } from "typeorm";
 import { AuditService } from "../audit/audit.service";
+import { AUDIT_ACTIONS } from "../audit/audit-actions";
 import type { ClientMetadata } from "../common/request/client-metadata";
 import { ProvidersService } from "../providers/providers.service";
 import {
@@ -109,7 +110,7 @@ export class VoteEventsService {
     );
     await this.audit.record({
       actorUserId: userId,
-      action: "vote_event.create",
+      action: AUDIT_ACTIONS.VoteEventCreate,
       outcome: "success",
       client,
       metadata: {
@@ -195,7 +196,7 @@ export class VoteEventsService {
     });
     await this.audit.record({
       actorUserId: userId,
-      action: "vote_event.invite",
+      action: AUDIT_ACTIONS.VoteEventInvite,
       outcome: "success",
       client,
       metadata: { eventId, userId: targetId },
@@ -252,7 +253,7 @@ export class VoteEventsService {
     await this.outbox.nudge();
     await this.audit.record({
       actorUserId: userId,
-      action: "vote_event.invite_remove",
+      action: AUDIT_ACTIONS.VoteEventInviteRemove,
       outcome: "success",
       client,
       metadata: { eventId },
@@ -307,7 +308,7 @@ export class VoteEventsService {
         });
       await this.audit.record({
         actorUserId: userId,
-        action: "vote_event.suggest",
+        action: AUDIT_ACTIONS.VoteEventSuggest,
         outcome: "success",
         client,
         metadata: { eventId, trackId: input.canonicalTrackId },
@@ -362,7 +363,7 @@ export class VoteEventsService {
         });
       await this.audit.record({
         actorUserId: userId,
-        action: "vote_event.vote",
+        action: AUDIT_ACTIONS.VoteEventVote,
         outcome: "success",
         client,
         metadata: { eventId, suggestionId },
@@ -444,7 +445,7 @@ export class VoteEventsService {
       });
       await this.audit.record({
         actorUserId: userId,
-        action: "vote_event.advance",
+        action: AUDIT_ACTIONS.VoteEventAdvance,
         outcome: "success",
         client,
         metadata: { eventId, suggestionId: String(winner.id) },

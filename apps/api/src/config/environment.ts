@@ -6,6 +6,9 @@ export interface EnvironmentVariables extends Record<string, unknown> {
   API_HOST: string;
   API_PORT: number;
   API_PUBLIC_URL: string;
+  CORS_ALLOWED_ORIGINS: string[];
+  TRUST_PROXY_HOPS: number;
+  REQUEST_BODY_LIMIT_BYTES: number;
   DATABASE_URL: string;
   DATABASE_SSL: boolean;
   REDIS_URL: string;
@@ -14,6 +17,11 @@ export interface EnvironmentVariables extends Record<string, unknown> {
   ACTION_TOKEN_PEPPER: string;
   FIELD_ENCRYPTION_KEY: string;
   CONTROL_WORKER_ENABLED: boolean;
+  AUDIT_RETENTION_DAYS: number;
+  RATE_LIMIT_MODERATE_MAX: number;
+  RATE_LIMIT_READ_MAX: number;
+  RATE_LIMIT_SOCKET_MAX: number;
+  RATE_LIMIT_WINDOW_SECONDS: number;
   ACCESS_TOKEN_TTL_SECONDS: number;
   REFRESH_TOKEN_TTL_SECONDS: number;
   VERIFICATION_TOKEN_TTL_SECONDS: number;
@@ -33,6 +41,20 @@ function readSecret(config: Record<string, unknown>, key: string): string {
     throw new Error(`${key} must contain at least 32 characters`);
   }
   return value;
+}
+
+function assertProductionSecret(value: string, key: string): void {
+  const normalized = value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const unsafe = [
+    "changeme",
+    "placeholder",
+    "development",
+    "defaultsecret",
+    "replacewith",
+  ];
+  if (unsafe.some((candidate) => normalized.includes(candidate))) {
+    throw new Error(`${key} must not use a placeholder value in production`);
+  }
 }
 
 function readOptionalString(
@@ -97,6 +119,51 @@ function readPositiveInteger(
   return value;
 }
 
+function readIntegerRange(
+  config: Record<string, unknown>,
+  key: string,
+  minimum: number,
+  maximum: number,
+): number {
+  const raw = config[key];
+  const value = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new Error(
+      `${key} must be an integer between ${minimum} and ${maximum}`,
+    );
+  }
+  return value;
+}
+
+function readOrigins(
+  config: Record<string, unknown>,
+  appEnvironment: AppEnvironment,
+): string[] {
+  const raw = readRequiredString(config, "CORS_ALLOWED_ORIGINS");
+  const origins = [...new Set(raw.split(",").map((value) => value.trim()))];
+  if (origins.some((origin) => origin === "" || origin === "*")) {
+    throw new Error("CORS_ALLOWED_ORIGINS must contain explicit origins");
+  }
+  for (const origin of origins) {
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      throw new Error("CORS_ALLOWED_ORIGINS must contain valid origins");
+    }
+    if (
+      !["http:", "https:"].includes(parsed.protocol) ||
+      parsed.origin !== origin ||
+      (appEnvironment === "production" && parsed.protocol !== "https:")
+    ) {
+      throw new Error(
+        "CORS_ALLOWED_ORIGINS must contain exact HTTPS origins in production",
+      );
+    }
+  }
+  return origins;
+}
+
 function readBoolean(config: Record<string, unknown>, key: string): boolean {
   const raw = config[key];
   if (raw === true || raw === "true") return true;
@@ -114,9 +181,19 @@ export function validateEnvironment(
     API_HOST: rawConfig.API_HOST ?? "0.0.0.0",
     API_PORT: rawConfig.API_PORT ?? 3000,
     API_PUBLIC_URL: rawConfig.API_PUBLIC_URL ?? "http://localhost:3000",
+    CORS_ALLOWED_ORIGINS:
+      rawConfig.CORS_ALLOWED_ORIGINS ??
+      "http://localhost:3000,http://localhost:8080,http://127.0.0.1:8080",
+    TRUST_PROXY_HOPS: rawConfig.TRUST_PROXY_HOPS ?? 0,
+    REQUEST_BODY_LIMIT_BYTES: rawConfig.REQUEST_BODY_LIMIT_BYTES ?? 65_536,
     DATABASE_SSL: rawConfig.DATABASE_SSL ?? false,
     CONTROL_WORKER_ENABLED:
       rawConfig.CONTROL_WORKER_ENABLED ?? rawConfig.APP_ENV !== "test",
+    AUDIT_RETENTION_DAYS: rawConfig.AUDIT_RETENTION_DAYS ?? 365,
+    RATE_LIMIT_MODERATE_MAX: rawConfig.RATE_LIMIT_MODERATE_MAX ?? 60,
+    RATE_LIMIT_READ_MAX: rawConfig.RATE_LIMIT_READ_MAX ?? 180,
+    RATE_LIMIT_SOCKET_MAX: rawConfig.RATE_LIMIT_SOCKET_MAX ?? 120,
+    RATE_LIMIT_WINDOW_SECONDS: rawConfig.RATE_LIMIT_WINDOW_SECONDS ?? 60,
     ACCESS_TOKEN_TTL_SECONDS: rawConfig.ACCESS_TOKEN_TTL_SECONDS ?? 900,
     REFRESH_TOKEN_TTL_SECONDS: rawConfig.REFRESH_TOKEN_TTL_SECONDS ?? 2_592_000,
     VERIFICATION_TOKEN_TTL_SECONDS:
@@ -137,21 +214,83 @@ export function validateEnvironment(
     throw new Error("APP_ENV must be development, test, or production");
   }
 
-  return {
-    ...config,
-    APP_ENV: appEnvironment as AppEnvironment,
-    APP_VERSION: readRequiredString(config, "APP_VERSION"),
-    API_HOST: readRequiredString(config, "API_HOST"),
-    API_PORT: readPort(config, "API_PORT"),
-    API_PUBLIC_URL: readUrl(config, "API_PUBLIC_URL", ["http:", "https:"]),
-    DATABASE_URL: readUrl(config, "DATABASE_URL", ["postgres:", "postgresql:"]),
-    DATABASE_SSL: readBoolean(config, "DATABASE_SSL"),
-    REDIS_URL: readUrl(config, "REDIS_URL", ["redis:", "rediss:"]),
+  const environment = appEnvironment as AppEnvironment;
+  const publicUrl = readUrl(config, "API_PUBLIC_URL", ["http:", "https:"]);
+  const databaseUrl = readUrl(config, "DATABASE_URL", [
+    "postgres:",
+    "postgresql:",
+  ]);
+  const redisUrl = readUrl(config, "REDIS_URL", ["redis:", "rediss:"]);
+  if (environment === "production" && !publicUrl.startsWith("https://")) {
+    throw new Error("API_PUBLIC_URL must use https in production");
+  }
+  const secrets = {
     ACCESS_TOKEN_SIGNING_KEY: readSecret(config, "ACCESS_TOKEN_SIGNING_KEY"),
     REFRESH_TOKEN_PEPPER: readSecret(config, "REFRESH_TOKEN_PEPPER"),
     ACTION_TOKEN_PEPPER: readSecret(config, "ACTION_TOKEN_PEPPER"),
     FIELD_ENCRYPTION_KEY: readSecret(config, "FIELD_ENCRYPTION_KEY"),
+  };
+  if (environment === "production") {
+    for (const [key, value] of Object.entries(secrets)) {
+      assertProductionSecret(value, key);
+    }
+    if (
+      new Set(Object.values(secrets)).size !== Object.values(secrets).length
+    ) {
+      throw new Error("Production security keys must be distinct");
+    }
+  }
+
+  return {
+    ...config,
+    APP_ENV: environment,
+    APP_VERSION: readRequiredString(config, "APP_VERSION"),
+    API_HOST: readRequiredString(config, "API_HOST"),
+    API_PORT: readPort(config, "API_PORT"),
+    API_PUBLIC_URL: publicUrl,
+    CORS_ALLOWED_ORIGINS: readOrigins(config, environment),
+    TRUST_PROXY_HOPS: readIntegerRange(config, "TRUST_PROXY_HOPS", 0, 16),
+    REQUEST_BODY_LIMIT_BYTES: readIntegerRange(
+      config,
+      "REQUEST_BODY_LIMIT_BYTES",
+      1_024,
+      1_048_576,
+    ),
+    DATABASE_URL: databaseUrl,
+    DATABASE_SSL: readBoolean(config, "DATABASE_SSL"),
+    REDIS_URL: redisUrl,
+    ...secrets,
     CONTROL_WORKER_ENABLED: readBoolean(config, "CONTROL_WORKER_ENABLED"),
+    AUDIT_RETENTION_DAYS: readIntegerRange(
+      config,
+      "AUDIT_RETENTION_DAYS",
+      1,
+      3_650,
+    ),
+    RATE_LIMIT_MODERATE_MAX: readIntegerRange(
+      config,
+      "RATE_LIMIT_MODERATE_MAX",
+      1,
+      10_000,
+    ),
+    RATE_LIMIT_READ_MAX: readIntegerRange(
+      config,
+      "RATE_LIMIT_READ_MAX",
+      1,
+      10_000,
+    ),
+    RATE_LIMIT_SOCKET_MAX: readIntegerRange(
+      config,
+      "RATE_LIMIT_SOCKET_MAX",
+      1,
+      10_000,
+    ),
+    RATE_LIMIT_WINDOW_SECONDS: readIntegerRange(
+      config,
+      "RATE_LIMIT_WINDOW_SECONDS",
+      1,
+      86_400,
+    ),
     ACCESS_TOKEN_TTL_SECONDS: readPositiveInteger(
       config,
       "ACCESS_TOKEN_TTL_SECONDS",

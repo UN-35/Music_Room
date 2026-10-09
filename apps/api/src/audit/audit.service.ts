@@ -6,9 +6,10 @@ import { InjectRepository } from "@nestjs/typeorm";
 import type { EntityManager, Repository } from "typeorm";
 
 import type { ClientMetadata } from "../common/request/client-metadata";
+import type { AuditAction, AuditOutcome } from "./audit-actions";
 import { AuditLogEntity } from "./audit-log.entity";
+import { sanitizeAuditMetadata, type AuditMetadata } from "./audit-metadata";
 
-export type AuditMetadata = Record<string, string | number | boolean | null>;
 export interface StoredClientMetadata {
   installationId: string;
   platform: string;
@@ -21,6 +22,7 @@ export interface StoredClientMetadata {
 @Injectable()
 export class AuditService {
   private readonly ipHashKey: string;
+  private readonly rejectSensitiveMetadata: boolean;
 
   constructor(
     config: ConfigService,
@@ -28,6 +30,8 @@ export class AuditService {
     private readonly auditRepository: Repository<AuditLogEntity>,
   ) {
     this.ipHashKey = config.getOrThrow<string>("FIELD_ENCRYPTION_KEY");
+    this.rejectSensitiveMetadata =
+      config.getOrThrow<string>("APP_ENV") !== "production";
   }
 
   hashIp(ipAddress: string): string {
@@ -36,8 +40,8 @@ export class AuditService {
 
   async record(input: {
     actorUserId?: string | null;
-    action: string;
-    outcome: string;
+    action: AuditAction;
+    outcome: AuditOutcome;
     client: ClientMetadata;
     metadata?: AuditMetadata;
     manager?: EntityManager;
@@ -61,8 +65,8 @@ export class AuditService {
 
   async recordStored(input: {
     actorUserId?: string | null;
-    action: string;
-    outcome: string;
+    action: AuditAction;
+    outcome: AuditOutcome;
     client: StoredClientMetadata;
     metadata?: AuditMetadata;
     manager?: EntityManager;
@@ -77,7 +81,10 @@ export class AuditService {
         ...input.client,
         action: input.action,
         outcome: input.outcome,
-        metadata: input.metadata ?? {},
+        metadata: sanitizeAuditMetadata(
+          input.metadata ?? {},
+          this.rejectSensitiveMetadata,
+        ),
       }),
     );
   }

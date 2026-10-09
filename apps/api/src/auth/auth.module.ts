@@ -14,6 +14,7 @@ import { RefreshTokenEntity } from "./entities/refresh-token.entity";
 import { RegistrationAttemptEntity } from "./entities/registration-attempt.entity";
 import { UserEntity } from "./entities/user.entity";
 import { AccessTokenGuard } from "./guards/access-token.guard";
+import { RateLimitPolicyGuard } from "./guards/rate-limit-policy.guard";
 import { GOOGLE_IDENTITY_VERIFIER } from "./google/google-identity-verifier";
 import { GoogleTokenVerifierService } from "./google/google-token-verifier.service";
 import { AccessTokenService } from "./services/access-token.service";
@@ -49,6 +50,7 @@ const entities = [
     OpaqueTokenService,
     PasswordHasherService,
     RateLimitService,
+    RateLimitPolicyGuard,
     SessionService,
     GoogleTokenVerifierService,
     {
@@ -56,6 +58,11 @@ const entities = [
       useExisting: GoogleTokenVerifierService,
     },
   ],
-  exports: [AccessTokenGuard, AccessTokenService],
+  exports: [
+    AccessTokenGuard,
+    AccessTokenService,
+    RateLimitPolicyGuard,
+    RateLimitService,
+  ],
 })
 export class AuthModule {}

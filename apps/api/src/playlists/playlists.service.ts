@@ -11,7 +11,10 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, EntityManager, Repository } from "typeorm";
 
 import { UserEntity } from "../auth/entities/user.entity";
+import { AUDIT_ACTIONS, PLAYLIST_AUDIT_ACTIONS } from "../audit/audit-actions";
+import { AuditService } from "../audit/audit.service";
 import { lockUsers } from "../common/database/lock-users";
+import type { ClientMetadata } from "../common/request/client-metadata";
 import {
   CanonicalArtistEntity,
   CanonicalTrackEntity,
@@ -37,6 +40,14 @@ import {
 } from "./playlists.dto";
 
 type MutationResponse = Record<string, unknown>;
+const INTERNAL_PLAYLIST_CLIENT: ClientMetadata = {
+  installationId: "api-internal",
+  platform: "server",
+  device: "playlist-service",
+  appVersion: "server",
+  requestId: "internal-playlist-call",
+  ipAddress: "internal",
+};
 
 @Injectable()
 export class PlaylistsService {
@@ -52,11 +63,13 @@ export class PlaylistsService {
     private readonly users: Repository<UserEntity>,
     @InjectRepository(PreferenceEntity)
     private readonly preferences: Repository<PreferenceEntity>,
+    private readonly audit: AuditService,
   ) {}
 
   async create(
     userId: string,
     dto: CreatePlaylistDto,
+    client: ClientMetadata = INTERNAL_PLAYLIST_CLIENT,
   ): Promise<MutationResponse> {
     if (!dto.title.trim()) {
       throw new BadRequestException({
@@ -64,17 +77,28 @@ export class PlaylistsService {
         message: "Playlist title cannot be blank.",
       });
     }
-    const playlist = await this.playlists.save(
-      this.playlists.create({
-        ownerUserId: userId,
-        title: dto.title.trim(),
-        description: dto.description?.trim() || null,
-        visibility: dto.visibility,
-        editPolicy: dto.editPolicy,
-        currentRevision: 0,
-      }),
-    );
-    return this.response(this.db.manager, playlist, true);
+    return this.db.transaction(async (manager) => {
+      const repository = manager.getRepository(PlaylistEntity);
+      const playlist = await repository.save(
+        repository.create({
+          ownerUserId: userId,
+          title: dto.title.trim(),
+          description: dto.description?.trim() || null,
+          visibility: dto.visibility,
+          editPolicy: dto.editPolicy,
+          currentRevision: 0,
+        }),
+      );
+      await this.audit.record({
+        actorUserId: userId,
+        action: AUDIT_ACTIONS.PlaylistCreate,
+        outcome: "success",
+        client,
+        manager,
+        metadata: { playlistId: playlist.id },
+      });
+      return this.response(manager, playlist, true);
+    });
   }
 
   async list(userId: string): Promise<MutationResponse[]> {
@@ -163,6 +187,7 @@ export class PlaylistsService {
     userId: string,
     id: string,
     dto: UpdatePlaylistDto,
+    client: ClientMetadata = INTERNAL_PLAYLIST_CLIENT,
   ): Promise<MutationResponse> {
     const changed = ["title", "description", "visibility", "editPolicy"].some(
       (key) => dto[key as keyof UpdatePlaylistDto] !== undefined,
@@ -193,10 +218,16 @@ export class PlaylistsService {
         await manager.getRepository(PlaylistEntity).save(playlist);
         return { playlist: await this.response(manager, playlist, true) };
       },
+      client,
+      [],
     );
   }
 
-  async remove(userId: string, id: string): Promise<void> {
+  async remove(
+    userId: string,
+    id: string,
+    client: ClientMetadata = INTERNAL_PLAYLIST_CLIENT,
+  ): Promise<void> {
     const playlist = await this.playlist(id);
     if (playlist.ownerUserId !== userId) throw new ForbiddenException();
     await this.db.transaction(async (manager) => {
@@ -230,6 +261,14 @@ export class PlaylistsService {
           authorizedUserIds: audience,
         },
       });
+      await this.audit.record({
+        actorUserId: userId,
+        action: AUDIT_ACTIONS.PlaylistDelete,
+        outcome: "success",
+        client,
+        manager,
+        metadata: { playlistId: id },
+      });
       await manager.getRepository(PlaylistEntity).delete(id);
     });
   }
@@ -239,6 +278,7 @@ export class PlaylistsService {
     id: string,
     targetId: string,
     dto: PlaylistMutationDto,
+    client: ClientMetadata = INTERNAL_PLAYLIST_CLIENT,
   ): Promise<MutationResponse> {
     if (userId === targetId) {
       throw new ConflictException({
@@ -277,6 +317,7 @@ export class PlaylistsService {
           });
         return { playlistId: id, invitedUserId: targetId };
       },
+      client,
       [targetId],
     );
   }
@@ -286,6 +327,7 @@ export class PlaylistsService {
     id: string,
     targetId: string,
     dto: PlaylistMutationDto,
+    client: ClientMetadata = INTERNAL_PLAYLIST_CLIENT,
   ): Promise<MutationResponse> {
     return this.runMutation(
       userId,
@@ -304,6 +346,7 @@ export class PlaylistsService {
           });
         return { playlistId: id, invitedUserId: targetId, removed: true };
       },
+      client,
       [targetId],
     );
   }
@@ -347,124 +390,149 @@ export class PlaylistsService {
     userId: string,
     id: string,
     dto: AddPlaylistItemDto,
+    client: ClientMetadata = INTERNAL_PLAYLIST_CLIENT,
   ): Promise<MutationResponse> {
-    return this.runMutation(userId, id, dto, "add_item", async (manager) => {
-      const input = dto;
-      if (
-        !(await manager
-          .getRepository(CanonicalTrackEntity)
-          .existsBy({ id: input.canonicalTrackId }))
-      ) {
-        throw new NotFoundException({
-          code: "TRACK_NOT_FOUND",
-          message: "Track not found.",
+    return this.runMutation(
+      userId,
+      id,
+      dto,
+      "add_item",
+      async (manager) => {
+        const input = dto;
+        if (
+          !(await manager
+            .getRepository(CanonicalTrackEntity)
+            .existsBy({ id: input.canonicalTrackId }))
+        ) {
+          throw new NotFoundException({
+            code: "TRACK_NOT_FOUND",
+            message: "Track not found.",
+          });
+        }
+        const repository = manager.getRepository(PlaylistItemEntity);
+        const items = await repository.find({
+          where: { playlistId: id },
+          order: { position: "ASC", id: "ASC" },
         });
-      }
-      const repository = manager.getRepository(PlaylistItemEntity);
-      const items = await repository.find({
-        where: { playlistId: id },
-        order: { position: "ASC", id: "ASC" },
-      });
-      const position = Math.min(input.position ?? items.length, items.length);
-      await repository
-        .createQueryBuilder()
-        .update()
-        .set({ position: () => '"position" + 1' })
-        .where('"playlist_id" = :id AND "position" >= :position', {
-          id,
-          position,
-        })
-        .execute();
-      const item = await repository.save(
-        repository.create({
-          playlistId: id,
-          canonicalTrackId: input.canonicalTrackId,
-          position,
-          addedByUserId: userId,
-        }),
-      );
-      return { item: await this.itemResponse(manager, item) };
-    });
+        const position = Math.min(input.position ?? items.length, items.length);
+        await repository
+          .createQueryBuilder()
+          .update()
+          .set({ position: () => '"position" + 1' })
+          .where('"playlist_id" = :id AND "position" >= :position', {
+            id,
+            position,
+          })
+          .execute();
+        const item = await repository.save(
+          repository.create({
+            playlistId: id,
+            canonicalTrackId: input.canonicalTrackId,
+            position,
+            addedByUserId: userId,
+          }),
+        );
+        return { item: await this.itemResponse(manager, item) };
+      },
+      client,
+    );
   }
 
   async removeItem(
     userId: string,
     id: string,
     dto: RemovePlaylistItemDto,
+    client: ClientMetadata = INTERNAL_PLAYLIST_CLIENT,
   ): Promise<MutationResponse> {
-    return this.runMutation(userId, id, dto, "remove_item", async (manager) => {
-      const repository = manager.getRepository(PlaylistItemEntity);
-      const item = await repository.findOneBy({
-        id: dto.itemId,
-        playlistId: id,
-      });
-      if (!item) throw this.itemNotFound();
-      await repository.delete(item.id);
-      await repository
-        .createQueryBuilder()
-        .update()
-        .set({ position: () => '"position" - 1' })
-        .where('"playlist_id" = :id AND "position" > :position', {
-          id,
-          position: item.position,
-        })
-        .execute();
-      return { itemId: item.id, removed: true };
-    });
+    return this.runMutation(
+      userId,
+      id,
+      dto,
+      "remove_item",
+      async (manager) => {
+        const repository = manager.getRepository(PlaylistItemEntity);
+        const item = await repository.findOneBy({
+          id: dto.itemId,
+          playlistId: id,
+        });
+        if (!item) throw this.itemNotFound();
+        await repository.delete(item.id);
+        await repository
+          .createQueryBuilder()
+          .update()
+          .set({ position: () => '"position" - 1' })
+          .where('"playlist_id" = :id AND "position" > :position', {
+            id,
+            position: item.position,
+          })
+          .execute();
+        return { itemId: item.id, removed: true };
+      },
+      client,
+    );
   }
 
   async move(
     userId: string,
     id: string,
     dto: MovePlaylistItemDto,
+    client: ClientMetadata = INTERNAL_PLAYLIST_CLIENT,
   ): Promise<MutationResponse> {
-    return this.runMutation(userId, id, dto, "move_item", async (manager) => {
-      const repository = manager.getRepository(PlaylistItemEntity);
-      const item = await repository.findOneBy({
-        id: dto.itemId,
-        playlistId: id,
-      });
-      if (!item) throw this.itemNotFound();
-      const count = await repository.countBy({ playlistId: id });
-      const target = Math.min(dto.position, count - 1);
-      const old = item.position;
-      if (target !== old) {
-        if (target < old) {
-          await repository
-            .createQueryBuilder()
-            .update()
-            .set({ position: () => '"position" + 1' })
-            .where(
-              '"playlist_id" = :id AND "position" >= :target AND "position" < :old',
-              { id, target, old },
-            )
-            .execute();
-        } else {
-          await repository
-            .createQueryBuilder()
-            .update()
-            .set({ position: () => '"position" - 1' })
-            .where(
-              '"playlist_id" = :id AND "position" > :old AND "position" <= :target',
-              { id, old, target },
-            )
-            .execute();
+    return this.runMutation(
+      userId,
+      id,
+      dto,
+      "move_item",
+      async (manager) => {
+        const repository = manager.getRepository(PlaylistItemEntity);
+        const item = await repository.findOneBy({
+          id: dto.itemId,
+          playlistId: id,
+        });
+        if (!item) throw this.itemNotFound();
+        const count = await repository.countBy({ playlistId: id });
+        const target = Math.min(dto.position, count - 1);
+        const old = item.position;
+        if (target !== old) {
+          if (target < old) {
+            await repository
+              .createQueryBuilder()
+              .update()
+              .set({ position: () => '"position" + 1' })
+              .where(
+                '"playlist_id" = :id AND "position" >= :target AND "position" < :old',
+                { id, target, old },
+              )
+              .execute();
+          } else {
+            await repository
+              .createQueryBuilder()
+              .update()
+              .set({ position: () => '"position" - 1' })
+              .where(
+                '"playlist_id" = :id AND "position" > :old AND "position" <= :target',
+                { id, old, target },
+              )
+              .execute();
+          }
+          await repository.update(item.id, { position: target });
         }
-        await repository.update(item.id, { position: target });
-      }
-      return { itemId: item.id, position: target };
-    });
+        return { itemId: item.id, position: target };
+      },
+      client,
+    );
   }
 
   private async runMutation(
     userId: string,
     playlistId: string,
     dto: PlaylistMutationDto,
-    kind: string,
+    kind: keyof typeof PLAYLIST_AUDIT_ACTIONS,
     apply: (
       manager: EntityManager,
       playlist: PlaylistEntity,
     ) => Promise<MutationResponse>,
+    client: ClientMetadata,
     additionalUserIds: string[] = [],
   ): Promise<MutationResponse> {
     return this.db.transaction(async (manager) => {
@@ -556,6 +624,14 @@ export class PlaylistsService {
           mutationType: kind,
           result,
         },
+      });
+      await this.audit.record({
+        actorUserId: userId,
+        action: PLAYLIST_AUDIT_ACTIONS[kind],
+        outcome: "success",
+        client,
+        manager,
+        metadata: { playlistId, revision: playlist.currentRevision },
       });
       return response;
     });

@@ -1,7 +1,11 @@
-import { randomUUID } from "node:crypto";
-
-import { createParamDecorator, type ExecutionContext } from "@nestjs/common";
+import {
+  BadRequestException,
+  createParamDecorator,
+  type ExecutionContext,
+} from "@nestjs/common";
 import type { Request } from "express";
+
+import type { RequestWithContext } from "./request-context";
 
 export interface ClientMetadata {
   installationId: string;
@@ -12,9 +16,18 @@ export interface ClientMetadata {
   ipAddress: string;
 }
 
+const SAFE_METADATA = /^[\p{L}\p{N} ._():/@+-]+$/u;
+
 function header(request: Request, name: string, fallback: string): string {
   const value = request.header(name)?.trim();
-  return value && value.length <= 160 ? value : fallback;
+  if (!value) return fallback;
+  if (value.length > 160 || !SAFE_METADATA.test(value)) {
+    throw new BadRequestException({
+      code: "CLIENT_METADATA_INVALID",
+      message: "Client metadata is invalid.",
+    });
+  }
+  return value;
 }
 
 export function extractClientMetadata(request: Request): ClientMetadata {
@@ -23,7 +36,9 @@ export function extractClientMetadata(request: Request): ClientMetadata {
     platform: header(request, "x-client-platform", "api"),
     device: header(request, "x-client-device", "unknown"),
     appVersion: header(request, "x-client-app-version", "unknown"),
-    requestId: header(request, "x-request-id", randomUUID()),
+    requestId:
+      (request as RequestWithContext).requestId ??
+      header(request, "x-request-id", "api-unknown"),
     ipAddress: request.ip || request.socket.remoteAddress || "unknown",
   };
 }

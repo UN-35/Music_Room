@@ -17,8 +17,20 @@ describe("validateEnvironment", () => {
       API_HOST: "0.0.0.0",
       API_PORT: 3000,
       API_PUBLIC_URL: "http://localhost:3000",
+      CORS_ALLOWED_ORIGINS: [
+        "http://localhost:3000",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+      ],
+      TRUST_PROXY_HOPS: 0,
+      REQUEST_BODY_LIMIT_BYTES: 65_536,
       DATABASE_SSL: false,
       CONTROL_WORKER_ENABLED: true,
+      AUDIT_RETENTION_DAYS: 365,
+      RATE_LIMIT_MODERATE_MAX: 60,
+      RATE_LIMIT_READ_MAX: 180,
+      RATE_LIMIT_SOCKET_MAX: 120,
+      RATE_LIMIT_WINDOW_SECONDS: 60,
       ACCESS_TOKEN_TTL_SECONDS: 900,
       REFRESH_TOKEN_TTL_SECONDS: 2_592_000,
       VERIFICATION_TOKEN_TTL_SECONDS: 3_600,
@@ -67,5 +79,69 @@ describe("validateEnvironment", () => {
         ACCESS_TOKEN_SIGNING_KEY: "too-short",
       }),
     ).toThrow("ACCESS_TOKEN_SIGNING_KEY must contain at least 32 characters");
+  });
+
+  it("rejects wildcard, malformed, and insecure production origins", () => {
+    expect(() =>
+      validateEnvironment({
+        ...validEnvironment,
+        CORS_ALLOWED_ORIGINS: "*",
+      }),
+    ).toThrow("CORS_ALLOWED_ORIGINS must contain explicit origins");
+    expect(() =>
+      validateEnvironment({
+        ...validEnvironment,
+        CORS_ALLOWED_ORIGINS: "not-an-origin",
+      }),
+    ).toThrow("CORS_ALLOWED_ORIGINS must contain valid origins");
+    expect(() =>
+      validateEnvironment({
+        ...validEnvironment,
+        APP_ENV: "production",
+        API_PUBLIC_URL: "https://api.music-room.example",
+        CORS_ALLOWED_ORIGINS: "http://app.music-room.example",
+      }),
+    ).toThrow("exact HTTPS origins in production");
+  });
+
+  it("fails production startup for HTTP public URLs and placeholder/reused keys", () => {
+    expect(() =>
+      validateEnvironment({
+        ...validEnvironment,
+        APP_ENV: "production",
+        CORS_ALLOWED_ORIGINS: "https://app.music-room.example",
+      }),
+    ).toThrow("API_PUBLIC_URL must use https in production");
+    expect(() =>
+      validateEnvironment({
+        ...validEnvironment,
+        APP_ENV: "production",
+        API_PUBLIC_URL: "https://api.music-room.example",
+        CORS_ALLOWED_ORIGINS: "https://app.music-room.example",
+        ACCESS_TOKEN_SIGNING_KEY: "change-me-placeholder-secret-value-123",
+      }),
+    ).toThrow("must not use a placeholder value");
+    expect(() =>
+      validateEnvironment({
+        ...validEnvironment,
+        APP_ENV: "production",
+        API_PUBLIC_URL: "https://api.music-room.example",
+        CORS_ALLOWED_ORIGINS: "https://app.music-room.example",
+        REFRESH_TOKEN_PEPPER: validEnvironment.ACCESS_TOKEN_SIGNING_KEY,
+      }),
+    ).toThrow("Production security keys must be distinct");
+  });
+
+  it("rejects contradictory proxy, retention, body, and rate values", () => {
+    for (const [key, value] of [
+      ["TRUST_PROXY_HOPS", -1],
+      ["AUDIT_RETENTION_DAYS", 0],
+      ["REQUEST_BODY_LIMIT_BYTES", 0],
+      ["RATE_LIMIT_MODERATE_MAX", 0],
+    ] as const) {
+      expect(() =>
+        validateEnvironment({ ...validEnvironment, [key]: value }),
+      ).toThrow();
+    }
   });
 });

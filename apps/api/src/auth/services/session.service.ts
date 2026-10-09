@@ -8,6 +8,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, type EntityManager, type Repository } from "typeorm";
 
 import { AuditService } from "../../audit/audit.service";
+import { AUDIT_ACTIONS, type AuditAction } from "../../audit/audit-actions";
 import type { ClientMetadata } from "../../common/request/client-metadata";
 import {
   AccountStatus,
@@ -56,7 +57,7 @@ export class SessionService {
   async createAuthenticatedSession(
     user: UserEntity,
     client: ClientMetadata,
-    action: string,
+    action: AuditAction,
     manager?: EntityManager,
   ): Promise<AuthTokensDto> {
     if (!user.emailVerifiedAt || user.status !== AccountStatus.Active) {
@@ -120,7 +121,7 @@ export class SessionService {
         );
         await this.audit.record({
           actorUserId: session.userId,
-          action: "auth.refresh_installation_mismatch",
+          action: AUDIT_ACTIONS.AuthRefreshInstallationMismatch,
           outcome: "denied",
           client,
           manager,
@@ -133,7 +134,7 @@ export class SessionService {
         await this.revokeSessionRecord(manager, session, "refresh_replay");
         await this.audit.record({
           actorUserId: session.userId,
-          action: "auth.refresh_replay",
+          action: AUDIT_ACTIONS.AuthRefreshReplay,
           outcome: "denied",
           client,
           manager,
@@ -180,7 +181,7 @@ export class SessionService {
       await manager.getRepository(AuthSessionEntity).save(session);
       await this.audit.record({
         actorUserId: user.id,
-        action: "auth.refresh",
+        action: AUDIT_ACTIONS.AuthRefresh,
         outcome: "success",
         client,
         manager,
@@ -223,7 +224,7 @@ export class SessionService {
       }
       await this.audit.record({
         actorUserId: principal.userId,
-        action: "auth.logout",
+        action: AUDIT_ACTIONS.AuthLogout,
         outcome: "success",
         client,
         manager,
@@ -263,7 +264,7 @@ export class SessionService {
         await this.revokeSessionRecord(manager, session, "refresh_replay");
         await this.audit.record({
           actorUserId: session.userId,
-          action: "auth.refresh_replay",
+          action: AUDIT_ACTIONS.AuthRefreshReplay,
           outcome: "denied",
           client,
           manager,
@@ -277,7 +278,7 @@ export class SessionService {
       await this.revokeSessionRecord(manager, session, "logout");
       await this.audit.record({
         actorUserId: session.userId,
-        action: "auth.logout",
+        action: AUDIT_ACTIONS.AuthLogout,
         outcome: "success",
         client,
         manager,
@@ -320,7 +321,7 @@ export class SessionService {
       }
       await this.audit.record({
         actorUserId: principal.userId,
-        action: "auth.session_revoke",
+        action: AUDIT_ACTIONS.AuthSessionRevoke,
         outcome: "success",
         client,
         manager,

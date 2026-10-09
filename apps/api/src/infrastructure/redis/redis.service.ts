@@ -45,20 +45,34 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     key: string,
     windowSeconds: number,
   ): Promise<number> {
+    return (await this.incrementWithExpiryDetails(key, windowSeconds)).count;
+  }
+
+  async incrementWithExpiryDetails(
+    key: string,
+    windowSeconds: number,
+  ): Promise<{ count: number; retryAfterSeconds: number }> {
     await this.connect();
     const result = await this.client.eval(
       `
         local value = redis.call('INCR', KEYS[1])
         if value == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
-        return value
+        return { value, redis.call('TTL', KEYS[1]) }
       `,
       { keys: [key], arguments: [String(windowSeconds)] },
     );
 
-    if (typeof result !== "number") {
+    if (
+      !Array.isArray(result) ||
+      typeof result[0] !== "number" ||
+      typeof result[1] !== "number"
+    ) {
       throw new Error("Redis rate-limit operation returned an invalid result");
     }
-    return result;
+    return {
+      count: result[0],
+      retryAfterSeconds: Math.max(1, result[1]),
+    };
   }
 
   async onApplicationShutdown(): Promise<void> {

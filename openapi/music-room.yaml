@@ -1654,10 +1654,29 @@ components:
         message:
           type: string
           example: Email or password is incorrect.
+        requestId:
+          type: string
+          example: 01921f16-d5cf-7c9c-a2cc-c5dd9f6f5842
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
+            required:
+              - field
+              - code
+              - message
       required:
         - statusCode
         - code
         - message
+        - requestId
     RegistrationVerificationDto:
       type: object
       properties:

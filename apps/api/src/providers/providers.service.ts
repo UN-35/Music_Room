@@ -11,6 +11,7 @@ import {
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, In, Repository } from "typeorm";
 import { AuditService } from "../audit/audit.service";
+import { AUDIT_ACTIONS, PLAYBACK_AUDIT_ACTIONS } from "../audit/audit-actions";
 import type { ClientMetadata } from "../common/request/client-metadata";
 import { ProviderRegistry } from "./provider.registry";
 import {
@@ -75,7 +76,7 @@ export class ProvidersService {
     );
     await this.audit.record({
       actorUserId: userId,
-      action: "catalog.search",
+      action: AUDIT_ACTIONS.CatalogSearch,
       outcome: "success",
       client,
       metadata: { provider: "demo" },
@@ -123,7 +124,7 @@ export class ProvidersService {
     });
     await this.audit.record({
       actorUserId: userId,
-      action: "provider.connect",
+      action: AUDIT_ACTIONS.ProviderConnect,
       outcome: "success",
       client,
       metadata: { provider },
@@ -164,7 +165,7 @@ export class ProvidersService {
     });
     await this.audit.record({
       actorUserId: userId,
-      action: "provider.disconnect",
+      action: AUDIT_ACTIONS.ProviderDisconnect,
       outcome: "success",
       client,
       metadata: { provider: connection.provider },
@@ -197,7 +198,7 @@ export class ProvidersService {
     });
     await this.audit.record({
       actorUserId: userId,
-      action: "installation.register",
+      action: AUDIT_ACTIONS.InstallationRegister,
       outcome: "success",
       client,
     });
@@ -283,7 +284,7 @@ export class ProvidersService {
     });
     await this.audit.record({
       actorUserId: userId,
-      action: "playback_device.sync",
+      action: AUDIT_ACTIONS.PlaybackDeviceSync,
       outcome: "success",
       client,
       metadata: { provider: connection.provider },
@@ -399,7 +400,7 @@ export class ProvidersService {
     });
     await this.audit.record({
       actorUserId: userId,
-      action: `playback.${input.action}`,
+      action: PLAYBACK_AUDIT_ACTIONS[input.action],
       outcome: "success",
       client,
       metadata: { deviceId: id },

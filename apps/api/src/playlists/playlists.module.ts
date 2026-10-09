@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { AuthModule } from "../auth/auth.module";
+import { AuditModule } from "../audit/audit.module";
 import { UserEntity } from "../auth/entities/user.entity";
 import { CanonicalTrackEntity } from "../providers/entities/catalog.entity";
 import { BlockEntity } from "../social/entities/block.entity";
@@ -26,6 +27,7 @@ import { PlaylistsService } from "./playlists.service";
       CanonicalTrackEntity,
     ]),
     AuthModule,
+    AuditModule,
   ],
   controllers: [PlaylistsController],
   providers: [PlaylistsService],

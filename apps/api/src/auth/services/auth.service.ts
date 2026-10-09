@@ -11,6 +11,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, type Repository } from "typeorm";
 
 import { AuditService } from "../../audit/audit.service";
+import { AUDIT_ACTIONS } from "../../audit/audit-actions";
 import type { ClientMetadata } from "../../common/request/client-metadata";
 import { AuthEmailService } from "../../notifications/auth-email.service";
 import { AccountStatus, ExternalIdentityProvider } from "../auth.constants";
@@ -118,7 +119,7 @@ export class AuthService {
         );
         await this.audit.record({
           actorUserId: existing?.id ?? null,
-          action: "auth.register",
+          action: AUDIT_ACTIONS.AuthRegister,
           outcome: "success",
           client,
           manager,
@@ -226,7 +227,7 @@ export class AuthService {
           .execute();
         await this.audit.record({
           actorUserId: user.id,
-          action: "auth.email_verify",
+          action: AUDIT_ACTIONS.AuthEmailVerify,
           outcome: "success",
           client,
           manager,
@@ -280,7 +281,7 @@ export class AuthService {
       attempt.expiresAt = verification.expiresAt;
       await manager.getRepository(RegistrationAttemptEntity).save(attempt);
       await this.audit.record({
-        action: "auth.verification_resend",
+        action: AUDIT_ACTIONS.AuthVerificationResend,
         outcome: "accepted",
         client,
         manager,
@@ -319,7 +320,7 @@ export class AuthService {
     );
     if (!matches || !user || user.status !== AccountStatus.Active) {
       await this.audit.record({
-        action: "auth.login",
+        action: AUDIT_ACTIONS.AuthLogin,
         outcome: "denied",
         client,
       });
@@ -328,7 +329,7 @@ export class AuthService {
     if (!user.emailVerifiedAt) {
       await this.audit.record({
         actorUserId: user.id,
-        action: "auth.login",
+        action: AUDIT_ACTIONS.AuthLogin,
         outcome: "verification_required",
         client,
       });
@@ -341,7 +342,7 @@ export class AuthService {
       this.sessions.createAuthenticatedSession(
         user,
         client,
-        "auth.login",
+        AUDIT_ACTIONS.AuthLogin,
         manager,
       ),
     );
@@ -389,7 +390,7 @@ export class AuthService {
       );
       await this.audit.record({
         actorUserId: user.id,
-        action: "auth.password_reset_request",
+        action: AUDIT_ACTIONS.AuthPasswordResetRequest,
         outcome: "accepted",
         client,
         manager,
@@ -458,7 +459,7 @@ export class AuthService {
       );
       await this.audit.record({
         actorUserId: token.userId,
-        action: "auth.password_reset_complete",
+        action: AUDIT_ACTIONS.AuthPasswordResetComplete,
         outcome: "success",
         client,
         manager,
@@ -496,7 +497,7 @@ export class AuthService {
         this.sessions.createAuthenticatedSession(
           user,
           client,
-          "auth.google_login",
+          AUDIT_ACTIONS.AuthGoogleLogin,
           manager,
         ),
       );
@@ -543,7 +544,7 @@ export class AuthService {
       return this.sessions.createAuthenticatedSession(
         user,
         client,
-        "auth.google_register",
+        AUDIT_ACTIONS.AuthGoogleRegister,
         manager,
       );
     });
@@ -555,6 +556,12 @@ export class AuthService {
     currentPassword: string,
     client: ClientMetadata,
   ): Promise<UserIdentityDto> {
+    await this.rateLimits.consume({
+      scope: "google-link",
+      subject: `${principal.userId}:${client.ipAddress}`,
+      limit: 5,
+      windowSeconds: 60,
+    });
     this.assertRecentAuthentication(principal);
     const credential = await this.dataSource.manager
       .getRepository(PasswordCredentialEntity)
@@ -601,7 +608,7 @@ export class AuthService {
       }
       await this.audit.record({
         actorUserId: principal.userId,
-        action: "auth.google_link",
+        action: AUDIT_ACTIONS.AuthGoogleLink,
         outcome: "success",
         client,
         manager,
@@ -618,6 +625,12 @@ export class AuthService {
     currentPassword: string,
     client: ClientMetadata,
   ): Promise<UserIdentityDto> {
+    await this.rateLimits.consume({
+      scope: "google-unlink",
+      subject: `${principal.userId}:${client.ipAddress}`,
+      limit: 5,
+      windowSeconds: 60,
+    });
     this.assertRecentAuthentication(principal);
     const credential = await this.dataSource.manager
       .getRepository(PasswordCredentialEntity)
@@ -641,7 +654,7 @@ export class AuthService {
       });
       await this.audit.record({
         actorUserId: principal.userId,
-        action: "auth.google_unlink",
+        action: AUDIT_ACTIONS.AuthGoogleUnlink,
         outcome: "success",
         client,
         manager,
