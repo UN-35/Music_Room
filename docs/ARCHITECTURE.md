@@ -486,28 +486,58 @@ and reconnects REST/WebSocket clients consistently.
 
 ## 12. Audit and device logs
 
-Every authenticated request carries installation ID, platform, device model, OS
-version, application version, and request ID. Backend middleware writes an outcome log
-for API actions even if authorization fails. The mobile telemetry endpoint records
-meaningful local actions that do not otherwise reach an API, in bounded batches.
+Every first-party Flutter request uses one metadata provider and carries installation
+ID, platform, device description, application version, and request ID. Android and
+Flutter Web use the same mechanism. Metadata remains untrusted telemetry: malformed or
+oversized values are rejected and missing non-first-party values receive explicit
+sentinels; none of these headers grants access.
 
-An audit record includes actor (nullable), installation, action code, target type/ID,
-outcome, request/correlation ID, safe metadata, IP hash/truncated address according to
-environment policy, and server timestamp. Security events, permission changes, votes,
-playlist edits, grants, control results, and authentication lifecycle have stable action
-codes. Logs are append-only to application roles and have a documented retention rule.
+An audit record includes actor (nullable), installation, platform, device, app version,
+declared action code, outcome, request/correlation ID, minimal safe metadata, HMAC IP
+hash, and server timestamp. Authentication, social, provider, voting, playlist, grant,
+and control workflows use a compile-time action catalog; a controller coverage test
+fails when a mutation is added without an audit-route declaration. The global error
+boundary records declared mutation denials/failures, while domain services record
+committed success in the relevant transaction.
 
-Telemetry is allowlisted, size-limited, rate-limited, and redacted. It never accepts
-arbitrary raw objects from the mobile app and never records secrets or music-provider
-tokens.
+Metadata sanitation is recursive and defensive. Keys matching password, token, secret,
+authorization, cookie, credential, or API-key families are rejected in development and
+test so programmer mistakes fail loudly; production replaces their values with
+`[REDACTED]`. Audit IP values are HMAC hashes and raw forwarding headers are never
+stored. PostgreSQL triggers reject every audit update and every delete unless the
+transaction-local retention capability is enabled by `AuditRetentionService`. That
+service deletes only rows older than the configured 365-day default cutoff and appends
+one operational evidence row without recursively invoking retention.
 
 ## 13. Security and abuse controls
+
+The code-specific asset, boundary, threat, control, and evidence inventory is maintained
+in [`THREAT_MODEL.md`](THREAT_MODEL.md).
+
+- CORS allows only exact origins from `CORS_ALLOWED_ORIGINS`; absent origins remain
+  valid for native clients, credentialed cookies are disabled, and Socket.IO shares the
+  same policy. Production rejects wildcards, HTTP origins, and an HTTP public URL.
+- Express does not trust forwarding headers by default. `TRUST_PROXY_HOPS` opts into an
+  explicit deployment hop count; trusted edge proxies must replace inbound forwarding
+  headers.
+- Helmet provides `nosniff`, frame, no-referrer, and a Swagger-compatible same-origin
+  CSP. HSTS is production/HTTPS-only. Sensitive auth responses are `no-store`.
+- JSON and form bodies default to 64 KiB. Malformed and oversized requests receive the
+  structured `MALFORMED_JSON` or `PAYLOAD_TOO_LARGE` contract.
+- All errors contain `statusCode`, stable `code`, public `message`, and `requestId`, plus
+  deterministic `fieldErrors` for validation. Domain codes are preserved; unexpected
+  500 responses and logs omit exception text and stack traces.
+- Strict credential policies retain endpoint-specific limits; authenticated mutations,
+  reads, and socket authentication use configurable moderate/read/socket classes.
+  Redis counters are shared and keyed by an HMAC of safe identity/IP material. A
+  `429 RATE_LIMITED` includes the remaining Redis TTL. Redis outage deliberately falls
+  back to a bounded process-local counter and emits a degraded-security warning.
 
 - Validate every DTO and reject unknown properties; cap body, page, and batch sizes.
 - Parameterize SQL through the ORM/query builder and use database constraints as a
   second line of defense.
 - Apply endpoint-specific and identity/IP/device rate limits in Redis, with tighter
-  limits for login, resend, reset, search, vote, and telemetry.
+  limits for registration, login, resend, reset, Google identity, and refresh flows.
 - Use generic account-recovery responses, progressive delays, and temporary targeted
   lockouts without enabling trivial denial-of-service against an account.
 - Rotate refresh tokens, detect replay, support device/session revocation, and require

@@ -17,3 +17,8 @@ The initial `npm audit --json` result was 41 advisories: 9 moderate, 31 high, an
 | `sprintf-js` | moderate | transitive development | Jest coverage tooling -> `js-yaml` 3 -> `argparse` | remains at 1.0.3 | no compatible parent update is available |
 
 After remediation, `npm audit --audit-level=high` exits successfully with zero high or critical advisories. The remaining 21 findings are moderate. The runtime `js-yaml` finding is constrained by Nest Swagger's exact dependency and npm proposes a framework-major upgrade; the remaining findings are development-only coverage-tool paths. No audit exception, omitted dependency class, lowered threshold, or forced audit upgrade is used. The safe Handlebars update also selected `babel-plugin-istanbul` 8.0.2 through its existing compatible range.
+
+Milestone 9 Pass A adds direct runtime dependency `helmet` 8.1.0 for maintained HTTP
+security-header behavior. It introduces no high/critical advisory and is covered by the
+same lockfile audit gate; CSP/HSTS/frame/referrer/nosniff behavior is configured and
+tested rather than relying on defaults blindly.

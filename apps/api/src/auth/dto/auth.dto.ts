@@ -211,4 +211,21 @@ export class ApiErrorDto {
 
   @ApiProperty({ example: "Email or password is incorrect." })
   message!: string;
+
+  @ApiProperty({ example: "01921f16-d5cf-7c9c-a2cc-c5dd9f6f5842" })
+  requestId!: string;
+
+  @ApiPropertyOptional({
+    type: "array",
+    items: {
+      type: "object",
+      properties: {
+        field: { type: "string" },
+        code: { type: "string" },
+        message: { type: "string" },
+      },
+      required: ["field", "code", "message"],
+    },
+  })
+  fieldErrors?: Array<{ field: string; code: string; message: string }>;
 }

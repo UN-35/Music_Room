@@ -26,6 +26,10 @@ import {
   type AuthPrincipal,
 } from "../auth/guards/auth-principal";
 import {
+  ClientMetadataParameter,
+  type ClientMetadata,
+} from "../common/request/client-metadata";
+import {
   AddPlaylistItemDto,
   CreatePlaylistDto,
   MovePlaylistItemDto,
@@ -52,8 +56,9 @@ export class PlaylistsController {
   create(
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() body: CreatePlaylistDto,
+    @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<unknown> {
-    return this.service.create(principal.userId, body);
+    return this.service.create(principal.userId, body, client);
   }
 
   @Get("mine")
@@ -89,8 +94,9 @@ export class PlaylistsController {
     @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() body: UpdatePlaylistDto,
+    @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<unknown> {
-    return this.service.update(principal.userId, id, body);
+    return this.service.update(principal.userId, id, body, client);
   }
 
   @Delete(":id")
@@ -100,8 +106,9 @@ export class PlaylistsController {
   remove(
     @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
+    @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<void> {
-    return this.service.remove(principal.userId, id);
+    return this.service.remove(principal.userId, id, client);
   }
 
   @Post(":id/invitations/:userId")
@@ -117,8 +124,9 @@ export class PlaylistsController {
     @Param("userId", ParseUUIDPipe) userId: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() body: PlaylistInvitationMutationDto,
+    @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<unknown> {
-    return this.service.invite(principal.userId, id, userId, body);
+    return this.service.invite(principal.userId, id, userId, body, client);
   }
 
   @Delete(":id/invitations/:userId")
@@ -134,8 +142,15 @@ export class PlaylistsController {
     @Param("userId", ParseUUIDPipe) userId: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() body: PlaylistInvitationMutationDto,
+    @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<unknown> {
-    return this.service.removeInvite(principal.userId, id, userId, body);
+    return this.service.removeInvite(
+      principal.userId,
+      id,
+      userId,
+      body,
+      client,
+    );
   }
 
   @Get(":id/invitations")
@@ -159,8 +174,9 @@ export class PlaylistsController {
     @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() body: AddPlaylistItemDto,
+    @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<unknown> {
-    return this.service.add(principal.userId, id, body);
+    return this.service.add(principal.userId, id, body, client);
   }
 
   @Delete(":id/items/:itemId")
@@ -176,9 +192,10 @@ export class PlaylistsController {
     @Param("itemId", ParseUUIDPipe) itemId: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() body: PlaylistItemMutationBodyDto,
+    @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<unknown> {
     const dto = Object.assign(new RemovePlaylistItemDto(), body, { itemId });
-    return this.service.removeItem(principal.userId, id, dto);
+    return this.service.removeItem(principal.userId, id, dto, client);
   }
 
   @Post(":id/items/:itemId/move")
@@ -194,8 +211,9 @@ export class PlaylistsController {
     @Param("itemId", ParseUUIDPipe) itemId: string,
     @CurrentPrincipal() principal: AuthPrincipal,
     @Body() body: MovePlaylistItemBodyDto,
+    @ClientMetadataParameter() client: ClientMetadata,
   ): Promise<unknown> {
     const dto = Object.assign(new MovePlaylistItemDto(), body, { itemId });
-    return this.service.move(principal.userId, id, dto);
+    return this.service.move(principal.userId, id, dto, client);
   }
 }

@@ -12,8 +12,17 @@ import {
   SwaggerModule,
   type OpenAPIObject,
 } from "@nestjs/swagger";
+import { ConfigService } from "@nestjs/config";
+import { json, urlencoded, type Request, type Response } from "express";
+import helmet from "helmet";
 
 import { AppModule } from "./app.module";
+import { ApiExceptionFilter } from "./common/http/api-exception.filter";
+import { bodyParserErrorMiddleware } from "./common/http/body-parser-error.middleware";
+import { validationException } from "./common/http/validation-errors";
+import { SecureIoAdapter } from "./common/realtime/secure-io.adapter";
+import { requestContextMiddleware } from "./common/request/request-context";
+import { AuditService } from "./audit/audit.service";
 
 interface ApplicationOptions {
   preview?: boolean;
@@ -44,18 +53,72 @@ export async function createApplication(
     AppModule,
     options.preview ? { logger: false, preview: true } : {},
   );
-  configureApplication(app);
+  configureApplication(app, options);
   return app;
 }
 
-export function configureApplication(app: INestApplication): void {
+export function configureApplication(
+  app: INestApplication,
+  options: ApplicationOptions = {},
+): void {
   app.enableShutdownHooks();
-  // The Flutter web client sends authenticated requests from its dev origin.
-  // Tokens are carried in headers, so credentialed browser cookies are not needed.
-  app.enableCors({
-    credentials: false,
-    origin: true,
-  });
+  if (!options.preview) {
+    const config = app.get(ConfigService);
+    const environment = config.getOrThrow<string>("APP_ENV");
+    const allowedOrigins = new Set(
+      config.getOrThrow<string[]>("CORS_ALLOWED_ORIGINS"),
+    );
+    const bodyLimit = config.getOrThrow<number>("REQUEST_BODY_LIMIT_BYTES");
+    const express = app.getHttpAdapter().getInstance() as {
+      set(name: string, value: boolean | number): void;
+    };
+
+    express.set(
+      "trust proxy",
+      config.getOrThrow<number>("TRUST_PROXY_HOPS") || false,
+    );
+    app.use(requestContextMiddleware);
+    app.use(
+      helmet({
+        contentSecurityPolicy: {
+          directives: {
+            defaultSrc: ["'self'"],
+            baseUri: ["'self'"],
+            frameAncestors: ["'none'"],
+            imgSrc: ["'self'", "data:"],
+            objectSrc: ["'none'"],
+            scriptSrc: ["'self'", "'unsafe-inline'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+          },
+        },
+        crossOriginEmbedderPolicy: false,
+        referrerPolicy: { policy: "no-referrer" },
+        strictTransportSecurity:
+          environment === "production"
+            ? { includeSubDomains: true, maxAge: 31_536_000 }
+            : false,
+      }),
+    );
+    app.use(json({ limit: bodyLimit, strict: true }));
+    app.use(urlencoded({ extended: false, limit: bodyLimit }));
+    app.use(bodyParserErrorMiddleware);
+    app.use((request: Request, response: Response, next: () => void) => {
+      if (request.path.startsWith("/v1/auth")) {
+        response.setHeader("cache-control", "no-store");
+        response.setHeader("pragma", "no-cache");
+      }
+      next();
+    });
+    app.enableCors({
+      credentials: false,
+      origin: (
+        origin: string | undefined,
+        callback: (error: Error | null, allow?: boolean) => void,
+      ) => callback(null, !origin || allowedOrigins.has(origin)),
+    });
+    app.useWebSocketAdapter(new SecureIoAdapter(app, allowedOrigins));
+    app.useGlobalFilters(new ApiExceptionFilter(app.get(AuditService)));
+  }
   app.enableVersioning({
     type: VersioningType.URI,
     defaultVersion: "1",
@@ -63,6 +126,8 @@ export function configureApplication(app: INestApplication): void {
   app.useGlobalPipes(
     new ValidationPipe({
       forbidNonWhitelisted: true,
+      exceptionFactory: validationException,
+      forbidUnknownValues: true,
       transform: true,
       whitelist: true,
     }),

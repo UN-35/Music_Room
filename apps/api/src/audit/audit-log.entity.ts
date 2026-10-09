@@ -4,6 +4,7 @@ import {
   Entity,
   PrimaryGeneratedColumn,
 } from "typeorm";
+import type { AuditMetadata } from "./audit-metadata";
 
 @Entity({ name: "audit_logs" })
 export class AuditLogEntity {
@@ -38,7 +39,7 @@ export class AuditLogEntity {
   outcome!: string;
 
   @Column({ type: "jsonb", default: () => "'{}'::jsonb" })
-  metadata!: Record<string, string | number | boolean | null>;
+  metadata!: AuditMetadata;
 
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt!: Date;

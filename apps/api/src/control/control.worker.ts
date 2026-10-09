@@ -10,6 +10,7 @@ import { ConfigService } from "@nestjs/config";
 import { DataSource } from "typeorm";
 
 import { AuditService } from "../audit/audit.service";
+import { AUDIT_ACTIONS } from "../audit/audit-actions";
 import { lockUsers } from "../common/database/lock-users";
 import { ProviderTrackMappingEntity } from "../providers/entities/catalog.entity";
 import {
@@ -199,7 +200,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
         await manager.getRepository(ControlCommandEntity).save(abandoned);
         await this.audit.recordStored({
           actorUserId: abandoned.actorUserId,
-          action: "control.command.execute",
+          action: AUDIT_ACTIONS.ControlCommandExecute,
           outcome: "failed",
           client: abandoned.requestContext,
           metadata: {
@@ -365,7 +366,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
       );
       await this.audit.recordStored({
         actorUserId: command.actorUserId,
-        action: "control.command.execute",
+        action: AUDIT_ACTIONS.ControlCommandExecute,
         outcome: "success",
         client: command.requestContext,
         metadata: {
@@ -420,7 +421,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
       await manager.getRepository(ControlCommandEntity).save(command);
       await this.audit.recordStored({
         actorUserId: command.actorUserId,
-        action: "control.command.execute",
+        action: AUDIT_ACTIONS.ControlCommandExecute,
         outcome: "failed",
         client: command.requestContext,
         metadata: {

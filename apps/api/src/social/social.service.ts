@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, EntityManager, Repository } from "typeorm";
 import { AuditService } from "../audit/audit.service";
+import { AUDIT_ACTIONS, FRIEND_AUDIT_ACTIONS } from "../audit/audit-actions";
 import type { ClientMetadata } from "../common/request/client-metadata";
 import { UserEntity } from "../auth/entities/user.entity";
 import { BlockEntity } from "./entities/block.entity";
@@ -88,7 +89,7 @@ export class SocialService {
     await this.profiles.save(profile);
     await this.audit.record({
       actorUserId: userId,
-      action: "profile.update",
+      action: AUDIT_ACTIONS.ProfileUpdate,
       outcome: "success",
       client,
     });
@@ -121,7 +122,7 @@ export class SocialService {
     }
     await this.audit.record({
       actorUserId: viewerId,
-      action: "profile.search",
+      action: AUDIT_ACTIONS.ProfileSearch,
       outcome: "success",
       client,
     });
@@ -227,7 +228,7 @@ export class SocialService {
       }
       await this.audit.record({
         actorUserId: userId,
-        action: `friend.${action}`,
+        action: FRIEND_AUDIT_ACTIONS[action],
         outcome: "success",
         client,
         manager,
@@ -310,7 +311,9 @@ export class SocialService {
       } else await blockRepo.delete({ blockerId: userId, blockedId: targetId });
       await this.audit.record({
         actorUserId: userId,
-        action: blocked ? "friend.block" : "friend.unblock",
+        action: blocked
+          ? AUDIT_ACTIONS.FriendBlock
+          : AUDIT_ACTIONS.FriendUnblock,
         outcome: "success",
         client,
         manager,
@@ -361,7 +364,9 @@ export class SocialService {
         });
       await this.audit.record({
         actorUserId: userId,
-        action: `preference.${add ? "add" : "remove"}`,
+        action: add
+          ? AUDIT_ACTIONS.PreferenceAdd
+          : AUDIT_ACTIONS.PreferenceRemove,
         outcome: "success",
         client,
         metadata: { kind: input.kind },

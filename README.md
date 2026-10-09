@@ -8,8 +8,9 @@ Music Control Delegation.
 integration suites now prove the Track Vote race/policy matrix, playlist revision and
 two-client reconnect convergence, and delegated-control authorization, sequencing,
 lease, failure, and realtime behavior. Hosted k6 vote, playlist-conflict, and control
-smokes pass their correctness and latency thresholds. Milestone 9 has not started; the
-final Android physical-device release smoke remains scheduled for Milestones 10/12.
+smokes pass their correctness and latency thresholds. Milestone 9 Pass A security and
+audit hardening is in progress; session/device-management UI remains Pass B. The final
+Android physical-device release smoke remains scheduled for Milestones 10/12.
 
 ## Foundation stack
 
@@ -83,6 +84,53 @@ The backend records sanitized authentication audit metadata from
 `x-installation-id`, `x-client-platform`, `x-client-device`, `x-client-app-version`, and
 request ID headers. Passwords, access tokens, refresh tokens, action tokens, and raw
 Google ID tokens are not stored in audit records.
+
+## API security boundary
+
+Browser access is exact-origin only. `CORS_ALLOWED_ORIGINS` is a comma-separated list
+of complete origins; `*` is rejected, production origins must use HTTPS, and requests
+without `Origin` remain valid for Android/native clients. Cookies are not used for API
+authentication and CORS credentials remain disabled. Socket.IO uses the same allowlist.
+
+The Express peer address is authoritative by default (`TRUST_PROXY_HOPS=0`). Set a
+positive hop count only when the deployment is behind that exact number of trusted
+proxies and those proxies replace attacker-supplied forwarding headers. Raw addresses
+are never persisted: audit records contain only an HMAC IP hash.
+
+Helmet applies content-type, frame, referrer, and content-security policies. HSTS is
+enabled only by validated production HTTPS configuration. Auth responses use
+`Cache-Control: no-store`, and JSON/form bodies are capped by
+`REQUEST_BODY_LIMIT_BYTES` (64 KiB by default). Swagger's same-origin inline assets are
+allowed deliberately by the API CSP.
+
+Every API failure has the stable shape below. `fieldErrors` appears only for DTO
+validation failures, and unexpected errors never expose stack traces, SQL/Redis/JWT
+details, provider data, or paths.
+
+```json
+{
+  "statusCode": 409,
+  "code": "PLAYLIST_REVISION_CONFLICT",
+  "message": "Playlist revision is stale.",
+  "requestId": "...",
+  "fieldErrors": []
+}
+```
+
+Redis rate limits are shared across API instances and use HMAC-derived subjects rather
+than credentials or raw identifiers. Current strict policies are registration 5/hour,
+verification resend 3/15 minutes, login 5/minute, reset request 3/15 minutes, reset
+completion 5/15 minutes, Google authentication 8/minute, Google link/unlink 5/minute,
+and refresh 20/minute. Authenticated mutations default to the configurable moderate
+class (60/minute), reads/search/discovery to 180/minute, and Socket.IO authentication to
+120/minute per source address. A Redis outage uses a process-local fallback and is logged as degraded; this
+preserves availability but temporarily weakens cross-instance precision.
+
+Audit actions come from a closed catalog. Metadata is recursively inspected: sensitive
+key families are rejected during development/test and replaced with `[REDACTED]` in
+production. PostgreSQL rejects audit-row updates and ordinary deletes. The sole
+maintenance path deletes rows older than `AUDIT_RETENTION_DAYS` (365 by default), keeps
+surviving rows unchanged, and appends a retention evidence row.
 
 ## Mobile health check
 
@@ -211,6 +259,7 @@ docs/                      Requirements, architecture, roadmap, ADRs
 - [Architecture](docs/ARCHITECTURE.md)
 - [Incremental roadmap](docs/ROADMAP.md)
 - [Architecture decisions](docs/DECISIONS.md)
+- [Music Room threat model](docs/THREAT_MODEL.md)
 
 Secrets belong only in ignored `.env` files or the deployment secret store. Commit
 `.env.example` keys and safe defaults, never real credentials or generated secrets.

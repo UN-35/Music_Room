@@ -3,6 +3,7 @@ import { APP_GUARD } from "@nestjs/core";
 
 import { AuthModule } from "./auth/auth.module";
 import { AccessTokenGuard } from "./auth/guards/access-token.guard";
+import { RateLimitPolicyGuard } from "./auth/guards/rate-limit-policy.guard";
 import { ConfigModule } from "./config/config.module";
 import { HealthModule } from "./health/health.module";
 import { DatabaseModule } from "./infrastructure/database/database.module";
@@ -26,6 +27,9 @@ import { ControlModule } from "./control/control.module";
     PlaylistsModule,
     ControlModule,
   ],
-  providers: [{ provide: APP_GUARD, useExisting: AccessTokenGuard }],
+  providers: [
+    { provide: APP_GUARD, useExisting: AccessTokenGuard },
+    { provide: APP_GUARD, useExisting: RateLimitPolicyGuard },
+  ],
 })
 export class AppModule {}

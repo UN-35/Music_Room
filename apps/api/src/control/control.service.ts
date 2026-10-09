@@ -9,6 +9,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, EntityManager, IsNull, Repository } from "typeorm";
 
 import { AuditService } from "../audit/audit.service";
+import { AUDIT_ACTIONS } from "../audit/audit-actions";
 import type { ClientMetadata } from "../common/request/client-metadata";
 import { lockUsers } from "../common/database/lock-users";
 import {
@@ -179,7 +180,7 @@ export class ControlService {
       );
       await this.audit.record({
         actorUserId: ownerUserId,
-        action: "control.grant.create",
+        action: AUDIT_ACTIONS.ControlGrantCreate,
         outcome: "success",
         client,
         metadata: {
@@ -271,7 +272,7 @@ export class ControlService {
       await manager.getRepository(DeviceControlGrantEntity).save(grant);
       await this.audit.record({
         actorUserId: ownerUserId,
-        action: "control.grant.update",
+        action: AUDIT_ACTIONS.ControlGrantUpdate,
         outcome: "success",
         client,
         metadata: { grantId: grant.id, deviceId: grant.deviceId },
@@ -312,7 +313,7 @@ export class ControlService {
       }
       await this.audit.record({
         actorUserId: ownerUserId,
-        action: "control.grant.revoke",
+        action: AUDIT_ACTIONS.ControlGrantRevoke,
         outcome: "success",
         client,
         metadata: { grantId: grant.id, deviceId: grant.deviceId },
@@ -460,7 +461,7 @@ export class ControlService {
         );
         await this.audit.record({
           actorUserId,
-          action: "control.command.submit",
+          action: AUDIT_ACTIONS.ControlCommandSubmit,
           outcome: "accepted",
           client,
           metadata: {
@@ -484,7 +485,7 @@ export class ControlService {
     } catch (error) {
       await this.audit.record({
         actorUserId,
-        action: "control.command.submit",
+        action: AUDIT_ACTIONS.ControlCommandSubmit,
         outcome: "denied",
         client,
         metadata: { deviceId, commandType: input.type },

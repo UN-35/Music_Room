@@ -26,11 +26,11 @@ import {
   ProviderConnectionEntity,
 } from "../providers/entities/provider.entity";
 import { FriendshipEntity } from "../social/entities/friendship.entity";
+import { RateLimitService } from "../auth/services/rate-limit.service";
 type AuthSocket = Socket & { userId?: string; sessionId?: string };
 @Injectable()
 @WebSocketGateway({
   namespace: "/events",
-  cors: { origin: true, credentials: false },
 })
 export class VoteEventsGateway {
   @WebSocketServer() server!: Server;
@@ -49,6 +49,7 @@ export class VoteEventsGateway {
     private readonly blocks: Repository<BlockEntity>,
     @Inject(forwardRef(() => VoteEventsService))
     private readonly events: VoteEventsService,
+    private readonly rateLimits: RateLimitService,
   ) {}
 
   afterInit(server: Server): void {
@@ -60,6 +61,11 @@ export class VoteEventsGateway {
   }
 
   private async authenticate(socket: AuthSocket): Promise<void> {
+    await this.rateLimits.consumePolicy({
+      policy: "socket",
+      scope: "socket-auth",
+      subject: socket.handshake.address || "unknown",
+    });
     const auth = socket.handshake.auth as Record<string, unknown>;
     const candidate = auth["accessToken"];
     const raw =
