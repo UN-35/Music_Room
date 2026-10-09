@@ -71,6 +71,9 @@ jobs:
       ACTION_TOKEN_PEPPER: ci-action-token-pepper-at-least-32
       FIELD_ENCRYPTION_KEY: ci-field-encryption-key-at-least-32
       CONTROL_WORKER_ENABLED: "false"
+      # Correctness/concurrency suites deliberately exceed the production
+      # moderate-write budget. Rate-limit behavior is covered by focused tests.
+      RATE_LIMIT_MODERATE_MAX: 10000
       SMTP_HOST: 127.0.0.1
       SMTP_PORT: 1025
       SMTP_FROM: no-reply@music-room.test
@@ -184,6 +187,9 @@ jobs:
       ACTION_TOKEN_PEPPER: ci-action-token-pepper-at-least-32
       FIELD_ENCRYPTION_KEY: ci-field-encryption-key-at-least-32
       CONTROL_WORKER_ENABLED: "true"
+      # Keep the collaboration load smokes focused on ordering/idempotency;
+      # distributed throttling has its own deterministic boundary tests.
+      RATE_LIMIT_MODERATE_MAX: 10000
       SMTP_HOST: 127.0.0.1
       SMTP_PORT: 1025
       SMTP_FROM: no-reply@music-room.test

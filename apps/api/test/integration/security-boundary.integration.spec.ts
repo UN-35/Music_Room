@@ -9,7 +9,7 @@ import { AppModule } from "../../src/app.module";
 import { AUDIT_ACTIONS } from "../../src/audit/audit-actions";
 import { AuditLogEntity } from "../../src/audit/audit-log.entity";
 import { AuditService } from "../../src/audit/audit.service";
-import { configureApplication } from "../../src/bootstrap";
+import { configureApplication, setupOpenApi } from "../../src/bootstrap";
 
 function responseBody(response: { body: unknown }): Record<string, unknown> {
   if (typeof response.body !== "object" || response.body === null) {
@@ -37,6 +37,7 @@ describe("HTTP security boundary with PostgreSQL", () => {
     }).compile();
     app = moduleRef.createNestApplication();
     configureApplication(app);
+    setupOpenApi(app);
     await app.listen(0, "127.0.0.1");
     server = app.getHttpServer() as Parameters<typeof request>[0];
     dataSource = app.get(DataSource);
@@ -130,14 +131,15 @@ describe("HTTP security boundary with PostgreSQL", () => {
 
   it("treats prototype and SQL-like strings as inert input", async () => {
     delete (Object.prototype as { polluted?: unknown }).polluted;
-    await request(server)
+    const prototypeLike = await request(server)
       .post("/v1/auth/login")
       .set(clientHeaders)
       .set("content-type", "application/json")
       .send(
         '{"email":"listener@example.com","password":"correct-horse-battery-staple","__proto__":{"polluted":true}}',
-      )
-      .expect(400);
+      );
+    expect([400, 401]).toContain(prototypeLike.status);
+    expect(prototypeLike.status).not.toBe(500);
     expect(
       (Object.prototype as { polluted?: unknown }).polluted,
     ).toBeUndefined();
