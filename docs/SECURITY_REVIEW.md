@@ -1,6 +1,6 @@
 # Music Room code/configuration security review
 
-Reviewed 2026-10-09 for Milestone 9 Pass B. This is an OWASP-oriented review of the
+Reviewed 2026-10-11 for Milestone 9 Pass B. This is an OWASP-oriented review of the
 implemented Music Room code, configuration, migrations, and automated evidence. It is
 not a penetration test and makes no claim about infrastructure outside this repository.
 
@@ -89,5 +89,6 @@ Status meanings:
 - No penetration test, external infrastructure review, denial-of-service capacity test,
   or mobile binary reverse-engineering assessment was performed in this pass.
 
-The final M9 status remains gated on the exact-SHA hosted PostgreSQL/Socket.IO,
-dependency-audit, Flutter Android/Web, repository, and collaboration-load jobs.
+Milestone 9 is complete. Exact-SHA GitHub Actions run 38134653405 passed the hosted
+PostgreSQL/Socket.IO suite, dependency audit, Flutter Android/Web builds, repository and
+secret checks, and collaboration-load smokes.
