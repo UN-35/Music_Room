@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_room/src/control/control_api.dart';
 import 'package:music_room/src/control/control_realtime.dart';
 import 'package:music_room/src/control/control_screen.dart';
+import 'package:music_room/src/ui/music_room_ui.dart';
 
 class _FakeControlApi implements ControlClient {
   List<Map<String, Object?>> deviceRows = <Map<String, Object?>>[];
@@ -114,8 +115,12 @@ class _FakeRealtime implements ControlRealtimeClient {
   FutureOr<void> Function(Map<String, Object?>? event)? listener;
 
   @override
-  void connect(FutureOr<void> Function(Map<String, Object?>? event) onChanged) {
+  void connect(
+    FutureOr<void> Function(Map<String, Object?>? event) onChanged, {
+    void Function(RealtimeViewState state)? onStatus,
+  }) {
     listener = onChanged;
+    onStatus?.call(RealtimeViewState.connected);
   }
 
   Future<void> emit(Map<String, Object?>? event) async {

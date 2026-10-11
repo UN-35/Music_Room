@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../auth/domain/auth_models.dart';
+import '../ui/music_room_ui.dart';
 import 'control_api.dart';
 import 'control_realtime.dart';
 
@@ -39,12 +40,18 @@ class _ControlScreenState extends State<ControlScreen> {
   int _loadGeneration = 0;
   Timer? _expiryTimer;
   _RetryCommand? _retryCommand;
+  RealtimeViewState? _realtimeState;
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
-    widget.realtime?.connect((_) => _load());
+    widget.realtime?.connect(
+      (_) => _load(),
+      onStatus: (state) {
+        if (mounted) setState(() => _realtimeState = state);
+      },
+    );
     _expiryTimer = Timer.periodic(
       const Duration(seconds: 30),
       (_) => unawaited(_load()),
@@ -119,6 +126,8 @@ class _ControlScreenState extends State<ControlScreen> {
           key: const Key('control-screen'),
           padding: const EdgeInsets.all(16),
           children: [
+            if (_realtimeState != null)
+              RealtimeStatusBanner(state: _realtimeState!),
             if (loading) const LinearProgressIndicator(),
             if (error != null)
               Card(
@@ -598,17 +607,9 @@ class _ControlScreenState extends State<ControlScreen> {
       : 'The control service is unavailable. You can retry safely.';
 
   String _failureMessage(String code) => switch (code) {
-    'unavailable' => 'The provider is unavailable.',
-    'timeout' => 'The provider timed out.',
-    'auth_expired' => 'The provider authorization expired.',
-    'rate_limited' => 'The provider is rate limited. Try again later.',
-    'device_unavailable' => 'The playback device is unavailable.',
-    'unsupported_command' => 'The provider does not support this command.',
-    'worker_lease_expired' =>
-      'The worker lease expired; the ambiguous command was not replayed.',
     'CONTROL_COMMAND_DENIED' =>
       'Control access changed. Refreshing this device and grant.',
-    _ => code,
+    _ => providerFailureMessage(code),
   };
 }
 

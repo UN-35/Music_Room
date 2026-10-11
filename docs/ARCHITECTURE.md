@@ -472,10 +472,21 @@ shared authenticated transport owns access-token retry and single-flight refresh
 coordination, while `AuthController` owns secure refresh persistence and sign-out. One
 real-time gateway merges versioned events into refetched server state.
 
-Expected navigation covers authentication, profile/privacy, friends, preferences,
-event discovery/detail/admin, playlist discovery/editor, device/grants/control, account
-sessions, and backend-address debug settings. Error, empty, loading, reconnecting,
-permission-denied, and conflict states are first-class UI states.
+The authenticated shell has four state-preserving destinations: **Home** promotes Track
+Vote, Playlists, and Control; **Community** owns profile/friends/taste; **Music** owns
+provider connections, catalog, and playback devices; **Account** owns identity,
+sessions, backend settings, and sign-out. `AuthenticatedServices` is a scoped
+composition owned by this shell. It creates feature APIs and realtime clients from one
+`AuthController`, one metadata provider, and one backend URL, then disposes every live
+client with the shell. It is deliberately not a global singleton.
+
+The first-party UI layer centralizes Material 3 theme tokens, spacing, radii, cards,
+section headings, status chips, loading/empty/error states, offline/retry banners,
+realtime reconnect/resync/access-loss status, and destructive confirmations. Remote
+features render safe messages instead of raw exceptions. Network unavailability keeps
+local navigation and auth state; only stable invalid-session outcomes invoke the shared
+auth invalidation path. Playlist revision conflicts remain explicit, refetch
+authoritative state, and say that the attempted edit was not applied.
 
 Permissions are requested just in time:
 
@@ -491,9 +502,17 @@ reported by the OS, OS version, and application version. `playback_device` repre
 a controllable music endpoint and is separately provider-sourced. Conflating these two
 would make device-specific grants incorrect.
 
-The backend base URL has an environment/build default and a debug/evaluation override.
-Changing it clears environment-bound session state, validates HTTPS outside local mode,
-and reconnects REST/WebSocket clients consistently.
+The backend base URL has an environment/build default and a runtime debug/evaluation
+override. A candidate URL must parse and pass its own health check before use. Changing
+it warns the user, clears environment-bound session state, validates HTTPS outside local
+mode, disposes all old realtime clients, and creates subsequent REST/WebSocket clients
+from the same new URL. The runtime override is not persisted by the current design.
+
+Pass A UI evidence combines deterministic widget/golden tests at 320x640, common
+Android, enlarged-text, and desktop widths with a runnable Android `integration_test`
+harness for Track Vote, playlist collaboration, Control Delegation, session
+invalidation, and backend switching. Physical Android execution and the final manual
+accessibility/golden review remain the Pass B gate.
 
 ## 12. Audit and device logs
 

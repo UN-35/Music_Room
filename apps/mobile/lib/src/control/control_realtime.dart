@@ -3,9 +3,13 @@ import 'dart:async';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../auth/data/realtime_auth_lifecycle.dart';
+import '../ui/music_room_ui.dart';
 
 abstract interface class ControlRealtimeClient {
-  void connect(FutureOr<void> Function(Map<String, Object?>? event) onChanged);
+  void connect(
+    FutureOr<void> Function(Map<String, Object?>? event) onChanged, {
+    void Function(RealtimeViewState state)? onStatus,
+  });
   void dispose();
 }
 
@@ -54,8 +58,12 @@ class ControlRealtime implements ControlRealtimeClient {
   ];
 
   @override
-  void connect(FutureOr<void> Function(Map<String, Object?>? event) onChanged) {
+  void connect(
+    FutureOr<void> Function(Map<String, Object?>? event) onChanged, {
+    void Function(RealtimeViewState state)? onStatus,
+  }) {
     dispose();
+    onStatus?.call(RealtimeViewState.connecting);
     final socket = io.io(
       '${baseUrl.scheme}://${baseUrl.authority}/events',
       io.OptionBuilder()
@@ -67,7 +75,11 @@ class ControlRealtime implements ControlRealtimeClient {
     _socket = socket;
     socket.onConnect((_) async {
       _auth.connected();
+      onStatus?.call(RealtimeViewState.syncing);
       await onChanged(null);
+      if (identical(socket, _socket)) {
+        onStatus?.call(RealtimeViewState.connected);
+      }
     });
     socket.on('reconnect_attempt', (_) {
       if (!_auth.canReconnect) {
@@ -75,15 +87,25 @@ class ControlRealtime implements ControlRealtimeClient {
         return;
       }
       socket.auth = {'accessToken': accessToken()};
+      onStatus?.call(RealtimeViewState.reconnecting);
     });
     socket.onDisconnect((_) async {
-      if (identical(socket, _socket)) await onChanged(null);
+      if (identical(socket, _socket)) {
+        onStatus?.call(RealtimeViewState.reconnecting);
+        await onChanged(null);
+      }
     });
     socket.on('auth.session_revoked', (_) async {
+      onStatus?.call(RealtimeViewState.accessLost);
       await _auth.sessionRevoked(dispose);
     });
     socket.on('connect_error', (error) async {
       final code = _authErrorCode(error);
+      onStatus?.call(
+        code == 'AUTH_SESSION_INVALID'
+            ? RealtimeViewState.accessLost
+            : RealtimeViewState.reconnecting,
+      );
       await _auth.connectionError(
         code,
         reconnect: () async {
@@ -96,14 +118,18 @@ class ControlRealtime implements ControlRealtimeClient {
       );
     });
     for (final topic in topics) {
-      socket.on(topic, (value) {
+      socket.on(topic, (value) async {
         if (value is! Map) {
-          onChanged(null);
+          await onChanged(null);
           return;
         }
         final event = Map<String, Object?>.from(value);
         if (!_deduplicator.accept(event)) return;
-        onChanged(event);
+        onStatus?.call(RealtimeViewState.syncing);
+        await onChanged(event);
+        if (identical(socket, _socket)) {
+          onStatus?.call(RealtimeViewState.connected);
+        }
       });
     }
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/authenticated_shell.dart';
 import '../../config/api_config.dart';
 import '../../control/control_api.dart';
 import '../../control/control_realtime.dart';
@@ -36,7 +37,9 @@ class AuthRoot extends ConsumerWidget {
       ),
       AuthPhase.signedOut => const WelcomeScreen(),
       AuthPhase.verificationRequired => const VerificationScreen(),
-      AuthPhase.authenticated => const AccountScreen(),
+      AuthPhase.authenticated => AuthenticatedShell(
+        key: ValueKey('${auth.baseUrl}:${auth.user?.id}'),
+      ),
     };
   }
 }
@@ -439,7 +442,15 @@ class AccountScreen extends ConsumerWidget {
               key: const Key('community-button'),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => const CommunityScreen(),
+                  builder: (_) => CommunityScreen(
+                    api: SocialApi(
+                      auth.baseUrl,
+                      PlatformClientMetadataProvider(SecureSessionStorage()),
+                      accessToken: () => auth.accessToken,
+                      refreshSession: auth.refreshForAuthenticatedRequest,
+                      invalidateSession: auth.invalidateFromTransport,
+                    ),
+                  ),
                 ),
               ),
               icon: const Icon(Icons.people_outline),
@@ -450,7 +461,15 @@ class AccountScreen extends ConsumerWidget {
               key: const Key('music-devices-button'),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => const MusicDevicesScreen(),
+                  builder: (_) => MusicDevicesScreen(
+                    api: ProviderApi(
+                      auth.baseUrl,
+                      PlatformClientMetadataProvider(SecureSessionStorage()),
+                      accessToken: () => auth.accessToken,
+                      refreshSession: auth.refreshForAuthenticatedRequest,
+                      invalidateSession: auth.invalidateFromTransport,
+                    ),
+                  ),
                 ),
               ),
               icon: const Icon(Icons.headphones_outlined),
@@ -660,7 +679,9 @@ class AccountScreen extends ConsumerWidget {
 }
 
 class BackendSettingsScreen extends ConsumerStatefulWidget {
-  const BackendSettingsScreen({super.key});
+  const BackendSettingsScreen({this.healthGateway, super.key});
+
+  final HealthGateway? healthGateway;
 
   @override
   ConsumerState<BackendSettingsScreen> createState() =>
@@ -671,6 +692,7 @@ class _BackendSettingsScreenState extends ConsumerState<BackendSettingsScreen> {
   late final TextEditingController _url;
   String _health = 'Not checked';
   bool _checking = false;
+  Uri? _checkedBaseUrl;
 
   @override
   void initState() {
@@ -690,13 +712,67 @@ class _BackendSettingsScreenState extends ConsumerState<BackendSettingsScreen> {
     setState(() => _checking = true);
     try {
       final baseUrl = ApiConfig.parseBaseUrl(_url.text);
-      final result = await HttpHealthGateway().check(baseUrl);
+      final result = await (widget.healthGateway ?? HttpHealthGateway()).check(
+        baseUrl,
+      );
       _health = '${result.service} ${result.version} is ${result.status}';
-    } on Object catch (error) {
-      _health = error.toString();
+      _checkedBaseUrl = baseUrl;
+    } on FormatException catch (error) {
+      _health = error.message.toString();
+      _checkedBaseUrl = null;
+    } on Object {
+      _health = 'That backend could not be reached. Check the URL and retry.';
+      _checkedBaseUrl = null;
     } finally {
       if (mounted) setState(() => _checking = false);
     }
+  }
+
+  Future<void> _apply() async {
+    final auth = ref.read(authControllerProvider);
+    Uri candidate;
+    try {
+      candidate = ApiConfig.parseBaseUrl(_url.text);
+    } on FormatException catch (error) {
+      setState(() => _health = error.message.toString());
+      return;
+    }
+    if (_checkedBaseUrl != candidate) {
+      setState(
+        () => _health = 'Check this backend successfully before applying it.',
+      );
+      return;
+    }
+    if (candidate == auth.baseUrl) {
+      if (mounted) Navigator.pop(context);
+      return;
+    }
+    if (auth.phase == AuthPhase.authenticated) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Change backend?'),
+          content: const SingleChildScrollView(
+            child: Text(
+              'Changing backend signs out this account and closes live collaboration connections. You will need to sign in again on the selected backend.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Change and sign out'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    await auth.changeBackendUrl(candidate.toString());
+    if (mounted) Navigator.pop(context);
   }
 
   @override
@@ -707,9 +783,16 @@ class _BackendSettingsScreenState extends ConsumerState<BackendSettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Text(
+              'Current backend',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            Text(ref.watch(authControllerProvider).baseUrl.toString()),
+            const SizedBox(height: 16),
             TextField(
               key: const Key('backend-url'),
               controller: _url,
+              onChanged: (_) => setState(() => _checkedBaseUrl = null),
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(
                 labelText: 'Backend URL',
@@ -724,16 +807,7 @@ class _BackendSettingsScreenState extends ConsumerState<BackendSettingsScreen> {
             ),
             const SizedBox(height: 8),
             OutlinedButton(
-              onPressed: () async {
-                try {
-                  await ref
-                      .read(authControllerProvider)
-                      .changeBackendUrl(_url.text);
-                  if (context.mounted) Navigator.pop(context);
-                } on FormatException catch (error) {
-                  setState(() => _health = error.message.toString());
-                }
-              },
+              onPressed: _checking ? null : _apply,
               child: const Text('Use this backend'),
             ),
             const SizedBox(height: 24),

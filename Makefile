@@ -14,6 +14,7 @@ DART ?= dart
 	mobile-format-check mobile-check vote-load vote-load-setup \
 	playlist-load playlist-load-setup \
 	control-load control-load-setup \
+	mobile-demo-setup mobile-integration \
 	repository-check check
 
 help: ## Show available commands.
@@ -96,9 +97,16 @@ mobile-test: ## Run Flutter unit and widget tests.
 	cd apps/mobile && $(FLUTTER) test
 
 mobile-format-check: ## Check Dart formatting without modifying files.
-	cd apps/mobile && $(DART) format --output=none --set-exit-if-changed lib test
+	cd apps/mobile && $(DART) format --output=none --set-exit-if-changed lib test integration_test
 
 mobile-check: mobile-format-check mobile-analyze mobile-test ## Validate the mobile application.
+
+mobile-integration: ## Run the M10 harness; pass DEVICE=<Android device id>.
+	@test -n "$(DEVICE)" || (printf '%s\n' 'DEVICE is required.' && exit 1)
+	cd apps/mobile && $(FLUTTER) test integration_test/mobile_experience_test.dart -d $(DEVICE)
+
+mobile-demo-setup: ## Prepare public-API-only evaluator accounts and DemoProvider data.
+	node scripts/setup-mobile-demo.mjs
 
 repository-check: ## Check tracked-file policy and whitespace.
 	@./scripts/check-repository.sh

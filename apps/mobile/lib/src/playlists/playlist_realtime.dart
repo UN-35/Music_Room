@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../auth/data/realtime_auth_lifecycle.dart';
+import '../ui/music_room_ui.dart';
 
 /// Playlist notifications are projections only. The callback always reloads
 /// the authoritative REST snapshot before applying the notification.
@@ -12,12 +13,14 @@ class PlaylistRealtime {
     required this.accessToken,
     this.refreshSession,
     this.invalidateSession,
+    this.onStatus,
   });
 
   final Uri baseUrl;
   final String? Function() accessToken;
   final Future<void> Function()? refreshSession;
   final Future<void> Function()? invalidateSession;
+  void Function(RealtimeViewState state)? onStatus;
   io.Socket? _socket;
   late final RealtimeAuthLifecycle _auth = RealtimeAuthLifecycle(
     refreshSession: refreshSession,
@@ -29,6 +32,7 @@ class PlaylistRealtime {
     FutureOr<void> Function(Map<String, Object?>? payload) onChanged,
   ) {
     dispose();
+    onStatus?.call(RealtimeViewState.connecting);
     final socket = io.io(
       '${baseUrl.scheme}://${baseUrl.authority}/events',
       io.OptionBuilder()
@@ -40,9 +44,11 @@ class PlaylistRealtime {
     _socket = socket;
     socket.onConnect((_) async {
       _auth.connected();
+      onStatus?.call(RealtimeViewState.syncing);
       await onChanged(null);
       if (identical(socket, _socket) && socket.connected) {
         socket.emit('join_playlist', {'playlistId': playlistId});
+        onStatus?.call(RealtimeViewState.connected);
       }
     });
     socket.on('reconnect_attempt', (_) {
@@ -51,15 +57,25 @@ class PlaylistRealtime {
         return;
       }
       socket.auth = {'accessToken': accessToken()};
+      onStatus?.call(RealtimeViewState.reconnecting);
     });
     socket.onDisconnect((_) async {
-      if (identical(socket, _socket)) await onChanged(null);
+      if (identical(socket, _socket)) {
+        onStatus?.call(RealtimeViewState.reconnecting);
+        await onChanged(null);
+      }
     });
     socket.on('auth.session_revoked', (_) async {
+      onStatus?.call(RealtimeViewState.accessLost);
       await _auth.sessionRevoked(dispose);
     });
     socket.on('connect_error', (error) async {
       final code = _authErrorCode(error);
+      onStatus?.call(
+        code == 'AUTH_SESSION_INVALID'
+            ? RealtimeViewState.accessLost
+            : RealtimeViewState.reconnecting,
+      );
       await _auth.connectionError(
         code,
         reconnect: () async {
@@ -79,11 +95,15 @@ class PlaylistRealtime {
       'playlist.item_moved',
       'playlist.deleted',
     ]) {
-      socket.on(topic, (value) {
+      socket.on(topic, (value) async {
+        onStatus?.call(RealtimeViewState.syncing);
         if (value is Map) {
-          onChanged(Map<String, Object?>.from(value));
+          await onChanged(Map<String, Object?>.from(value));
         } else {
-          onChanged(null);
+          await onChanged(null);
+        }
+        if (identical(socket, _socket)) {
+          onStatus?.call(RealtimeViewState.connected);
         }
       });
     }

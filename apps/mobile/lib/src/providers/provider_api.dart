@@ -6,8 +6,24 @@ import '../auth/data/authenticated_http_client.dart';
 import '../auth/data/client_metadata.dart';
 import '../auth/domain/auth_models.dart';
 
+abstract interface class ProviderClient {
+  Future<Map<String, Object?>> installation();
+  Future<List<Object?>> installations();
+  Future<List<Object?>> connections();
+  Future<Map<String, Object?>> connectDemo();
+  Future<void> disconnect(String connectionId);
+  Future<List<Object?>> searchTracks(String query);
+  Future<List<Object?>> syncDevices(String connectionId);
+  Future<List<Object?>> devices();
+  Future<Map<String, Object?>> command(
+    String deviceId,
+    String action, {
+    String? trackId,
+  });
+}
+
 /// Provider/catalog transport. Session rotation remains in AuthController.
-class ProviderApi {
+class ProviderApi implements ProviderClient {
   ProviderApi(
     Uri baseUrl,
     ClientMetadataProvider metadata, {
@@ -26,17 +42,22 @@ class ProviderApi {
 
   final AuthenticatedHttpClient _client;
 
+  @override
   Future<Map<String, Object?>> installation() =>
       _json('POST', '/v1/installations/me');
 
+  @override
   Future<List<Object?>> installations() => _list('GET', '/v1/installations/me');
 
+  @override
   Future<List<Object?>> connections() =>
       _list('GET', '/v1/providers/connections');
 
+  @override
   Future<Map<String, Object?>> connectDemo() =>
       _json('POST', '/v1/providers/connections', body: {'provider': 'demo'});
 
+  @override
   Future<void> disconnect(String connectionId) async {
     final response = await _client.request(
       'DELETE',
@@ -50,16 +71,20 @@ class ProviderApi {
     }
   }
 
+  @override
   Future<List<Object?>> searchTracks(String query) => _list(
     'GET',
     '/v1/catalog/tracks/search?q=${Uri.encodeQueryComponent(query)}',
   );
 
+  @override
   Future<List<Object?>> syncDevices(String connectionId) =>
       _list('POST', '/v1/providers/connections/$connectionId/devices/sync');
 
+  @override
   Future<List<Object?>> devices() => _list('GET', '/v1/playback-devices');
 
+  @override
   Future<Map<String, Object?>> command(
     String deviceId,
     String action, {

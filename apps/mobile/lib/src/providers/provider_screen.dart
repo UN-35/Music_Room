@@ -1,20 +1,20 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../auth/application/auth_providers.dart';
-import '../auth/data/client_metadata.dart';
-import '../auth/data/session_storage.dart';
+import '../auth/domain/auth_models.dart';
+import '../ui/music_room_ui.dart';
 import 'provider_api.dart';
 
-class MusicDevicesScreen extends ConsumerStatefulWidget {
-  const MusicDevicesScreen({super.key});
+class MusicDevicesScreen extends StatefulWidget {
+  const MusicDevicesScreen({required this.api, super.key});
+
+  final ProviderClient api;
 
   @override
-  ConsumerState<MusicDevicesScreen> createState() => _MusicDevicesScreenState();
+  State<MusicDevicesScreen> createState() => _MusicDevicesScreenState();
 }
 
-class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
-  late final ProviderApi api;
+class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
+  late final ProviderClient api;
   final query = TextEditingController(text: 'blue');
   List<Object?> tracks = <Object?>[];
   List<Object?> devices = <Object?>[];
@@ -27,14 +27,7 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
   @override
   void initState() {
     super.initState();
-    final auth = ref.read(authControllerProvider);
-    api = ProviderApi(
-      auth.baseUrl,
-      PlatformClientMetadataProvider(SecureSessionStorage()),
-      accessToken: () => auth.accessToken,
-      refreshSession: auth.refreshForAuthenticatedRequest,
-      invalidateSession: auth.invalidateFromTransport,
-    );
+    api = widget.api;
     _load();
   }
 
@@ -64,11 +57,12 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
             ? null
             : (devices.first as Map<String, Object?>)['id'] as String?;
         loading = false;
+        error = null;
       });
     } on Object catch (value) {
       if (mounted) {
         setState(() {
-          error = value.toString();
+          error = _message(value);
           loading = false;
         });
       }
@@ -89,7 +83,7 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
         });
       }
     } on Object catch (value) {
-      if (mounted) setState(() => error = value.toString());
+      if (mounted) setState(() => error = _message(value));
     }
   }
 
@@ -108,7 +102,7 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
         });
       }
     } on Object catch (value) {
-      if (mounted) setState(() => error = value.toString());
+      if (mounted) setState(() => error = _message(value));
     }
   }
 
@@ -117,7 +111,7 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
       final found = await api.searchTracks(query.text.trim());
       if (mounted) setState(() => tracks = found);
     } on Object catch (value) {
-      if (mounted) setState(() => error = value.toString());
+      if (mounted) setState(() => error = _message(value));
     }
   }
 
@@ -137,25 +131,34 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
         );
       }
     } on Object catch (value) {
-      if (mounted) setState(() => error = value.toString());
+      if (mounted) setState(() => error = _message(value));
     }
+  }
+
+  String _message(Object value) {
+    if (value is ApiFailure) {
+      if (value.code == 'REQUEST_FAILED') return value.message;
+      return providerFailureMessage(value.code);
+    }
+    return safeFailureMessage(value);
   }
 
   @override
   Widget build(BuildContext context) {
     if (loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return Scaffold(
+        appBar: AppBar(title: const Text('Music and devices')),
+        body: const Center(
+          child: AppLoadingState(label: 'Loading music devices…'),
+        ),
+      );
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Music and devices')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (error != null)
-            Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
+          if (error != null) AppErrorState(message: error!, onRetry: _load),
           Text(
             'This phone/app',
             style: Theme.of(context).textTheme.titleMedium,
@@ -163,7 +166,14 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
           Text('${installations.length} registered installation(s)'),
           const Divider(),
           Text('DemoProvider', style: Theme.of(context).textTheme.titleMedium),
-          Text(connection?['status'] as String? ?? 'Not connected'),
+          AppStatusChip(
+            label: connection?['status'] == 'connected'
+                ? 'Connected'
+                : 'Not connected',
+            tone: connection?['status'] == 'connected'
+                ? AppStatusTone.positive
+                : AppStatusTone.warning,
+          ),
           const SizedBox(height: 8),
           FilledButton.icon(
             onPressed: _connectAndSync,
@@ -194,6 +204,19 @@ class _MusicDevicesScreenState extends ConsumerState<MusicDevicesScreen> {
             'Playback devices',
             style: Theme.of(context).textTheme.titleMedium,
           ),
+          if (devices.isEmpty)
+            AppEmptyState(
+              icon: Icons.speaker_group_outlined,
+              title: 'No playback devices',
+              message: connection?['status'] == 'connected'
+                  ? 'Sync DemoProvider to discover evaluator-safe devices.'
+                  : 'Connect DemoProvider before syncing playback devices.',
+              action: FilledButton.icon(
+                onPressed: _connectAndSync,
+                icon: const Icon(Icons.sync),
+                label: const Text('Connect and sync'),
+              ),
+            ),
           RadioGroup<String>(
             groupValue: selectedDevice,
             onChanged: (value) => setState(() => selectedDevice = value),

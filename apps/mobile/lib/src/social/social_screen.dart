@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../auth/application/auth_providers.dart';
-import '../auth/data/client_metadata.dart';
-import '../auth/data/session_storage.dart';
+import '../auth/domain/auth_models.dart';
+import '../ui/music_room_ui.dart';
 import 'social_api.dart';
 
-class CommunityScreen extends ConsumerStatefulWidget {
-  const CommunityScreen({super.key});
+class CommunityScreen extends StatefulWidget {
+  const CommunityScreen({required this.api, super.key});
+
+  final SocialClient api;
 
   @override
-  ConsumerState<CommunityScreen> createState() => _CommunityScreenState();
+  State<CommunityScreen> createState() => _CommunityScreenState();
 }
 
-class _CommunityScreenState extends ConsumerState<CommunityScreen> {
+class _CommunityScreenState extends State<CommunityScreen> {
   Map<String, Object?>? profile;
   Map<String, Object?> preferences = <String, Object?>{};
   List<Object?> discovery = <Object?>[];
@@ -22,19 +22,12 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
   List<Object?> outgoing = <Object?>[];
   List<Object?> blocked = <Object?>[];
   String? error;
-  late SocialApi api;
+  late final SocialClient api;
 
   @override
   void initState() {
     super.initState();
-    final auth = ref.read(authControllerProvider);
-    api = SocialApi(
-      auth.baseUrl,
-      PlatformClientMetadataProvider(SecureSessionStorage()),
-      accessToken: () => auth.accessToken,
-      refreshSession: auth.refreshForAuthenticatedRequest,
-      invalidateSession: auth.invalidateFromTransport,
-    );
+    api = widget.api;
     _load();
   }
 
@@ -58,9 +51,10 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         incoming = values[4] as List<Object?>;
         outgoing = values[5] as List<Object?>;
         blocked = values[6] as List<Object?>;
+        error = null;
       });
     } on Object catch (value) {
-      if (mounted) setState(() => error = value.toString());
+      if (mounted) setState(() => error = _message(value));
     }
   }
 
@@ -191,13 +185,9 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            if (error != null)
-              Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+            if (error != null) AppErrorState(message: error!, onRetry: _load),
             if (profile == null && error == null)
-              const Center(child: CircularProgressIndicator()),
+              const AppLoadingState(label: 'Loading your community…'),
             if (publicSection != null)
               Text(
                 publicSection['displayName'] as String? ?? 'My profile',
@@ -219,7 +209,13 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                 subtitle: Text(friendSection['note'] as String? ?? ''),
               ),
             Text('Friends', style: Theme.of(context).textTheme.titleLarge),
-            if (friends.isEmpty) const Text('No accepted friends yet.'),
+            if (profile != null && friends.isEmpty)
+              const AppEmptyState(
+                icon: Icons.people_outline,
+                title: 'No accepted friends yet',
+                message:
+                    'Search for another listener to send a friend request.',
+              ),
             ...friends.map((item) => _relationshipTile(item, 'friend')),
             if (incoming.isNotEmpty)
               Text(
@@ -357,7 +353,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
       await action();
       await _load();
     } on Object catch (value) {
-      if (mounted) setState(() => error = value.toString());
+      if (mounted) setState(() => error = _message(value));
     }
   }
 
@@ -370,12 +366,20 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(public['displayName'] as String? ?? 'Profile'),
-          content: Text(public['bio'] as String? ?? ''),
+          content: SingleChildScrollView(
+            child: Text(public['bio'] as String? ?? ''),
+          ),
           actions: [
             TextButton(
               onPressed: () async {
                 Navigator.pop(context);
-                await _relationshipAction(() => api.block(id));
+                final confirmed = await confirmDestructiveAction(
+                  this.context,
+                  title: 'Block this listener?',
+                  message: 'Blocking removes friendship and shared access immediately.',
+                  confirmLabel: 'Block',
+                );
+                if (confirmed) await _relationshipAction(() => api.block(id));
               },
               child: const Text('Block'),
             ),
@@ -383,7 +387,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         ),
       );
     } on Object catch (value) {
-      if (mounted) setState(() => error = value.toString());
+      if (mounted) setState(() => error = _message(value));
     }
   }
 
@@ -392,7 +396,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
       await api.removePreference(kind, value);
       await _load();
     } on Object catch (caught) {
-      if (mounted) setState(() => error = caught.toString());
+      if (mounted) setState(() => error = _message(caught));
     }
   }
 
@@ -437,7 +441,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                           }
                           await _load();
                         } on Object catch (value) {
-                          setDialogState(() => searchError = value.toString());
+                          setDialogState(() => searchError = _message(value));
                         }
                       },
                     ),
@@ -461,7 +465,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                     searchError = null;
                   });
                 } on Object catch (value) {
-                  setDialogState(() => searchError = value.toString());
+                  setDialogState(() => searchError = _message(value));
                 }
               },
               child: const Text('Search'),
@@ -472,4 +476,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     );
     query.dispose();
   }
+
+  String _message(Object value) =>
+      value is ApiFailure ? value.message : safeFailureMessage(value);
 }
