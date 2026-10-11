@@ -156,3 +156,69 @@ the Pass A work and preserve the existing M1-M9 domain and authorization behavio
    recovery, and just-in-time location rationale/decision states.
 5. Harden backend switching and add accessibility, viewport, widget/golden, and real
    `integration_test` foundations without claiming physical-device execution.
+
+## Pass B final review
+
+Reviewed 2026-10-11 after Pass A implementation.
+
+### Information architecture and state handling
+
+- The authenticated root is now a state-preserving Home / Community / Music / Account
+  shell with one `AuthController` and one scoped service composition. The mandatory
+  Track Vote, Playlist, and Control flows are prominent on Home.
+- Shared loading, empty, safe-error, offline/retry, reconnecting, resyncing, access-lost,
+  and conflict components replace blank bodies and raw exception strings. A transient
+  network failure preserves authentication; stable session invalidation clears it.
+- Playlist conflicts explain that another listener changed the playlist, refetch the
+  authoritative revision, and offer an explicit retry. Provider failures use the
+  provider-neutral vocabulary. `worker_lease_expired` now tells the listener that the
+  command outcome could not be confirmed and asks them to refresh, without exposing
+  queue-worker or lease implementation details.
+
+### Reviewed deterministic baselines
+
+The committed goldens were generated from fixed data and reviewed rather than accepted
+as a bulk unexplained update:
+
+- `welcome_login.png`, `home.png`, `community.png`, `music_devices.png`;
+- `track_vote.png`, `playlist_editor.png`, `control_activity.png`, `sessions.png`;
+- `common_remote_states.png` for empty, error, offline, retry, and reconnect states.
+
+The baselines contain no clocks, random identifiers, network responses, or credentials.
+The fixture test data uses fixed dates and names. Functional widget assertions remain
+alongside the visual comparisons so a visually similar but behaviorally broken screen
+does not pass.
+
+### Accessibility and responsive inspection
+
+- Automated widget runs cover 320x640, 360x800 at 1.8x text, 412x915, and 1280x900.
+  Representative controls were also checked with Flutter's Android touch-target,
+  labelled-target, and contrast guidelines.
+- The reviewed goldens show scrollable phone layouts with no RenderFlex overflow or
+  clipped critical action. Forms have persistent labels; icon-only actions expose
+  tooltips; status chips and banners use text/icons as well as color; action targets use
+  Material controls sized to the platform minimum.
+- Dialog content for backend switching, grants, playlists, sessions, and location
+  rationale is scrollable, so enlarged text does not hide the confirmation actions.
+  Focus order follows visual order and text fields retain standard keyboard traversal.
+
+### Location permission review
+
+- No location API runs during startup, login, or Home; widget evidence asserts zero
+  requests before a location-constrained Track Vote action and before the rationale is
+  accepted.
+- Denied remains nonfatal, permanently denied offers system settings, disabled services
+  has distinct guidance, and granted data is obtained from the platform provider rather
+  than fabricated. Hosted emulator setup records the installed permission state; it is
+  not claimed as physical GPS evidence.
+
+### Evidence classification and open gate
+
+- `mobile_experience_test.dart`: deterministic Android UI/platform fixture harness.
+- `live_mobile_e2e_test.dart`: real-stack Android E2E using the production composition,
+  real API/database/cache/sessions/DemoProvider, and first-party realtime clients.
+- Physical-device smoke: separate manual evidence; no authorized phone was attached to
+  this environment (`flutter devices` listed only Linux and `adb devices -l` was empty).
+
+M10 remains Pass B in progress until the physical Android checklist in `DEMO_GUIDE.md`
+passes. No emulator or widget result is substituted for that evidence.

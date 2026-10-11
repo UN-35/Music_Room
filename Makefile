@@ -14,7 +14,7 @@ DART ?= dart
 	mobile-format-check mobile-check vote-load vote-load-setup \
 	playlist-load playlist-load-setup \
 	control-load control-load-setup \
-	mobile-demo-setup mobile-integration \
+	mobile-demo-setup mobile-integration mobile-live-integration \
 	repository-check check
 
 help: ## Show available commands.
@@ -101,9 +101,14 @@ mobile-format-check: ## Check Dart formatting without modifying files.
 
 mobile-check: mobile-format-check mobile-analyze mobile-test ## Validate the mobile application.
 
-mobile-integration: ## Run the M10 harness; pass DEVICE=<Android device id>.
+mobile-integration: ## Run the deterministic M10 Android UI/platform harness; pass DEVICE=<id>.
 	@test -n "$(DEVICE)" || (printf '%s\n' 'DEVICE is required.' && exit 1)
 	cd apps/mobile && $(FLUTTER) test integration_test/mobile_experience_test.dart -d $(DEVICE)
+
+mobile-live-integration: ## Run real-stack M10 Android E2E; pass DEVICE=<id> after mobile-demo-setup.
+	@test -n "$(DEVICE)" || (printf '%s\n' 'DEVICE is required.' && exit 1)
+	@test -f /tmp/music-room-mobile-demo-defines.json || (printf '%s\n' 'Run make mobile-demo-setup first.' && exit 1)
+	cd apps/mobile && $(FLUTTER) test integration_test/live_mobile_e2e_test.dart -d $(DEVICE) --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json
 
 mobile-demo-setup: ## Prepare public-API-only evaluator accounts and DemoProvider data.
 	node scripts/setup-mobile-demo.mjs

@@ -79,6 +79,7 @@ Future<void> _pump(
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     MaterialApp(
+      debugShowCheckedModeBanner: false,
       home: SessionsScreen(api: api, logoutCurrent: logout ?? () async {}),
     ),
   );
@@ -97,6 +98,10 @@ void main() {
     expect(find.text('Revoked'), findsOneWidget);
     expect(find.text('Pixel 9'), findsOneWidget);
     expect(find.textContaining('hidden-installation'), findsNothing);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/sessions.png'),
+    );
   });
 
   testWidgets('confirms and revokes another active session', (tester) async {

@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 
 const api = process.env.API_URL || "http://127.0.0.1:3000";
 const mailpit = process.env.MAILPIT_URL || "http://127.0.0.1:8025";
-const output = process.env.MOBILE_DEMO_OUTPUT || "/tmp/music-room-mobile-demo.json";
+const output =
+  process.env.MOBILE_DEMO_OUTPUT || "/tmp/music-room-mobile-demo.json";
+const defineOutput =
+  process.env.MOBILE_DEMO_DART_DEFINES ||
+  "/tmp/music-room-mobile-demo-defines.json";
+const mobileApi = process.env.MOBILE_APP_API_URL || api;
+const mobileApiB = process.env.MOBILE_APP_API_B_URL || mobileApi;
 const suffix = randomUUID().slice(0, 8);
 const password = `Music-Room-${randomUUID()}!`;
 const baseHeaders = {
@@ -17,7 +23,9 @@ const baseHeaders = {
 async function json(path, options = {}) {
   const response = await fetch(`${api}${path}`, options);
   if (!response.ok) {
-    throw new Error(`${options.method || "GET"} ${path}: HTTP ${response.status}`);
+    throw new Error(
+      `${options.method || "GET"} ${path}: HTTP ${response.status}`,
+    );
   }
   return response.status === 204 ? null : response.json();
 }
@@ -89,7 +97,9 @@ const tracks = await json("/v1/catalog/tracks/search?q=blue", {
   headers: headers(owner),
 });
 if (!devices[0]?.id || !tracks[0]?.id) {
-  throw new Error("DemoProvider did not return its deterministic device/catalog fixtures");
+  throw new Error(
+    "DemoProvider did not return its deterministic device/catalog fixtures",
+  );
 }
 
 const voteEvent = await json("/v1/vote-events", {
@@ -144,6 +154,34 @@ const result = {
 };
 const directory = output.substring(0, output.lastIndexOf("/"));
 if (directory) await mkdir(directory, { recursive: true });
-await writeFile(output, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
-console.log(`Prepared two verified evaluator accounts and DemoProvider fixtures.`);
+await writeFile(output, `${JSON.stringify(result, null, 2)}\n`, {
+  mode: 0o600,
+});
+await chmod(output, 0o600);
+const dartDefines = {
+  API_BASE_URL: mobileApi,
+  LIVE_E2E_BACKEND_B_URL: mobileApiB,
+  LIVE_E2E_OWNER_EMAIL: owner.email,
+  LIVE_E2E_OWNER_PASSWORD: password,
+  LIVE_E2E_COLLABORATOR_EMAIL: collaborator.email,
+  LIVE_E2E_COLLABORATOR_PASSWORD: password,
+  LIVE_E2E_VOTE_EVENT_ID: voteEvent.id,
+  LIVE_E2E_PLAYLIST_ID: playlist.id,
+  LIVE_E2E_DEVICE_ID: devices[0].id,
+  LIVE_E2E_GRANT_ID: grant.id,
+  LIVE_E2E_TRACK_ID: tracks[0].id,
+};
+const defineDirectory = defineOutput.substring(
+  0,
+  defineOutput.lastIndexOf("/"),
+);
+if (defineDirectory) await mkdir(defineDirectory, { recursive: true });
+await writeFile(defineOutput, `${JSON.stringify(dartDefines, null, 2)}\n`, {
+  mode: 0o600,
+});
+await chmod(defineOutput, 0o600);
+console.log(
+  `Prepared two verified evaluator accounts and DemoProvider fixtures.`,
+);
 console.log(`Credentials and resource IDs: ${output} (mode 0600)`);
+console.log(`Ephemeral Flutter defines: ${defineOutput} (mode 0600)`);

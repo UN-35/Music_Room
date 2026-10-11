@@ -51,15 +51,53 @@ no production backdoor.
    backend requires a successful health check, signs out the old environment, and
    disposes its live clients before new REST/realtime clients are composed.
 
-## Android integration harness
+## Android evidence layers
 
-The Pass A harness covers Track Vote, playlist collaboration, control, session
-invalidation, and backend switching with deterministic fixtures:
+The deterministic UI/platform harness covers navigation and integration seams with
+controlled fixtures. It is useful, but it is not real-backend evidence:
 
 ```sh
 cd apps/mobile
 flutter test integration_test/mobile_experience_test.dart -d <android-device-id>
 ```
 
-Running this harness on physical Android hardware, the physical-device walkthrough,
-and the final accessibility/golden review remain the Milestone 10 Pass B evidence gate.
+For the real-stack suite, start the backend stack first. For an emulator, keep the app
+URL at `10.0.2.2`; for a phone, use an HTTPS endpoint or an address reachable from that
+phone. The setup script creates both its human-readable output and a mode-0600 Flutter
+define file outside the repository:
+
+```sh
+node scripts/backend-port-alias.mjs &
+MOBILE_APP_API_URL=http://10.0.2.2:3000 \
+MOBILE_APP_API_B_URL=http://10.0.2.2:3001 \
+  make mobile-demo-setup
+make mobile-live-integration DEVICE=<android-device-id>
+```
+
+`live_mobile_e2e_test.dart` signs in through the UI and uses the production service
+composition, real sessions/HTTP/Socket.IO, PostgreSQL, Redis, and DemoProvider. It proves
+Track Vote persistence, playlist ordering after reload, delegated playback success,
+backend switching through Account, and server-triggered exact-session invalidation.
+The temporary define file contains credentials and must not be committed or uploaded.
+
+## Physical Android smoke
+
+After connecting and authorizing a phone, first distinguish it from emulators:
+
+```sh
+flutter devices
+adb devices -l
+```
+
+Then run the app against a backend reachable by the phone and follow the chronological
+flow above:
+
+```sh
+flutter run -d <physical-device-id> \
+  --dart-define=API_BASE_URL=https://<reachable-backend>
+```
+
+Record only device model, Android version, app version, endpoint type, and PASS/FAIL for
+install/launch, login, Home/navigation, Track Vote, Playlist, Control, Community/Music,
+Sessions, connectivity, just-in-time location permission, and sign-out. Never record the
+device serial. This manual phone result remains required before M10 can be complete.

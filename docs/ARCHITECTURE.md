@@ -508,11 +508,24 @@ it warns the user, clears environment-bound session state, validates HTTPS outsi
 mode, disposes all old realtime clients, and creates subsequent REST/WebSocket clients
 from the same new URL. The runtime override is not persisted by the current design.
 
-Pass A UI evidence combines deterministic widget/golden tests at 320x640, common
-Android, enlarged-text, and desktop widths with a runnable Android `integration_test`
-harness for Track Vote, playlist collaboration, Control Delegation, session
-invalidation, and backend switching. Physical Android execution and the final manual
-accessibility/golden review remain the Pass B gate.
+Mobile UI evidence has four deliberately separate layers:
+
+1. unit/widget tests exercise state, access loss, permission decisions, and responsive
+   layouts at 320x640, 360x800, 412x915, enlarged text, and desktop width;
+2. reviewed deterministic goldens cover Welcome/login, Home, Community, Music, Track
+   Vote, Playlist, Control, Sessions, and common remote states;
+3. `mobile_experience_test.dart` is the deterministic Android UI/platform fixture
+   harness and may use controlled repositories;
+4. `live_mobile_e2e_test.dart` launches the production application composition and
+   uses real HTTP adapters, authenticated Socket.IO clients, PostgreSQL, Redis,
+   Mailpit, and DemoProvider data created through public APIs.
+
+The hosted emulator reaches its single host API through `10.0.2.2:3000`. A raw TCP
+alias on port 3001 points to the same supported single API process so the backend-switch
+flow can prove that REST and realtime move together without introducing an unsupported
+multi-process Socket.IO topology. Ephemeral accounts are supplied from a mode-0600
+dart-define file under `/tmp` and are never uploaded as CI artifacts. Physical Android
+execution remains a separate release-quality evidence gate.
 
 ## 12. Audit and device logs
 

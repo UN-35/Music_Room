@@ -397,6 +397,6 @@ String providerFailureMessage(String? code) => switch (code) {
   'DEVICE_UNAVAILABLE' => 'This playback device is unavailable.',
   'unsupported_command' ||
   'UNSUPPORTED_COMMAND' => 'This provider does not support that command.',
-  'worker_lease_expired' => 'The worker lease expired; the ambiguous command was not replayed. Refresh before trying again.',
+  'worker_lease_expired' => "We couldn't confirm whether that playback command completed. Refresh the device before trying again.",
   _ => 'The provider could not complete the request.',
 };

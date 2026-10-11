@@ -166,6 +166,7 @@ Future<void> _pump(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      debugShowCheckedModeBanner: false,
       home: ControlScreen(
         api: api,
         currentUserId: 'owner-id',
@@ -274,6 +275,8 @@ void main() {
   testWidgets('shows queued processing success and provider failure states', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final api = _FakeControlApi()
       ..deviceRows = [_device()]
       ..commandRows = <Map<String, Object?>>[
@@ -299,8 +302,14 @@ void main() {
     expect(find.textContaining('Succeeded'), findsOneWidget);
     expect(find.textContaining('Failed'), findsOneWidget);
     expect(
-      find.textContaining('ambiguous command was not replayed'),
+      find.textContaining(
+        "couldn't confirm whether that playback command completed",
+      ),
       findsOneWidget,
+    );
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/control_activity.png'),
     );
   });
 

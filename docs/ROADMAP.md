@@ -196,12 +196,13 @@ dependency audit, secret scan, and manual OWASP-oriented review.
 
 ## Milestone 10 - Complete mobile experience
 
-**Progress:** Pass A in progress. The four-destination app shell, shared Material 3
-system, Home evaluator dashboard, consistent connected-app states, just-in-time
-location handling, provider-neutral failure copy, health-checked backend switching,
-deterministic demo setup, responsive widget/golden coverage, and Android integration
-harness are implemented. Final evidence remains open for Android integration execution,
-physical-device smoke, and the final accessibility/golden review.
+**Progress:** Pass A is complete; hosted run 38160250981 is green. Pass B is in
+progress. The deterministic Android fixture harness is retained and accurately scoped,
+and a separate real-stack Android suite now drives UI login, Track Vote, playlist,
+delegated control, backend switching, and exact-session revocation against the public
+API, PostgreSQL, Redis, DemoProvider, and authenticated realtime clients. Representative
+screen goldens and the automated accessibility/viewport review are in place. Hosted
+emulator execution and physical-device smoke remain evidence gates; M10 is not complete.
 
 **What gets built:** Cohesive navigation and visual system across all mandatory flows,
 loading/empty/offline-error/reconnect/conflict states, just-in-time permissions,

@@ -20,6 +20,34 @@ Future<AuthController> readyController({
 }
 
 void main() {
+  testWidgets('welcome and login visual baseline', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = await readyController();
+    await tester.pumpWidget(MusicRoomApp(authController: controller));
+    await tester.tap(find.byKey(const Key('login-button')));
+    await tester.pumpAndSettle();
+
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/welcome_login.png'),
+    );
+  });
+
+  testWidgets('authenticated Home visual baseline', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = await readyController();
+    await controller.login('listener@example.com', 'safe-password');
+    await tester.pumpWidget(MusicRoomApp(authController: controller));
+    await tester.pump();
+
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/home.png'),
+    );
+  });
+
   testWidgets('registration enters the verification-required state', (
     tester,
   ) async {
