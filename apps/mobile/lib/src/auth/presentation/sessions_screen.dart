@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../ui/music_room_ui.dart';
 import '../data/session_api.dart';
 
 class SessionsScreen extends StatefulWidget {
@@ -63,15 +64,19 @@ class _SessionsScreenState extends State<SessionsScreen> {
               style: Theme.of(context).textTheme.bodyLarge,
             ),
             const SizedBox(height: 16),
-            if (_loading) const Center(child: CircularProgressIndicator()),
+            if (_loading)
+              const AppLoadingState(label: 'Loading sessions and devices…'),
             if (_error != null)
-              Card(
+              AppErrorState(
                 key: const Key('sessions-error'),
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(_error!),
-                ),
+                message: _error!,
+                onRetry: _load,
+              ),
+            if (!_loading && _error == null && _sessions.isEmpty)
+              const AppEmptyState(
+                icon: Icons.devices_outlined,
+                title: 'No sessions found',
+                message: 'Pull to refresh your account sessions.',
               ),
             for (final session in _sessions) _sessionCard(context, session),
             const SizedBox(height: 12),

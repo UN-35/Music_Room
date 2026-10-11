@@ -173,10 +173,11 @@ REST/WebSocket e2e, mobile integration, and focused k6 control smoke test.
 ## Milestone 9 - Audit and security hardening
 
 **Progress:** Complete. Pass A security evidence is green in GitHub Actions run
-37966747695. Pass B session/device management, exact-session Socket.IO revocation,
+37967478737 for SHA `a23b5f4826a12eeb283660b469607b1ebb2e5cc5`. Pass B session/device
+management, exact-session Socket.IO revocation,
 PostgreSQL/Socket.IO integration, dependency audit, repository/secret checks, k6
 collaboration smokes, Android, and Web evidence are green in exact-SHA GitHub Actions
-run 38134653405.
+run 38136628882 for SHA `b255b98b7e3324b67f4cb8ca963b230b163f39df`.
 
 **What gets built:** Complete mobile-intent telemetry, immutable audit access controls,
 retention/redaction, endpoint-specific distributed limits, session/device management,
@@ -194,6 +195,13 @@ dependency audit, secret scan, and manual OWASP-oriented review.
 **Dependencies:** Milestones 3-8.
 
 ## Milestone 10 - Complete mobile experience
+
+**Progress:** Pass A in progress. The four-destination app shell, shared Material 3
+system, Home evaluator dashboard, consistent connected-app states, just-in-time
+location handling, provider-neutral failure copy, health-checked backend switching,
+deterministic demo setup, responsive widget/golden coverage, and Android integration
+harness are implemented. Final evidence remains open for Android integration execution,
+physical-device smoke, and the final accessibility/golden review.
 
 **What gets built:** Cohesive navigation and visual system across all mandatory flows,
 loading/empty/offline-error/reconnect/conflict states, just-in-time permissions,

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'auth/application/auth_controller.dart';
 import 'auth/application/auth_providers.dart';
 import 'auth/presentation/auth_screens.dart';
+import 'ui/music_room_ui.dart';
 
 class MusicRoomApp extends StatelessWidget {
   const MusicRoomApp({required this.authController, super.key});
@@ -17,18 +18,7 @@ class MusicRoomApp extends StatelessWidget {
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         title: 'Music Room',
-        theme: ThemeData(
-          brightness: Brightness.light,
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: const Color(0xFF087F8C),
-            surface: const Color(0xFFF7F8F8),
-          ),
-          inputDecorationTheme: const InputDecorationTheme(
-            border: OutlineInputBorder(),
-          ),
-          scaffoldBackgroundColor: const Color(0xFFF1F3F3),
-          useMaterial3: true,
-        ),
+        theme: MusicRoomTheme.light(),
         home: const AuthRoot(),
       ),
     );

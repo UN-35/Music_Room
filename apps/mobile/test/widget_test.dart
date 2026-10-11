@@ -45,37 +45,43 @@ void main() {
     expect(find.byKey(const Key('resend-verification')), findsOneWidget);
   });
 
-  testWidgets('verified login shows the authenticated account and logs out', (
-    tester,
-  ) async {
-    final api = FakeAuthApi();
-    final storage = MemorySessionStorage();
-    final controller = await readyController(api: api, storage: storage);
-    await tester.pumpWidget(MusicRoomApp(authController: controller));
+  testWidgets(
+    'verified login shows Home, preserves account access, and logs out',
+    (tester) async {
+      final api = FakeAuthApi();
+      final storage = MemorySessionStorage();
+      final controller = await readyController(api: api, storage: storage);
+      await tester.pumpWidget(MusicRoomApp(authController: controller));
 
-    await tester.tap(find.byKey(const Key('login-button')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('email-field')),
-      'listener@example.com',
-    );
-    await tester.enterText(
-      find.byKey(const Key('password-field')),
-      'correct-horse-battery-staple',
-    );
-    await tester.tap(find.byKey(const Key('login-submit')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('login-button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('email-field')),
+        'listener@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const Key('password-field')),
+        'correct-horse-battery-staple',
+      );
+      await tester.tap(find.byKey(const Key('login-submit')));
+      await tester.pumpAndSettle();
 
-    expect(find.text('listener@example.com'), findsOneWidget);
-    expect(storage.session?.refreshToken, testTokens.refreshToken);
-    await tester.drag(find.byType(ListView), const Offset(0, -100));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('logout-button')));
-    await tester.pumpAndSettle();
-    expect(find.text('Listen together'), findsOneWidget);
-    expect(api.logoutCount, 1);
-    expect(storage.session, isNull);
-  });
+      expect(find.byKey(const Key('home-track-vote')), findsOneWidget);
+      expect(find.byKey(const Key('home-playlists')), findsOneWidget);
+      expect(find.byKey(const Key('home-control')), findsOneWidget);
+      expect(storage.session?.refreshToken, testTokens.refreshToken);
+      await tester.tap(find.text('Account'));
+      await tester.pump();
+      expect(find.text('listener@example.com'), findsOneWidget);
+      await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('logout-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Listen together'), findsOneWidget);
+      expect(api.logoutCount, 1);
+      expect(storage.session, isNull);
+    },
+  );
 
   testWidgets('unverified login routes to resend and verification UI', (
     tester,

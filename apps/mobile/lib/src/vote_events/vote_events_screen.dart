@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../auth/domain/auth_models.dart';
 import '../providers/provider_api.dart';
 import '../social/social_api.dart';
+import '../ui/music_room_ui.dart';
 import 'location_provider.dart';
 import 'vote_events_api.dart';
 import 'vote_events_realtime.dart';
@@ -20,8 +22,8 @@ class VoteEventsScreen extends StatefulWidget {
   final String currentUserId;
   final CurrentLocationProvider? locationProvider;
   final VoteEventsRealtime? realtime;
-  final ProviderApi? providerApi;
-  final SocialApi? socialApi;
+  final ProviderClient? providerApi;
+  final SocialClient? socialApi;
   @override
   State<VoteEventsScreen> createState() => _VoteEventsScreenState();
 }
@@ -49,9 +51,65 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
   final _inviteQuery = TextEditingController();
   List<Object?> _inviteSearch = <Object?>[];
   List<Object?> _invitations = <Object?>[];
+  bool _locationRationaleShown = false;
+  LocationAccessProblem? _locationProblem;
+  RealtimeViewState? _realtimeState;
+
+  Future<Map<String, Object?>?> _locationForAction() async {
+    if (!_locationRationaleShown) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Use your location?'),
+          content: const SingleChildScrollView(
+            child: Text(
+              'This event limits participation by distance and time. Music Room uses your current location only when you create, suggest, or vote in this constrained event.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Not now'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true) {
+        setState(() {
+          _error = 'Location was not requested. You can continue using non-location features.';
+          _locationProblem = LocationAccessProblem.denied;
+        });
+        return null;
+      }
+      _locationRationaleShown = true;
+    }
+    try {
+      final location =
+          await (widget.locationProvider ?? GeolocatorLocationProvider())
+              .current();
+      if (mounted) setState(() => _locationProblem = null);
+      return location;
+    } on LocationAccessException catch (error) {
+      if (mounted) {
+        setState(() {
+          _locationProblem = error.problem;
+          _error = locationAccessMessage(error.problem);
+        });
+      }
+      return null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.realtime?.onStatus = (state) {
+      if (mounted) setState(() => _realtimeState = state);
+    };
     _loadEvents();
     _loadDevices();
   }
@@ -80,7 +138,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     try {
       _events = await widget.api.events();
     } catch (error) {
-      _error = error.toString();
+      _error = _message(error);
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -89,9 +147,8 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     try {
       Map<String, Object?>? location;
       if (_policy == 'location_and_time') {
-        final position =
-            await (widget.locationProvider ?? GeolocatorLocationProvider())
-                .current();
+        final position = await _locationForAction();
+        if (position == null) return;
         final now = DateTime.now().toUtc();
         location = {
           'centerLatitude': position['latitude'],
@@ -121,7 +178,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       await _refreshQueue();
       await _loadInvitations();
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -134,7 +191,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       _advanceId = result['advanceId'] as String? ?? _advanceId;
       if (mounted) setState(() {});
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -144,7 +201,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       _inviteSearch = await widget.socialApi!.searchUsers(_inviteQuery.text);
       if (mounted) setState(() {});
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -161,7 +218,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       _tracks = await widget.api.searchTracks(_query.text);
       if (mounted) setState(() {});
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -169,13 +226,13 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     if (_eventId == null) return;
     try {
       final location = _eventPolicy == 'location_and_time'
-          ? await (widget.locationProvider ?? GeolocatorLocationProvider())
-                .current()
+          ? await _locationForAction()
           : null;
+      if (_eventPolicy == 'location_and_time' && location == null) return;
       await widget.api.suggest(_eventId!, id, location: location);
       await _refreshQueue();
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -183,13 +240,13 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     if (_eventId == null) return;
     try {
       final location = _eventPolicy == 'location_and_time'
-          ? await (widget.locationProvider ?? GeolocatorLocationProvider())
-                .current()
+          ? await _locationForAction()
           : null;
+      if (_eventPolicy == 'location_and_time' && location == null) return;
       await widget.api.vote(_eventId!, id, location: location);
       await _refreshQueue();
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -200,7 +257,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       _advanceId = result['advanceId'] as String?;
       await _refreshQueue();
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -210,7 +267,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       await widget.api.retryPlayback(_eventId!, _advanceId!);
       await _refreshQueue();
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -220,7 +277,28 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (_error != null) Text(_error!),
+        if (_realtimeState != null)
+          RealtimeStatusBanner(state: _realtimeState!),
+        if (_error != null)
+          AppErrorState(
+            title: _locationProblem == null
+                ? 'Track Vote is unavailable'
+                : 'Location is unavailable',
+            message: _error!,
+            onRetry: _locationProblem == null ? _loadEvents : null,
+          ),
+        if (_locationProblem == LocationAccessProblem.permanentlyDenied ||
+            _locationProblem == LocationAccessProblem.servicesDisabled)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => openLocationSettings(_locationProblem!),
+              icon: const Icon(Icons.settings_outlined),
+              label: const Text('Open settings'),
+            ),
+          ),
+        if (_loading)
+          const AppLoadingState(label: 'Loading Track Vote events…'),
         TextField(
           controller: _title,
           decoration: const InputDecoration(labelText: 'Event title'),
@@ -326,6 +404,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
                   '${(user['public'] as Map?)?['displayName'] ?? user['id']}',
                 ),
                 trailing: IconButton(
+                  tooltip: 'Invite listener',
                   icon: const Icon(Icons.person_add),
                   onPressed: () async {
                     await widget.api.invite(_eventId!, '${user['id']}');
@@ -340,6 +419,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
                   '${(invitation['user'] as Map?)?['displayName'] ?? ''}',
                 ),
                 trailing: IconButton(
+                  tooltip: 'Remove invitation',
                   icon: const Icon(Icons.remove_circle_outline),
                   onPressed: () async {
                     final id = (invitation['user'] as Map?)?['id'] as String?;
@@ -393,7 +473,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       await _loadInvitations();
       widget.realtime?.connect(id, _refreshQueue);
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -401,6 +481,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     title: Text('${track['title']}'),
     subtitle: Text('${track['artists']}'),
     trailing: IconButton(
+      tooltip: 'Suggest this track',
       onPressed: () => _suggest('${track['id']}'),
       icon: const Icon(Icons.playlist_add),
     ),
@@ -436,6 +517,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
+                tooltip: 'Vote for this suggestion',
                 onPressed: () => _vote('${item['id']}'),
                 icon: const Icon(Icons.thumb_up),
               ),
@@ -455,5 +537,22 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
       );
     }
     return rows;
+  }
+
+  String _message(Object value) {
+    if (value is ApiFailure) {
+      const providerCodes = {
+        'unavailable',
+        'timeout',
+        'auth_expired',
+        'rate_limited',
+        'device_unavailable',
+        'unsupported_command',
+      };
+      return providerCodes.contains(value.code)
+          ? providerFailureMessage(value.code)
+          : value.message;
+    }
+    return safeFailureMessage(value);
   }
 }

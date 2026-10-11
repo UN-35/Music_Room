@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../auth/domain/auth_models.dart';
 import '../social/social_api.dart';
+import '../ui/music_room_ui.dart';
 import 'playlist_api.dart';
 import 'playlist_realtime.dart';
 
@@ -16,7 +17,7 @@ class PlaylistScreen extends StatefulWidget {
 
   final PlaylistApi api;
   final String currentUserId;
-  final SocialApi? socialApi;
+  final SocialClient? socialApi;
   final PlaylistRealtime? realtime;
 
   @override
@@ -34,10 +35,15 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   String? _conflict;
   bool _loading = true;
   final _search = TextEditingController();
+  RealtimeViewState? _realtimeState;
+  Future<Map<String, Object?>> Function(int revision)? _retryMutation;
 
   @override
   void initState() {
     super.initState();
+    widget.realtime?.onStatus = (state) {
+      if (mounted) setState(() => _realtimeState = state);
+    };
     _loadLists();
   }
 
@@ -65,7 +71,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = error.toString();
+          _error = _message(error);
         });
       }
     }
@@ -119,6 +125,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
         });
       }
       if (error.code == 'PLAYLIST_NOT_FOUND') {
+        if (mounted) {
+          setState(() => _realtimeState = RealtimeViewState.accessLost);
+        }
         widget.realtime?.dispose();
         await _loadLists();
       }
@@ -219,7 +228,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       await _loadLists();
       await _open(created);
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -236,14 +245,22 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       await _refreshSelected(id);
       await _loadLists();
       await _loadInvitations();
-      if (mounted) setState(() => _conflict = null);
+      if (mounted) {
+        setState(() {
+          _conflict = null;
+          _retryMutation = null;
+        });
+      }
     } on ApiFailure catch (error) {
       if (mounted) {
-        setState(
-          () => _conflict = error.code == 'PLAYLIST_REVISION_CONFLICT'
-              ? 'Playlist changed. Reloaded the latest version; retry your edit.'
-              : error.message,
-        );
+        setState(() {
+          _conflict = error.code == 'PLAYLIST_REVISION_CONFLICT'
+              ? 'Another listener changed this playlist. Your edit was not applied; the latest version is now shown.'
+              : error.message;
+          _retryMutation = error.code == 'PLAYLIST_REVISION_CONFLICT'
+              ? action
+              : null;
+        });
       }
       if (error.code == 'PLAYLIST_REVISION_CONFLICT') {
         await _refreshSelected(selected['id'] as String);
@@ -257,7 +274,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       final results = await widget.api.searchTracks(_search.text.trim());
       if (mounted) setState(() => _tracks = results);
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = _message(error));
     }
   }
 
@@ -443,7 +460,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                     searchError = null;
                   });
                 } on Object catch (error) {
-                  setDialog(() => searchError = error.toString());
+                  setDialog(() => searchError = _message(error));
                 }
               },
               child: const Text('Search'),
@@ -480,36 +497,42 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: AppLoadingState(label: 'Loading playlists…'))
           : _error != null && _selected == null
           ? Center(
-              child: FilledButton.tonalIcon(
-                onPressed: _loadLists,
-                icon: const Icon(Icons.refresh),
-                label: Text(_error!),
-              ),
+              child: AppErrorState(message: _error!, onRetry: _loadLists),
             )
-          : LayoutBuilder(
-              builder: (context, constraints) {
-                if (constraints.maxWidth < 720) {
-                  return _selected == null
-                      ? _playlistList()
-                      : _editor(items, showBack: true);
-                }
-                return Row(
-                  children: [
-                    SizedBox(width: 300, child: _playlistList()),
-                    const VerticalDivider(width: 1),
-                    Expanded(
-                      child: _selected == null
-                          ? const Center(
-                              child: Text('Select a playlist or create one.'),
-                            )
-                          : _editor(items),
-                    ),
-                  ],
-                );
-              },
+          : Column(
+              children: [
+                if (_realtimeState != null)
+                  RealtimeStatusBanner(state: _realtimeState!),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      if (constraints.maxWidth < 720) {
+                        return _selected == null
+                            ? _playlistList()
+                            : _editor(items, showBack: true);
+                      }
+                      return Row(
+                        children: [
+                          SizedBox(width: 300, child: _playlistList()),
+                          const VerticalDivider(width: 1),
+                          Expanded(
+                            child: _selected == null
+                                ? const Center(
+                                    child: Text(
+                                      'Select a playlist or create one.',
+                                    ),
+                                  )
+                                : _editor(items),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
     );
   }
@@ -616,12 +639,12 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
             ),
           ),
         if (_conflict != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              _conflict!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
+          AppErrorState(
+            title: 'Playlist updated elsewhere',
+            message: _conflict!,
+            onRetry: _retryMutation == null
+                ? null
+                : () => _mutate(_retryMutation!),
           ),
         const SizedBox(height: 12),
         if (canEdit) ...[
@@ -640,6 +663,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
               title: Text('${track['title']}'),
               subtitle: Text('${track['artists'] ?? ''}'),
               trailing: IconButton(
+                tooltip: 'Add track to playlist',
                 icon: const Icon(Icons.add),
                 onPressed: () => _mutate(
                   (revision) => widget.api.addItem(
@@ -663,6 +687,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
             trailing: Wrap(
               children: [
                 IconButton(
+                  tooltip: 'Move track earlier',
                   onPressed: !canEdit || index == 0
                       ? null
                       : () => _mutate(
@@ -676,6 +701,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                   icon: const Icon(Icons.arrow_upward),
                 ),
                 IconButton(
+                  tooltip: 'Move track later',
                   onPressed: !canEdit || index == items.length - 1
                       ? null
                       : () => _mutate(
@@ -689,6 +715,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                   icon: const Icon(Icons.arrow_downward),
                 ),
                 IconButton(
+                  tooltip: 'Remove track',
                   onPressed: canEdit
                       ? () => _mutate(
                           (r) => widget.api.removeItem(
@@ -721,6 +748,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
               title: Text(_inviteeName(invite)),
               subtitle: Text('${invite['invitedUserId']}'),
               trailing: IconButton(
+                tooltip: 'Remove invitation',
                 icon: const Icon(Icons.remove_circle_outline),
                 onPressed: () => _mutate(
                   (revision) => widget.api.removeInvitation(
@@ -745,4 +773,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
         ? displayName
         : 'Music listener';
   }
+
+  String _message(Object value) =>
+      value is ApiFailure ? value.message : safeFailureMessage(value);
 }

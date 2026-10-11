@@ -10,8 +10,11 @@ two-client reconnect convergence, and delegated-control authorization, sequencin
 lease, failure, and realtime behavior. Hosted k6 vote, playlist-conflict, and control
 smokes pass their correctness and latency thresholds. Milestone 9's audit/API hardening,
 session/device management, exact-session realtime revocation, Android, Web, and final
-security evidence are green in GitHub Actions run 38134653405. The final Android
-physical-device release smoke remains scheduled for Milestones 10/12.
+security evidence are green in GitHub Actions run 38136628882. The final Android
+physical-device release smoke remains scheduled for Milestones 10/12. Milestone 10
+Pass A is in progress with a unified four-destination mobile shell, shared design/state
+components, just-in-time location UX, a health-checked backend switcher, and a
+deterministic evaluator setup.
 
 ## Foundation stack
 
@@ -174,6 +177,8 @@ allowed only in the Android debug manifest; deployed environments must use HTTPS
 | `make migration-generate NAME=Name` | Generate a reviewed schema migration. |
 | `make openapi-generate` | Regenerate `openapi/music-room.yaml`. |
 | `make mobile-check` | Verify Dart format, analysis, and Flutter tests. |
+| `make mobile-demo-setup` | Prepare two verified evaluator accounts and DemoProvider fixtures through public APIs. |
+| `make mobile-integration DEVICE=<id>` | Run the M10 Android integration harness on a selected device. |
 | `make check` | Run every local foundation check. |
 
 Docker execution is intentionally limited to infrastructure. Flutter development runs
@@ -196,6 +201,25 @@ Spotify is intentionally disabled in the mandatory path. Current Spotify Develop
 Mode limits, Premium/playback requirements, rate limits, and policy restrictions make it
 unsuitable as a credential-free evaluator dependency. The provider boundary remains
 ready for a separately configured adapter after the official documentation is rechecked.
+
+## Mobile evaluator experience
+
+After authentication, one app shell preserves state across **Home**, **Community**,
+**Music**, and **Account**. Home makes Track Vote, Playlists, and Control prominent and
+summarizes backend, account, DemoProvider, and playback-device readiness without
+exposing infrastructure internals. All feature APIs and realtime clients are composed
+from one `AuthController`, one backend URL, and one metadata source. A backend change
+must pass a candidate health check, then signs out the old environment and disposes its
+live clients; the runtime override is intentionally not persisted across app reinstall
+or restart.
+
+Remote screens share accessible loading, empty, safe-error, offline, reconnecting,
+resyncing, access-lost, and conflict states. Transient network loss does not erase the
+session, while an authoritative invalid-session response still clears credentials
+through the single auth lifecycle. Location is never requested at startup: constrained
+Track Vote actions first show a rationale and distinguish denial, permanent denial, and
+disabled location services. See [the evaluator demo guide](docs/DEMO_GUIDE.md) for the
+credential-free local walkthrough.
 
 ## Track Vote
 
