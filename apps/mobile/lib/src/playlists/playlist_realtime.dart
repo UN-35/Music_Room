@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../auth/data/realtime_auth_lifecycle.dart';
+
 /// Playlist notifications are projections only. The callback always reloads
 /// the authoritative REST snapshot before applying the notification.
 class PlaylistRealtime {
@@ -17,7 +19,10 @@ class PlaylistRealtime {
   final Future<void> Function()? refreshSession;
   final Future<void> Function()? invalidateSession;
   io.Socket? _socket;
-  bool _refreshAttempted = false;
+  late final RealtimeAuthLifecycle _auth = RealtimeAuthLifecycle(
+    refreshSession: refreshSession,
+    invalidateSession: invalidateSession,
+  );
 
   void connect(
     String playlistId,
@@ -34,41 +39,37 @@ class PlaylistRealtime {
     );
     _socket = socket;
     socket.onConnect((_) async {
-      _refreshAttempted = false;
+      _auth.connected();
       await onChanged(null);
       if (identical(socket, _socket) && socket.connected) {
         socket.emit('join_playlist', {'playlistId': playlistId});
       }
     });
     socket.on('reconnect_attempt', (_) {
+      if (!_auth.canReconnect) {
+        dispose();
+        return;
+      }
       socket.auth = {'accessToken': accessToken()};
     });
     socket.onDisconnect((_) async {
       if (identical(socket, _socket)) await onChanged(null);
     });
+    socket.on('auth.session_revoked', (_) async {
+      await _auth.sessionRevoked(dispose);
+    });
     socket.on('connect_error', (error) async {
       final code = _authErrorCode(error);
-      if (code == 'AUTH_SESSION_INVALID') {
-        await invalidateSession?.call();
-        dispose();
-        return;
-      }
-      if (code != 'AUTH_ACCESS_EXPIRED' ||
-          _refreshAttempted ||
-          refreshSession == null) {
-        return;
-      }
-      _refreshAttempted = true;
-      try {
-        await refreshSession!();
-        if (identical(socket, _socket)) {
-          socket.auth = {'accessToken': accessToken()};
-          socket.connect();
-        }
-      } catch (_) {
-        await invalidateSession?.call();
-        dispose();
-      }
+      await _auth.connectionError(
+        code,
+        reconnect: () async {
+          if (identical(socket, _socket) && _auth.canReconnect) {
+            socket.auth = {'accessToken': accessToken()};
+            socket.connect();
+          }
+        },
+        dispose: dispose,
+      );
     });
     for (final topic in const [
       'playlist.metadata_changed',

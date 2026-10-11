@@ -2,8 +2,9 @@
 
 This document models the implemented Music Room system rather than a generic web
 application. PostgreSQL is authoritative; Redis is used only for disposable
-coordination, rate-limit counters, and Socket.IO fan-out. Mutations enter through the
-NestJS REST API, and committed outbox rows drive realtime notifications.
+coordination and rate-limit counters in the supported single-API-process topology.
+Mutations enter through the NestJS REST API, and committed outbox rows drive realtime
+notifications.
 
 ## Assets and security objectives
 
@@ -36,14 +37,14 @@ NestJS REST API, and committed outbox rows drive realtime notifications.
 
 ## Threat/control/evidence matrix
 
-| Threat and concrete attack | Existing control | Milestone 9 Pass A change | Automated evidence |
+| Threat and concrete attack | Existing control | Milestone 9 change | Automated evidence |
 |---|---|---|---|
 | Credential brute force against register/login/reset/Google endpoints | Argon2id, generic login/reset responses, Redis-backed auth counters with hashed subjects | Central endpoint policy catalog, exact `429 RATE_LIMITED`, `Retry-After`, distributed/shared-counter and reset-boundary coverage | Rate-limit service and HTTP security tests cover the exact limit, independent identities/IPs, Redis sharing, and enumeration-equivalent responses. |
 | Account enumeration through timing or different errors | Generic registration/reset public responses and common invalid-login response | Apply equivalent policy/error envelopes and redact identifiers from denial metadata | Auth enumeration regression tests compare status, code, and public message. |
 | Refresh-token theft or replay | Opaque hashed rotating refresh tokens, installation binding, family revocation on replay | Structured errors and systematic denied/failed audit actions with central secret filtering | Existing PostgreSQL refresh-race/replay tests plus security error/audit assertions. |
-| Session theft or use after revocation | Short access-token lifetime and live session lookup in HTTP guard and Socket.IO gateway | Rate-limit malformed/repeated socket authentication and retain request/session audit context | Expired/revoked JWT, malformed Authorization, revoked socket session, and malformed socket-auth tests. |
+| Session theft or use after revocation | Short access-token lifetime and live session lookup in HTTP guard and Socket.IO gateway | Privacy-safe session inventory, server-derived current/status fields, atomic remote/revoke-others operations, and exact-session committed Socket.IO invalidation | PostgreSQL session ownership/status/revocation matrix; exact-session socket, password-reset socket, refresh-replay socket, and Flutter no-reconnect/secure-clear tests. |
 | Horizontal access to profiles, events, playlists, grants, commands, or devices | Owner/friend/invite/grant checks, block precedence, exact device/provider binding, concealment where required | Uniform structured 403/404 responses without internal identifiers; audit failed mutation attempts | Existing policy matrices plus targeted horizontal-access and private-resource-concealment tests. |
-| Stale or revoked Socket.IO authorization | Session checked at handshake; membership/access revalidated before outbox delivery | Explicit socket connection/auth abuse policy and shared origin allowlist | Existing revocation/block/friendship/grant socket suites plus malformed-auth and rate-limit tests. |
+| Stale or revoked Socket.IO authorization | Session checked at handshake; membership/access revalidated before outbox delivery | Explicit socket connection/auth abuse policy, shared origin allowlist, and `auth.session_revoked` outbox delivery to the exact authenticated session ID | Existing revocation/block/friendship/grant suites plus exact-session logout/reset/replay disconnect and malformed-auth tests. |
 | Private event, playlist, or device event leakage | Aggregate-specific audience calculation and per-recipient live policy checks | Preserve lifecycle-only access-change notification semantics; ordinary state still requires live authorization | Existing unrelated-user, wrong-resource, revoked, expired, removed-friend, and either-direction block socket tests. |
 | Replay or idempotency abuse | Unique client mutation/operation IDs; vote, playlist, and control database constraints | Moderate distributed mutation limits and consistent conflict errors | Existing concurrency/idempotency integration suites plus HTTP rate-limit boundary tests. |
 | Malicious, malformed, unknown, prototype-like, or oversized JSON | DTO whitelist and `forbidNonWhitelisted` | Explicit body limits, stable validation field errors, malformed JSON handling, and generic redacted 500 | Security HTTP tests exercise malformed/oversized/unknown/prototype-style bodies, UUIDs, pagination, and SQL-like text. |
@@ -63,6 +64,9 @@ NestJS REST API, and committed outbox rows drive realtime notifications.
 - A Redis outage weakens cross-instance rate-limit precision. Pass A uses a bounded
   in-process fallback so availability is preserved; operators must treat Redis
   degradation as a security signal and restore it promptly.
+- Socket.IO delivery is process-local in the supported one-API-process deployment.
+  A Redis Socket.IO adapter is required before horizontal API replicas are supported;
+  otherwise one replica could consume an outbox invalidation owned by another replica.
 - Configured trusted proxies must strip inbound forwarding headers and append their own.
   Music Room cannot compensate for a proxy incorrectly configured to preserve attacker
   supplied forwarding chains.

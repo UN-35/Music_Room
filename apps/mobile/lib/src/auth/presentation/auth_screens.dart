@@ -19,8 +19,10 @@ import '../../vote_events/vote_events_screen.dart';
 import '../application/auth_controller.dart';
 import '../application/auth_providers.dart';
 import '../data/client_metadata.dart';
+import '../data/session_api.dart';
 import '../data/session_storage.dart';
 import '../domain/auth_models.dart';
+import 'sessions_screen.dart';
 
 class AuthRoot extends ConsumerWidget {
   const AuthRoot({super.key});
@@ -587,6 +589,31 @@ class AccountScreen extends ConsumerWidget {
               onPressed: auth.busy ? null : auth.logout,
               icon: const Icon(Icons.logout),
               label: const Text('Sign out'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('sessions-button'),
+              onPressed: () {
+                final metadata = PlatformClientMetadataProvider(
+                  SecureSessionStorage(),
+                );
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SessionsScreen(
+                      api: SessionApi(
+                        auth.baseUrl,
+                        metadata,
+                        accessToken: () => auth.accessToken,
+                        refreshSession: auth.refreshForAuthenticatedRequest,
+                        invalidateSession: auth.invalidateFromTransport,
+                      ),
+                      logoutCurrent: auth.logout,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.security_outlined),
+              label: const Text('Sessions & devices'),
             ),
             _Feedback(auth: auth),
           ],

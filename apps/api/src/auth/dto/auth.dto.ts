@@ -195,11 +195,24 @@ export class SessionDto {
 
   @ApiPropertyOptional({ format: "date-time", nullable: true })
   revokedAt!: Date | null;
+
+  @ApiProperty({
+    description: "True only for the access-token session making this request",
+  })
+  current!: boolean;
+
+  @ApiProperty({ enum: ["active", "revoked", "expired"] })
+  status!: "active" | "revoked" | "expired";
 }
 
 export class SessionListDto {
   @ApiProperty({ type: [SessionDto] })
   sessions!: SessionDto[];
+}
+
+export class RevokeOtherSessionsResultDto {
+  @ApiProperty({ example: 2 })
+  revokedCount!: number;
 }
 
 export class ApiErrorDto {

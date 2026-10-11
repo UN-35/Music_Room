@@ -26,7 +26,7 @@ The primary design rules are:
 | Backend | Current Node.js LTS, TypeScript, NestJS modular monolith | Strong validation/OpenAPI/WebSocket support and one language/runtime for the backend, jobs, tests, and tooling. Nest modules provide boundaries without network hops. |
 | HTTP runtime | NestJS default Express adapter | Lowest integration risk and widest Nest middleware compatibility; switch adapters only if load evidence shows HTTP overhead is material. |
 | Persistence | PostgreSQL with TypeORM migrations | Transactions, constraints, row/advisory locks, indexes, JSON where justified, and explicit pessimistic-lock support. |
-| Ephemeral coordination | Redis | Shared rate-limit counters and Socket.IO fan-out when multiple API processes run. Redis loss degrades live delivery/rate-limit precision, not source data. |
+| Ephemeral coordination | Redis | Shared rate-limit counters. Redis loss degrades cross-instance limit precision, not source data; Socket.IO fan-out must be added before horizontally scaling the currently supported single API process. |
 | Real time | Socket.IO over WebSocket with authenticated rooms | Reconnection, acknowledgements, room fan-out, and Flutter support. Domain writes remain REST operations. |
 | API contract | REST + JSON + OpenAPI 3/Swagger UI | Matches the subject, is easy for third-party developers to inspect, and supports generated clients and contract tests. |
 | Email | SMTP adapter; Mailpit locally | Realistic verification/reset flow without sending external email during development. Production SMTP is configuration only. |
@@ -58,7 +58,7 @@ flowchart LR
     M[Flutter Android app] -->|HTTPS REST/JSON| A[NestJS API]
     M <-->|WSS committed events| A
     A -->|transactions| P[(PostgreSQL)]
-    A -->|rate limits / fan-out| R[(Redis)]
+    A -->|shared rate limits| R[(Redis)]
     A -->|SMTP| E[Mailpit or SMTP service]
     A -->|OIDC verification| G[Google Identity]
     A -->|provider adapter| S[Demo provider or Spotify]
@@ -155,8 +155,10 @@ are a live-delivery optimization rather than a second mutation API.
 6. Clients ignore duplicate/older versions and refetch through REST after a gap or
    reconnect.
 
-This makes reconnects and dropped messages safe. Redis can fan messages between API
-instances, but a client can always reconstruct state from PostgreSQL through REST.
+This makes reconnects and dropped messages safe. The supported topology has one API
+process; adding API replicas requires a Redis Socket.IO adapter so every process sees
+each committed invalidation. A client can always reconstruct state from PostgreSQL
+through REST.
 
 ## 7. Authentication and account lifecycle
 
@@ -187,7 +189,16 @@ instances, but a client can always reconstruct state from PostgreSQL through RES
 - Refresh token: high-entropy opaque value, hashed in PostgreSQL, rotated on every use,
   grouped into a token family, and bound to a registered mobile installation.
 - Reuse of an already rotated refresh token revokes that family and creates an audit
-  alert. Users can list and revoke sessions/devices.
+  alert. Users can list only their own privacy-safe session metadata. The backend marks
+  the current session from `principal.sessionId`; Flutter never decodes the JWT.
+- A user can revoke one owned family or atomically revoke every other active family.
+  The latter deliberately relies on the current live session: it is a subtractive
+  security action, changes no login method, preserves the caller, and is audited.
+- Every revocation path writes an `auth.session_revoked` row to the existing PostgreSQL
+  outbox in the same transaction. The `/events` gateway emits a secret-free code and
+  disconnects only sockets whose authenticated `sessionId` matches the aggregate ID.
+  Flutter's Track Vote, playlist, and control clients clear credentials through the
+  shared `AuthController` and permanently stop reconnecting that socket instance.
 - Flutter stores refresh material only in OS-backed secure storage, never preferences or
   logs. Production traffic requires TLS.
 
@@ -638,9 +649,9 @@ cover request rate/latency/errors, connection count, transaction conflicts, queu
 provider latency/errors, email delivery, and database pool saturation.
 
 PostgreSQL backups and restore rehearsal are required before a production claim.
-Horizontal API replicas can use Redis Socket.IO fan-out and shared limits; the database
-concurrency strategy remains correct across replicas. Scaling is a measured follow-up,
-not a reason to introduce microservices now.
+Horizontal API replicas require Redis Socket.IO fan-out before they are supported; shared
+rate limits and the database concurrency strategy are already replica-safe. Scaling is a
+measured follow-up, not a reason to introduce microservices now.
 
 ## 18. Proposed repository structure
 

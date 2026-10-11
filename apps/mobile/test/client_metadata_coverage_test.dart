@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:music_room/src/auth/data/auth_api.dart';
 import 'package:music_room/src/auth/data/client_metadata.dart';
+import 'package:music_room/src/auth/data/session_api.dart';
 import 'package:music_room/src/auth/domain/auth_models.dart';
 import 'package:music_room/src/control/control_api.dart';
 import 'package:music_room/src/playlists/playlist_api.dart';
@@ -43,6 +44,13 @@ void main() {
           return http.Response(
             jsonEncode({'message': 'accepted'}),
             202,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/v1/auth/sessions') {
+          return http.Response(
+            jsonEncode({'sessions': <Object?>[]}),
+            200,
             headers: {'content-type': 'application/json'},
           );
         }
@@ -104,6 +112,14 @@ void main() {
         invalidateSession: invalidate,
         client: client,
       ).devices();
+      await SessionApi(
+        baseUrl,
+        metadata,
+        accessToken: accessToken,
+        refreshSession: unexpectedRefresh,
+        invalidateSession: invalidate,
+        client: client,
+      ).list();
 
       expect(paths, [
         '/v1/auth/password/request-reset',
@@ -112,6 +128,7 @@ void main() {
         '/v1/vote-events',
         '/v1/playlists/mine',
         '/v1/control/devices',
+        '/v1/auth/sessions',
       ]);
     },
   );

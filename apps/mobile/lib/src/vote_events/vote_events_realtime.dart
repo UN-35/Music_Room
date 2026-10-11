@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../auth/data/realtime_auth_lifecycle.dart';
+
 class VoteEventsRealtime {
   VoteEventsRealtime({
     required this.baseUrl,
@@ -14,7 +16,10 @@ class VoteEventsRealtime {
   final Future<void> Function()? refreshSession;
   final Future<void> Function()? invalidateSession;
   io.Socket? _socket;
-  bool _refreshAttempted = false;
+  late final RealtimeAuthLifecycle _auth = RealtimeAuthLifecycle(
+    refreshSession: refreshSession,
+    invalidateSession: invalidateSession,
+  );
 
   void connect(String eventId, FutureOr<void> Function() onChanged) {
     dispose();
@@ -28,38 +33,34 @@ class VoteEventsRealtime {
     );
     _socket = socket;
     socket.onConnect((_) async {
-      _refreshAttempted = false;
+      _auth.connected();
       await onChanged();
       if (identical(socket, _socket) && socket.connected) {
         socket.emit('join_event', {'eventId': eventId});
       }
     });
     socket.on('reconnect_attempt', (_) {
+      if (!_auth.canReconnect) {
+        dispose();
+        return;
+      }
       socket.auth = {'accessToken': accessToken()};
+    });
+    socket.on('auth.session_revoked', (_) async {
+      await _auth.sessionRevoked(dispose);
     });
     socket.on('connect_error', (error) async {
       final code = _authErrorCode(error);
-      if (code == 'AUTH_SESSION_INVALID') {
-        await invalidateSession?.call();
-        dispose();
-        return;
-      }
-      if (code != 'AUTH_ACCESS_EXPIRED' ||
-          _refreshAttempted ||
-          refreshSession == null) {
-        return;
-      }
-      _refreshAttempted = true;
-      try {
-        await refreshSession!();
-        if (identical(socket, _socket)) {
-          socket.auth = {'accessToken': accessToken()};
-          socket.connect();
-        }
-      } catch (_) {
-        await invalidateSession?.call();
-        dispose();
-      }
+      await _auth.connectionError(
+        code,
+        reconnect: () async {
+          if (identical(socket, _socket) && _auth.canReconnect) {
+            socket.auth = {'accessToken': accessToken()};
+            socket.connect();
+          }
+        },
+        dispose: dispose,
+      );
     });
     for (final topic in const [
       'vote.suggestion_added',
@@ -81,7 +82,8 @@ class VoteEventsRealtime {
   }
 
   void dispose() {
-    _socket?.dispose();
+    final socket = _socket;
     _socket = null;
+    socket?.dispose();
   }
 }

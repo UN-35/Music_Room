@@ -168,6 +168,19 @@ export class VoteEventsGateway {
   }
   async emitCommitted(row: VoteOutboxEntity): Promise<boolean> {
     if (!this.server) return false;
+    if (row.topic === "auth.session_revoked") {
+      const sockets = await this.server.fetchSockets();
+      for (const socket of sockets) {
+        const candidate = socket as unknown as AuthSocket;
+        if (candidate.sessionId !== row.aggregateId) continue;
+        candidate.emit("auth.session_revoked", {
+          code: "AUTH_SESSION_REVOKED",
+          eventId: row.id,
+        });
+        candidate.disconnect(true);
+      }
+      return true;
+    }
     if (row.topic.startsWith("control.")) {
       const sockets = await this.server.fetchSockets();
       for (const socket of sockets) {

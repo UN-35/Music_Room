@@ -68,6 +68,11 @@ export const AUDITED_MUTATION_ROUTES: readonly AuditedRoute[] = [
   },
   {
     method: "POST",
+    path: /^\/v1\/auth\/sessions\/revoke-others$/,
+    action: AUDIT_ACTIONS.AuthSessionsRevokeOthers,
+  },
+  {
+    method: "POST",
     path: /^\/v1\/auth\/google\/link$/,
     action: AUDIT_ACTIONS.AuthGoogleLink,
   },

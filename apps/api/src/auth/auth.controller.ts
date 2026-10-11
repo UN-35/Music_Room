@@ -42,6 +42,7 @@ import {
   RegistrationVerificationDto,
   ResendVerificationDto,
   ResetPasswordDto,
+  RevokeOtherSessionsResultDto,
   SessionListDto,
   UnlinkGoogleDto,
   UserIdentityDto,
@@ -233,7 +234,20 @@ export class AuthController {
   async listSessions(
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<SessionListDto> {
-    return { sessions: await this.sessions.list(principal.userId) };
+    return { sessions: await this.sessions.list(principal) };
+  }
+
+  @Post("sessions/revoke-others")
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: "Revoke every session family except the current session",
+  })
+  @ApiOkResponse({ type: RevokeOtherSessionsResultDto })
+  async revokeOtherSessions(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @ClientMetadataParameter() client: ClientMetadata,
+  ): Promise<RevokeOtherSessionsResultDto> {
+    return this.sessions.revokeOthers(principal, client);
   }
 
   @Delete("sessions/:sessionId")

@@ -119,4 +119,29 @@ void main() {
     expect(controller.phase, AuthPhase.signedOut);
     expect(storage.session, isNull);
   });
+
+  test(
+    'transport invalidation is idempotent and clears secure storage',
+    () async {
+      final storage = MemorySessionStorage();
+      final controller = AuthController(
+        FakeAuthApi(),
+        storage,
+        FakeGoogleIdentityGateway(),
+      );
+      await controller.login('listener@example.com', 'password');
+
+      await Future.wait([
+        controller.invalidateFromTransport(),
+        controller.invalidateFromTransport(),
+        controller.invalidateFromTransport(),
+      ]);
+
+      expect(controller.phase, AuthPhase.signedOut);
+      expect(controller.accessToken, isNull);
+      expect(controller.user, isNull);
+      expect(storage.session, isNull);
+      expect(storage.clearCount, 1);
+    },
+  );
 }

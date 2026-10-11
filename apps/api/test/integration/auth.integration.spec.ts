@@ -9,7 +9,7 @@ import request, {
 } from "supertest";
 
 import { AppModule } from "../../src/app.module";
-import type { AuthTokensDto } from "../../src/auth/dto/auth.dto";
+import type { AuthTokensDto, SessionDto } from "../../src/auth/dto/auth.dto";
 import { GoogleAuthIntent } from "../../src/auth/dto/auth.dto";
 import type {
   GoogleIdentityVerifier,
@@ -56,6 +56,14 @@ const clientHeaders = {
 
 function fromClient(test: HttpTest): HttpTest {
   return test.set(clientHeaders);
+}
+
+function fromInstallation(test: HttpTest, installationId: string): HttpTest {
+  return test.set({
+    ...clientHeaders,
+    "x-installation-id": installationId,
+    "x-client-device": `device-${installationId}`,
+  });
 }
 
 function responseBody<T>(response: HttpResponse): T {
@@ -134,6 +142,19 @@ describe("identity API with PostgreSQL", () => {
     };
   }
 
+  async function loginExisting(
+    account: { email: string; password: string },
+    installationId: string,
+  ): Promise<AuthTokensDto> {
+    const response = await fromInstallation(
+      request(server).post("/v1/auth/login"),
+      installationId,
+    )
+      .send({ email: account.email, password: account.password })
+      .expect(200);
+    return responseBody<AuthTokensDto>(response);
+  }
+
   it("enforces verification, single-use tokens, sessions, logout, and reset", async () => {
     const userEmail = `${randomUUID()}@example.com`;
     const oldPassword = "correct-horse-battery-staple";
@@ -191,6 +212,9 @@ describe("identity API with PostgreSQL", () => {
     await request(server)
       .get("/v1/auth/me")
       .set("authorization", `Bearer ${tokens.accessToken}`)
+      .expect(401);
+    await fromClient(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: tokens.refreshToken })
       .expect(401);
     await fromClient(request(server).post("/v1/auth/login"))
       .send({ email: userEmail, password: oldPassword })
@@ -390,6 +414,202 @@ describe("identity API with PostgreSQL", () => {
     await fromClient(request(server).post("/v1/auth/refresh"))
       .send({ refreshToken: account.tokens.refreshToken })
       .expect(401);
+  });
+
+  it("lists only privacy-safe owned sessions with deterministic current and status fields", async () => {
+    const account = await registerVerifyLogin();
+    const otherAccount = await registerVerifyLogin();
+    const revokedTokens = await loginExisting(account, "revoked-installation");
+    await loginExisting(account, "expired-installation");
+
+    const initial = await request(server)
+      .get("/v1/auth/sessions")
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(200);
+    const initialSessions = responseBody<{ sessions: SessionDto[] }>(
+      initial,
+    ).sessions;
+    const revoked = initialSessions.find(
+      (session) => session.installationId === "revoked-installation",
+    );
+    const expired = initialSessions.find(
+      (session) => session.installationId === "expired-installation",
+    );
+    if (!revoked || !expired) throw new Error("Expected session fixtures");
+
+    await request(server)
+      .delete(`/v1/auth/sessions/${revoked.id}`)
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(204);
+    await dataSource.query(
+      "UPDATE auth_sessions SET expires_at = now() - interval '1 minute' WHERE id = $1",
+      [expired.id],
+    );
+    await dataSource.query(
+      `UPDATE auth_sessions SET created_at = CASE
+        WHEN installation_id = 'expired-installation' THEN now() - interval '1 minute'
+        WHEN installation_id = 'revoked-installation' THEN now() - interval '2 minutes'
+        ELSE now() - interval '3 minutes'
+      END WHERE user_id = $1`,
+      [account.tokens.user.id],
+    );
+
+    const listed = await request(server)
+      .get("/v1/auth/sessions")
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(200);
+    const body = responseBody<{ sessions: SessionDto[] }>(listed);
+    expect(body.sessions.map(({ installationId }) => installationId)).toEqual([
+      "expired-installation",
+      "revoked-installation",
+      clientHeaders["x-installation-id"],
+    ]);
+    expect(
+      body.sessions.find(
+        ({ installationId }) =>
+          installationId === clientHeaders["x-installation-id"],
+      ),
+    ).toMatchObject({ current: true, status: "active" });
+    expect(
+      body.sessions.find(
+        ({ installationId }) => installationId === "revoked-installation",
+      ),
+    ).toMatchObject({ current: false, status: "revoked" });
+    expect(
+      body.sessions.find(
+        ({ installationId }) => installationId === "expired-installation",
+      ),
+    ).toMatchObject({ current: false, status: "expired" });
+    expect(JSON.stringify(body)).not.toMatch(
+      /accessToken|refreshToken|tokenHash|ipHash|authorization|provider/i,
+    );
+
+    const otherList = await request(server)
+      .get("/v1/auth/sessions")
+      .set("authorization", `Bearer ${otherAccount.tokens.accessToken}`)
+      .expect(200);
+    const otherSessions = responseBody<{ sessions: SessionDto[] }>(
+      otherList,
+    ).sessions;
+    expect(otherSessions).toHaveLength(1);
+    await request(server)
+      .delete(`/v1/auth/sessions/${otherSessions[0]!.id}`)
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(409);
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${otherAccount.tokens.accessToken}`)
+      .expect(200);
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${revokedTokens.accessToken}`)
+      .expect(401);
+  });
+
+  it("revokes one owned session idempotently without revoking the current session", async () => {
+    const account = await registerVerifyLogin();
+    const remote = await loginExisting(account, "remote-installation");
+    const sessions = responseBody<{ sessions: SessionDto[] }>(
+      await request(server)
+        .get("/v1/auth/sessions")
+        .set("authorization", `Bearer ${account.tokens.accessToken}`)
+        .expect(200),
+    ).sessions;
+    const remoteSession = sessions.find(
+      ({ installationId }) => installationId === "remote-installation",
+    );
+    if (!remoteSession) throw new Error("Remote session missing");
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await request(server)
+        .delete(`/v1/auth/sessions/${remoteSession.id}`)
+        .set(clientHeaders)
+        .set("authorization", `Bearer ${account.tokens.accessToken}`)
+        .expect(204);
+    }
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${remote.accessToken}`)
+      .expect(401);
+    await fromInstallation(
+      request(server).post("/v1/auth/refresh"),
+      "remote-installation",
+    )
+      .send({ refreshToken: remote.refreshToken })
+      .expect(401);
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(200);
+  });
+
+  it("atomically revokes every other active family while the current refresh survives", async () => {
+    const account = await registerVerifyLogin();
+    const active = await Promise.all(
+      ["phone", "tablet", "browser"].map((installation) =>
+        loginExisting(account, installation).then((tokens) => ({
+          installation,
+          tokens,
+        })),
+      ),
+    );
+    const alreadyRevoked = await loginExisting(account, "old-device");
+    const sessions = responseBody<{ sessions: SessionDto[] }>(
+      await request(server)
+        .get("/v1/auth/sessions")
+        .set("authorization", `Bearer ${account.tokens.accessToken}`)
+        .expect(200),
+    ).sessions;
+    const oldSession = sessions.find(
+      ({ installationId }) => installationId === "old-device",
+    );
+    if (!oldSession) throw new Error("Old session missing");
+    await request(server)
+      .delete(`/v1/auth/sessions/${oldSession.id}`)
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(204);
+
+    const result = await request(server)
+      .post("/v1/auth/sessions/revoke-others")
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(200);
+    expect(responseBody<{ revokedCount: number }>(result).revokedCount).toBe(3);
+    await request(server)
+      .post("/v1/auth/sessions/revoke-others")
+      .set(clientHeaders)
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(200)
+      .expect({ revokedCount: 0 });
+
+    for (const remote of active) {
+      await request(server)
+        .get("/v1/auth/me")
+        .set("authorization", `Bearer ${remote.tokens.accessToken}`)
+        .expect(401);
+      await fromInstallation(
+        request(server).post("/v1/auth/refresh"),
+        remote.installation,
+      )
+        .send({ refreshToken: remote.tokens.refreshToken })
+        .expect(401);
+    }
+    await fromInstallation(
+      request(server).post("/v1/auth/refresh"),
+      "old-device",
+    )
+      .send({ refreshToken: alreadyRevoked.refreshToken })
+      .expect(401);
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${account.tokens.accessToken}`)
+      .expect(200);
+    await fromClient(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: account.tokens.refreshToken })
+      .expect(200);
   });
 
   it("invalidates older verification tokens and rejects expired action tokens", async () => {
