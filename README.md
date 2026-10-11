@@ -12,9 +12,9 @@ smokes pass their correctness and latency thresholds. Milestone 9's audit/API ha
 session/device management, exact-session realtime revocation, Android, Web, and final
 security evidence are green in GitHub Actions run 38136628882. The final Android
 physical-device release smoke remains scheduled for Milestones 10/12. Milestone 10
-Pass A is in progress with a unified four-destination mobile shell, shared design/state
-components, just-in-time location UX, a health-checked backend switcher, and a
-deterministic evaluator setup.
+Pass A is complete (hosted run 38160250981); Pass B adds a distinct real-stack Android
+emulator suite and reviewed screen goldens. M10 remains open until the documented
+physical-device smoke is executed on an authorized Android phone.
 
 ## Foundation stack
 
@@ -178,7 +178,8 @@ allowed only in the Android debug manifest; deployed environments must use HTTPS
 | `make openapi-generate` | Regenerate `openapi/music-room.yaml`. |
 | `make mobile-check` | Verify Dart format, analysis, and Flutter tests. |
 | `make mobile-demo-setup` | Prepare two verified evaluator accounts and DemoProvider fixtures through public APIs. |
-| `make mobile-integration DEVICE=<id>` | Run the M10 Android integration harness on a selected device. |
+| `make mobile-integration DEVICE=<id>` | Run the deterministic M10 Android UI/platform fixture harness. |
+| `make mobile-live-integration DEVICE=<id>` | Run real-stack Android E2E after `make mobile-demo-setup`. |
 | `make check` | Run every local foundation check. |
 
 Docker execution is intentionally limited to infrastructure. Flutter development runs
@@ -220,6 +221,15 @@ through the single auth lifecycle. Location is never requested at startup: const
 Track Vote actions first show a rationale and distinguish denial, permanent denial, and
 disabled location services. See [the evaluator demo guide](docs/DEMO_GUIDE.md) for the
 credential-free local walkthrough.
+
+Mobile evidence is intentionally split. Unit/widget tests verify state and interaction
+boundaries; deterministic goldens cover Welcome/login, Home, Community, Music, Track
+Vote, Playlist, Control, Sessions, and common remote states; the fixture Android
+`integration_test` validates platform navigation with controlled clients; and
+`live_mobile_e2e_test.dart` launches the production composition against NestJS,
+PostgreSQL, Redis, Mailpit, DemoProvider, real sessions, and real Socket.IO. Hosted CI
+runs the two Android suites separately from ordinary Flutter Android/Web validation.
+Neither emulator suite is represented as physical-phone evidence.
 
 ## Track Vote
 

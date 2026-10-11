@@ -183,8 +183,11 @@ Future<AuthController> _authenticatedController({
   return controller;
 }
 
-Widget _app(Widget child) =>
-    MaterialApp(theme: MusicRoomTheme.light(), home: child);
+Widget _app(Widget child) => MaterialApp(
+  debugShowCheckedModeBanner: false,
+  theme: MusicRoomTheme.light(),
+  home: child,
+);
 
 void main() {
   test('location problems have distinct, nonfatal guidance', () {
@@ -262,12 +265,18 @@ void main() {
   });
 
   testWidgets('community renders a useful empty state', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(_app(CommunityScreen(api: _Social())));
     await tester.pumpAndSettle();
 
     expect(find.text('Demo Listener'), findsOneWidget);
     expect(find.text('No accepted friends yet'), findsOneWidget);
     expect(find.text('Add artist preference'), findsOneWidget);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/community.png'),
+    );
   });
 
   testWidgets(
@@ -285,12 +294,32 @@ void main() {
   testWidgets('music explains disconnected provider and empty devices', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(_app(MusicDevicesScreen(api: _Provider())));
     await tester.pumpAndSettle();
 
     expect(find.text('Not connected'), findsOneWidget);
     expect(find.text('No playback devices'), findsOneWidget);
     expect(find.textContaining('Connect DemoProvider'), findsOneWidget);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/music_devices.png'),
+    );
+  });
+
+  testWidgets('Track Vote empty-state visual baseline', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _app(VoteEventsScreen(api: _voteApi(), currentUserId: 'listener')),
+    );
+    await tester.pumpAndSettle();
+
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/track_vote.png'),
+    );
   });
 
   testWidgets('music does not expose raw provider exceptions', (tester) async {
@@ -425,6 +454,11 @@ void main() {
       expect(find.byKey(const Key('home-track-vote')), findsOneWidget);
       expect(find.text('Home'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      if (viewport.$1 != 'wide web') {
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+      }
     });
   }
 }

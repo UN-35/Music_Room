@@ -65,6 +65,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        debugShowCheckedModeBanner: false,
         home: PlaylistScreen(api: api, currentUserId: 'owner-id'),
       ),
     );
@@ -78,6 +79,10 @@ void main() {
     expect(find.text('All playlists'), findsOneWidget);
     expect(find.text('Signal Bloom'), findsOneWidget);
     expect(find.byTooltip('Edit playlist'), findsOneWidget);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/playlist_editor.png'),
+    );
     await tester.tap(find.text('All playlists'));
     await tester.pumpAndSettle();
     expect(find.text('My playlists'), findsOneWidget);
