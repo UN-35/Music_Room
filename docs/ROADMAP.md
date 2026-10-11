@@ -172,11 +172,11 @@ REST/WebSocket e2e, mobile integration, and focused k6 control smoke test.
 
 ## Milestone 9 - Audit and security hardening
 
-**Progress:** Pass A complete; Pass B implemented with the final hosted gate in
-progress. Hosted Pass A security, PostgreSQL, Socket.IO, Android, Web, and load evidence
-is green in GitHub Actions run 37966747695. Session/device management and exact-session
-revocation UX are implemented, but Milestone 9 is not complete until the Pass B exact-SHA
-hosted evidence passes.
+**Progress:** Complete. Pass A security evidence is green in GitHub Actions run
+37966747695. Pass B session/device management, exact-session Socket.IO revocation,
+PostgreSQL/Socket.IO integration, dependency audit, repository/secret checks, k6
+collaboration smokes, Android, and Web evidence are green in exact-SHA GitHub Actions
+run 38134653405.
 
 **What gets built:** Complete mobile-intent telemetry, immutable audit access controls,
 retention/redaction, endpoint-specific distributed limits, session/device management,
