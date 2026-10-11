@@ -14,6 +14,7 @@ export const AUDIT_ACTIONS = {
   AuthPasswordResetRequest: "auth.password_reset_request",
   AuthPasswordResetComplete: "auth.password_reset_complete",
   AuthSessionRevoke: "auth.session_revoke",
+  AuthSessionsRevokeOthers: "auth.sessions_revoke_others",
   ProfileUpdate: "profile.update",
   ProfileSearch: "profile.search",
   FriendRequest: "friend.request",

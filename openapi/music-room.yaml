@@ -299,6 +299,21 @@ paths:
         - bearer: []
       summary: List the current user's session families
       tags: *a1
+  /v1/auth/sessions/revoke-others:
+    post:
+      operationId: AuthController_revokeOtherSessions_v1
+      parameters: []
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokeOtherSessionsResultDto"
+      security:
+        - bearer: []
+      summary: Revoke every session family except the current session
+      tags: *a1
   /v1/auth/sessions/{sessionId}:
     delete:
       operationId: AuthController_revokeSession_v1
@@ -1843,6 +1858,15 @@ components:
           type: object
           format: date-time
           nullable: true
+        current:
+          type: boolean
+          description: True only for the access-token session making this request
+        status:
+          type: string
+          enum:
+            - active
+            - revoked
+            - expired
       required:
         - id
         - installationId
@@ -1852,6 +1876,8 @@ components:
         - createdAt
         - lastUsedAt
         - expiresAt
+        - current
+        - status
     SessionListDto:
       type: object
       properties:
@@ -1861,6 +1887,14 @@ components:
             $ref: "#/components/schemas/SessionDto"
       required:
         - sessions
+    RevokeOtherSessionsResultDto:
+      type: object
+      properties:
+        revokedCount:
+          type: number
+          example: 2
+      required:
+        - revokedCount
     LinkGoogleDto:
       type: object
       properties:

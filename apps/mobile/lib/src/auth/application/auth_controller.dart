@@ -25,6 +25,7 @@ class AuthController extends ChangeNotifier {
   String? _accessToken;
   String? _registrationProof;
   Future<AuthTokens>? _refreshing;
+  Future<void>? _invalidating;
 
   Uri get baseUrl => _api.baseUrl;
   String? get accessToken => _accessToken;
@@ -55,7 +56,18 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  Future<void> invalidateFromTransport() async {
+  Future<void> invalidateFromTransport() {
+    final existing = _invalidating;
+    if (existing != null) return existing;
+    final future = _invalidateFromTransportOnce();
+    _invalidating = future;
+    future.whenComplete(() {
+      if (identical(_invalidating, future)) _invalidating = null;
+    });
+    return future;
+  }
+
+  Future<void> _invalidateFromTransportOnce() async {
     await _clearSessionSafely();
     _accessToken = null;
     user = null;

@@ -172,13 +172,11 @@ REST/WebSocket e2e, mobile integration, and focused k6 control smoke test.
 
 ## Milestone 9 - Audit and security hardening
 
-**Progress:** Pass A in progress. The backend now has a Music Room-specific threat
-model, exact-origin HTTP/Socket.IO CORS, deliberate Helmet/proxy/body policies,
-request-correlated structured errors, shared Redis abuse classes, a typed audit action
-catalog, recursive secret redaction, PostgreSQL audit immutability, configured retention,
-and cross-feature Flutter metadata evidence. Pass A remains open until the full hosted
-PostgreSQL/Socket.IO/Android/Web validation is green. Session/device-management UI is
-explicitly reserved for Pass B.
+**Progress:** Pass A complete; Pass B implemented with the final hosted gate in
+progress. Hosted Pass A security, PostgreSQL, Socket.IO, Android, Web, and load evidence
+is green in GitHub Actions run 37966747695. Session/device management and exact-session
+revocation UX are implemented, but Milestone 9 is not complete until the Pass B exact-SHA
+hosted evidence passes.
 
 **What gets built:** Complete mobile-intent telemetry, immutable audit access controls,
 retention/redaction, endpoint-specific distributed limits, session/device management,

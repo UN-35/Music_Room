@@ -8,6 +8,7 @@ import { AppModule } from "../../src/app.module";
 import { configureApplication } from "../../src/bootstrap";
 import { DemoProvider } from "../../src/providers/demo.provider";
 import { ProvidersService } from "../../src/providers/providers.service";
+import { OutboxDispatcher } from "../../src/vote-events/outbox-dispatcher.service";
 import {
   EMAIL_SENDER,
   type EmailMessage,
@@ -33,12 +34,21 @@ function withHeaders(test: HttpTest): HttpTest {
   return test.set(clientHeaders);
 }
 
+function withInstallation(test: HttpTest, installationId: string): HttpTest {
+  return test.set({
+    ...clientHeaders,
+    "x-installation-id": installationId,
+    "x-client-device": `socket-${installationId}`,
+  });
+}
+
 describe("Realtime Socket.IO integration", () => {
   let app: INestApplication;
   let server: Parameters<typeof request>[0];
   let mail: Mail;
   let trackId: string;
   let baseUrl: string;
+  let outbox: OutboxDispatcher;
 
   beforeAll(async () => {
     mail = new Mail();
@@ -60,16 +70,24 @@ describe("Realtime Socket.IO integration", () => {
       (await app.get(ProvidersService).resolveCanonical("demo", providerTrack))
         .id,
     );
+    outbox = app.get(OutboxDispatcher);
   });
 
   afterAll(async () => app.close());
 
-  async function user(): Promise<{ id: string; accessToken: string }> {
+  async function user(): Promise<{
+    id: string;
+    email: string;
+    password: string;
+    accessToken: string;
+    refreshToken: string;
+  }> {
     const email = `${randomUUID()}@example.com`;
+    const password = "correct-horse-battery-staple";
     const registration = await withHeaders(
       request(server).post("/v1/auth/register"),
     )
-      .send({ email, password: "correct-horse-battery-staple" })
+      .send({ email, password })
       .expect(202);
     const token = mail.messages
       .at(-1)
@@ -84,13 +102,36 @@ describe("Realtime Socket.IO integration", () => {
       })
       .expect(200);
     const login = await withHeaders(request(server).post("/v1/auth/login"))
-      .send({ email, password: "correct-horse-battery-staple" })
+      .send({ email, password })
       .expect(200);
     const body = JSON.parse(login.text) as {
       user: { id: string };
       accessToken: string;
+      refreshToken: string;
     };
-    return { id: body.user.id, accessToken: body.accessToken };
+    return {
+      id: body.user.id,
+      email,
+      password,
+      accessToken: body.accessToken,
+      refreshToken: body.refreshToken,
+    };
+  }
+
+  async function login(
+    account: { email: string; password: string },
+    installationId: string,
+  ): Promise<{ accessToken: string; refreshToken: string }> {
+    const response = await withInstallation(
+      request(server).post("/v1/auth/login"),
+      installationId,
+    )
+      .send({ email: account.email, password: account.password })
+      .expect(200);
+    return JSON.parse(response.text) as {
+      accessToken: string;
+      refreshToken: string;
+    };
   }
 
   function connect(accessToken: string): Socket {
@@ -99,6 +140,11 @@ describe("Realtime Socket.IO integration", () => {
       auth: { accessToken },
       reconnection: false,
     });
+  }
+
+  async function flushOutbox(): Promise<void> {
+    await outbox.nudge();
+    await outbox.nudge();
   }
 
   it("connects an authenticated user and emits committed suggestions", async () => {
@@ -366,19 +412,195 @@ describe("Realtime Socket.IO integration", () => {
     reconnected.disconnect();
   });
 
-  it("rejects a revoked session at socket connection", async () => {
+  it("logout disconnects the live session and rejects its next socket connection", async () => {
     const host = await user();
+    const socket = connect(host.accessToken);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", () => resolve());
+      socket.once("connect_error", reject);
+    });
+    const revokedEvent = new Promise<void>((resolve) =>
+      socket.once("auth.session_revoked", () => resolve()),
+    );
+    const disconnected = new Promise<void>((resolve) =>
+      socket.once("disconnect", () => resolve()),
+    );
     await withHeaders(request(server).post("/v1/auth/logout"))
       .set("authorization", `Bearer ${host.accessToken}`)
       .send({})
       .expect(204);
-    const socket = connect(host.accessToken);
-    await new Promise<void>((resolve) => {
-      socket.once("connect_error", () => resolve());
-      socket.once("disconnect", () => resolve());
-      setTimeout(resolve, 1000);
-    });
+    await flushOutbox();
+    await revokedEvent;
+    await disconnected;
     expect(socket.connected).toBe(false);
+
+    const reconnect = connect(host.accessToken);
+    await new Promise<void>((resolve) => {
+      reconnect.once("connect_error", () => resolve());
+    });
+    expect(reconnect.connected).toBe(false);
+    socket.disconnect();
+    reconnect.disconnect();
+  });
+
+  it("disconnects exactly one revoked session while another session remains live", async () => {
+    const account = await user();
+    const remote = await login(account, "remote-socket-session");
+    const event = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${account.accessToken}`)
+      .send({ title: "Exact session revocation" })
+      .expect(201);
+    const eventId = (JSON.parse(event.text) as { id: string }).id;
+    const currentSocket = connect(account.accessToken);
+    const remoteSocket = connect(remote.accessToken);
+    await Promise.all(
+      [currentSocket, remoteSocket].map(
+        (socket) =>
+          new Promise<void>((resolve, reject) => {
+            socket.once("connect", () => {
+              socket.emit(
+                "join_event",
+                { eventId },
+                (result: { joined: boolean }) =>
+                  result.joined ? resolve() : reject(new Error("join denied")),
+              );
+            });
+            socket.once("connect_error", reject);
+          }),
+      ),
+    );
+    const sessions = JSON.parse(
+      (
+        await request(server)
+          .get("/v1/auth/sessions")
+          .set("authorization", `Bearer ${account.accessToken}`)
+          .expect(200)
+      ).text,
+    ) as { sessions: Array<{ id: string; installationId: string }> };
+    const remoteSession = sessions.sessions.find(
+      ({ installationId }) => installationId === "remote-socket-session",
+    );
+    if (!remoteSession) throw new Error("Remote socket session missing");
+
+    const revokedEvent = new Promise<Record<string, unknown>>((resolve) =>
+      remoteSocket.once("auth.session_revoked", resolve),
+    );
+    const disconnected = new Promise<void>((resolve) =>
+      remoteSocket.once("disconnect", () => resolve()),
+    );
+    await withHeaders(
+      request(server).delete(`/v1/auth/sessions/${remoteSession.id}`),
+    )
+      .set("authorization", `Bearer ${account.accessToken}`)
+      .expect(204);
+    await flushOutbox();
+    const payload = await revokedEvent;
+    expect(payload).toMatchObject({ code: "AUTH_SESSION_REVOKED" });
+    expect(JSON.stringify(payload)).not.toMatch(/token|authorization|secret/i);
+    await disconnected;
+    expect(currentSocket.connected).toBe(true);
+
+    const survivorNotification = new Promise<void>((resolve) =>
+      currentSocket.once("vote.suggestion_added", () => resolve()),
+    );
+    await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${account.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    await survivorNotification;
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${remote.accessToken}`)
+      .expect(401);
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${account.accessToken}`)
+      .expect(200);
+    currentSocket.disconnect();
+    remoteSocket.disconnect();
+  });
+
+  it("password reset revokes REST, refresh, and realtime sessions before a new login", async () => {
+    const account = await user();
+    const socket = connect(account.accessToken);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", () => resolve());
+      socket.once("connect_error", reject);
+    });
+    await withHeaders(request(server).post("/v1/auth/password/request-reset"))
+      .send({ email: account.email })
+      .expect(202);
+    const resetToken = mail.messages
+      .at(-1)
+      ?.text.match(/[0-9a-f-]{36}\.[A-Za-z0-9_-]{40,}/i)?.[0];
+    if (!resetToken) throw new Error("Reset token missing");
+    const revokedEvent = new Promise<void>((resolve) =>
+      socket.once("auth.session_revoked", () => resolve()),
+    );
+    const disconnected = new Promise<void>((resolve) =>
+      socket.once("disconnect", () => resolve()),
+    );
+    const newPassword = "new-correct-horse-battery-staple";
+    await withHeaders(request(server).post("/v1/auth/password/reset"))
+      .send({ token: resetToken, newPassword })
+      .expect(200);
+    await flushOutbox();
+    await revokedEvent;
+    await disconnected;
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${account.accessToken}`)
+      .expect(401);
+    await withHeaders(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: account.refreshToken })
+      .expect(401);
+    const next = await withHeaders(request(server).post("/v1/auth/login"))
+      .send({ email: account.email, password: newPassword })
+      .expect(200);
+    const nextToken = (JSON.parse(next.text) as { accessToken: string })
+      .accessToken;
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${nextToken}`)
+      .expect(200);
+    socket.disconnect();
+  });
+
+  it("refresh replay revokes the family and disconnects its authenticated socket", async () => {
+    const account = await user();
+    const socket = connect(account.accessToken);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", () => resolve());
+      socket.once("connect_error", reject);
+    });
+    const rotated = await withHeaders(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: account.refreshToken })
+      .expect(200);
+    const rotatedTokens = JSON.parse(rotated.text) as {
+      accessToken: string;
+      refreshToken: string;
+    };
+    const revokedEvent = new Promise<void>((resolve) =>
+      socket.once("auth.session_revoked", () => resolve()),
+    );
+    const disconnected = new Promise<void>((resolve) =>
+      socket.once("disconnect", () => resolve()),
+    );
+    await withHeaders(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: account.refreshToken })
+      .expect(401);
+    await flushOutbox();
+    await revokedEvent;
+    await disconnected;
+    await request(server)
+      .get("/v1/auth/me")
+      .set("authorization", `Bearer ${rotatedTokens.accessToken}`)
+      .expect(401);
+    await withHeaders(request(server).post("/v1/auth/refresh"))
+      .send({ refreshToken: rotatedTokens.refreshToken })
+      .expect(401);
     socket.disconnect();
   });
 

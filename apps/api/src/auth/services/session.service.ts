@@ -17,6 +17,7 @@ import {
 } from "../auth.constants";
 import type {
   AuthTokensDto,
+  RevokeOtherSessionsResultDto,
   SessionDto,
   UserIdentityDto,
 } from "../dto/auth.dto";
@@ -29,6 +30,7 @@ import type { AuthPrincipal } from "../guards/auth-principal";
 import { AccessTokenService } from "./access-token.service";
 import { OpaqueTokenService } from "./opaque-token.service";
 import { RateLimitService } from "./rate-limit.service";
+import { VoteOutboxEntity } from "../../vote-events/entities/vote-event.entity";
 
 interface CreatedSession {
   session: AuthSessionEntity;
@@ -92,6 +94,25 @@ export class SessionService {
     if (!tokenId) throw this.invalidSession();
 
     const result = await this.dataSource.transaction(async (manager) => {
+      const tokenCandidate = await manager
+        .getRepository(RefreshTokenEntity)
+        .findOneBy({ id: tokenId });
+      if (
+        !tokenCandidate ||
+        !this.opaqueTokens.matchesRefresh(rawToken, tokenCandidate.tokenHash)
+      ) {
+        return { kind: "invalid" } as const;
+      }
+
+      const session = await manager
+        .getRepository(AuthSessionEntity)
+        .createQueryBuilder("session")
+        .setLock("pessimistic_write")
+        .where("session.id = :sessionId", {
+          sessionId: tokenCandidate.sessionId,
+        })
+        .getOne();
+      if (!session) return { kind: "invalid" } as const;
       const token = await manager
         .getRepository(RefreshTokenEntity)
         .createQueryBuilder("token")
@@ -104,14 +125,6 @@ export class SessionService {
       ) {
         return { kind: "invalid" } as const;
       }
-
-      const session = await manager
-        .getRepository(AuthSessionEntity)
-        .createQueryBuilder("session")
-        .setLock("pessimistic_write")
-        .where("session.id = :sessionId", { sessionId: token.sessionId })
-        .getOne();
-      if (!session) return { kind: "invalid" } as const;
 
       if (session.installationId !== client.installationId) {
         await this.revokeSessionRecord(
@@ -241,6 +254,24 @@ export class SessionService {
     if (!tokenId) return;
 
     await this.dataSource.transaction(async (manager) => {
+      const tokenCandidate = await manager
+        .getRepository(RefreshTokenEntity)
+        .findOneBy({ id: tokenId });
+      if (
+        !tokenCandidate ||
+        !this.opaqueTokens.matchesRefresh(rawToken, tokenCandidate.tokenHash)
+      ) {
+        return;
+      }
+      const session = await manager
+        .getRepository(AuthSessionEntity)
+        .createQueryBuilder("session")
+        .setLock("pessimistic_write")
+        .where("session.id = :sessionId", {
+          sessionId: tokenCandidate.sessionId,
+        })
+        .getOne();
+      if (!session) return;
       const token = await manager
         .getRepository(RefreshTokenEntity)
         .createQueryBuilder("token")
@@ -253,13 +284,6 @@ export class SessionService {
       ) {
         return;
       }
-      const session = await manager
-        .getRepository(AuthSessionEntity)
-        .createQueryBuilder("session")
-        .setLock("pessimistic_write")
-        .where("session.id = :sessionId", { sessionId: token.sessionId })
-        .getOne();
-      if (!session) return;
       if (token.status === RefreshTokenStatus.Rotated) {
         await this.revokeSessionRecord(manager, session, "refresh_replay");
         await this.audit.record({
@@ -287,11 +311,50 @@ export class SessionService {
     });
   }
 
-  async list(userId: string): Promise<SessionDto[]> {
-    return this.sessions.find({
-      where: { userId },
-      order: { createdAt: "DESC" },
+  async list(principal: AuthPrincipal): Promise<SessionDto[]> {
+    const sessions = await this.sessions.find({
+      where: { userId: principal.userId },
+      order: { createdAt: "DESC", id: "ASC" },
       take: 50,
+    });
+    const now = new Date();
+    return sessions.map((session) =>
+      this.toSessionDto(session, principal.sessionId, now),
+    );
+  }
+
+  async revokeOthers(
+    principal: AuthPrincipal,
+    client: ClientMetadata,
+  ): Promise<RevokeOtherSessionsResultDto> {
+    return this.dataSource.transaction(async (manager) => {
+      const sessions = await manager
+        .getRepository(AuthSessionEntity)
+        .createQueryBuilder("session")
+        .setLock("pessimistic_write")
+        .where("session.user_id = :userId", { userId: principal.userId })
+        .andWhere("session.id != :currentSessionId", {
+          currentSessionId: principal.sessionId,
+        })
+        .andWhere("session.revoked_at IS NULL")
+        .orderBy("session.created_at", "ASC")
+        .addOrderBy("session.id", "ASC")
+        .getMany();
+      for (const session of sessions) {
+        await this.revokeSessionRecord(manager, session, "user_revoked_others");
+      }
+      await this.audit.record({
+        actorUserId: principal.userId,
+        action: AUDIT_ACTIONS.AuthSessionsRevokeOthers,
+        outcome: "success",
+        client,
+        manager,
+        metadata: {
+          currentSessionId: principal.sessionId,
+          revokedCount: sessions.length,
+        },
+      });
+      return { revokedCount: sessions.length };
     });
   }
 
@@ -334,25 +397,20 @@ export class SessionService {
     manager: EntityManager,
     userId: string,
     reason: string,
-  ): Promise<void> {
-    const now = new Date();
-    await manager
+  ): Promise<number> {
+    const sessions = await manager
       .getRepository(AuthSessionEntity)
-      .createQueryBuilder()
-      .update()
-      .set({ revokedAt: now, revokedReason: reason })
-      .where("user_id = :userId AND revoked_at IS NULL", { userId })
-      .execute();
-    await manager
-      .getRepository(RefreshTokenEntity)
-      .createQueryBuilder()
-      .update()
-      .set({ status: RefreshTokenStatus.Revoked })
-      .where(
-        `session_id IN (SELECT id FROM auth_sessions WHERE user_id = :userId) AND status = :active`,
-        { userId, active: RefreshTokenStatus.Active },
-      )
-      .execute();
+      .createQueryBuilder("session")
+      .setLock("pessimistic_write")
+      .where("session.user_id = :userId", { userId })
+      .andWhere("session.revoked_at IS NULL")
+      .orderBy("session.created_at", "ASC")
+      .addOrderBy("session.id", "ASC")
+      .getMany();
+    for (const session of sessions) {
+      await this.revokeSessionRecord(manager, session, reason);
+    }
+    return sessions.length;
   }
 
   async describeUser(
@@ -433,7 +491,8 @@ export class SessionService {
     manager: EntityManager,
     session: AuthSessionEntity,
     reason: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    if (session.revokedAt) return false;
     session.revokedAt = new Date();
     session.revokedReason = reason;
     await manager.getRepository(AuthSessionEntity).save(session);
@@ -447,6 +506,39 @@ export class SessionService {
         active: RefreshTokenStatus.Active,
       })
       .execute();
+    await manager.getRepository(VoteOutboxEntity).save(
+      manager.getRepository(VoteOutboxEntity).create({
+        topic: "auth.session_revoked",
+        aggregateId: session.id,
+        payload: { code: "AUTH_SESSION_REVOKED" },
+        publishedAt: null,
+      }),
+    );
+    return true;
+  }
+
+  private toSessionDto(
+    session: AuthSessionEntity,
+    currentSessionId: string,
+    now: Date,
+  ): SessionDto {
+    return {
+      id: session.id,
+      installationId: session.installationId,
+      platform: session.platform,
+      device: session.device,
+      appVersion: session.appVersion,
+      createdAt: session.createdAt,
+      lastUsedAt: session.lastUsedAt,
+      expiresAt: session.expiresAt,
+      revokedAt: session.revokedAt,
+      current: session.id === currentSessionId,
+      status: session.revokedAt
+        ? "revoked"
+        : session.expiresAt <= now
+          ? "expired"
+          : "active",
+    };
   }
 
   private invalidSession(): UnauthorizedException {

@@ -8,9 +8,10 @@ Music Control Delegation.
 integration suites now prove the Track Vote race/policy matrix, playlist revision and
 two-client reconnect convergence, and delegated-control authorization, sequencing,
 lease, failure, and realtime behavior. Hosted k6 vote, playlist-conflict, and control
-smokes pass their correctness and latency thresholds. Milestone 9 Pass A security and
-audit hardening is in progress; session/device-management UI remains Pass B. The final
-Android physical-device release smoke remains scheduled for Milestones 10/12.
+smokes pass their correctness and latency thresholds. Milestone 9 Pass A is complete
+with green hosted evidence from run 37966747695; Pass B session/device management and
+the final revocation gate are in progress. The final Android physical-device release
+smoke remains scheduled for Milestones 10/12.
 
 ## Foundation stack
 
@@ -72,6 +73,16 @@ session and makes all previous reset tokens unusable. Refresh tokens are opaque,
 on every use, stored only as hashes in PostgreSQL, and persisted on Android only through
 `flutter_secure_storage`; access tokens remain memory-only. Reuse of a rotated refresh
 token revokes its complete session family.
+
+Each login creates one PostgreSQL session family with user-facing device metadata. From
+**Account → Sessions & devices**, a user can distinguish the current device, inspect
+active/revoked/expired sessions, revoke one remote session, or sign out everywhere else
+while keeping the current session. Revocation atomically disables that family's active
+refresh token; every REST request validates the live session, so existing access tokens
+also stop immediately. The same committed outbox event targets the exact Socket.IO
+session, sends only `AUTH_SESSION_REVOKED`, disconnects it, and causes Flutter to clear
+secure credentials without refreshing or reconnecting again. Password reset and refresh
+replay use this same revocation primitive.
 
 Google sign-in is enabled only when the mobile build receives
 `--dart-define=GOOGLE_SERVER_CLIENT_ID=...` and the backend has matching
@@ -260,6 +271,7 @@ docs/                      Requirements, architecture, roadmap, ADRs
 - [Incremental roadmap](docs/ROADMAP.md)
 - [Architecture decisions](docs/DECISIONS.md)
 - [Music Room threat model](docs/THREAT_MODEL.md)
+- [Code/configuration security review](docs/SECURITY_REVIEW.md)
 
 Secrets belong only in ignored `.env` files or the deployment secret store. Commit
 `.env.example` keys and safe defaults, never real credentials or generated secrets.

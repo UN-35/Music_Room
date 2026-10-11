@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../auth/data/realtime_auth_lifecycle.dart';
+
 abstract interface class ControlRealtimeClient {
   void connect(FutureOr<void> Function(Map<String, Object?>? event) onChanged);
   void dispose();
@@ -34,7 +36,10 @@ class ControlRealtime implements ControlRealtimeClient {
   final Future<void> Function()? invalidateSession;
   final ControlEventDeduplicator _deduplicator = ControlEventDeduplicator();
   io.Socket? _socket;
-  bool _refreshAttempted = false;
+  late final RealtimeAuthLifecycle _auth = RealtimeAuthLifecycle(
+    refreshSession: refreshSession,
+    invalidateSession: invalidateSession,
+  );
 
   static const topics = <String>[
     'control.grant_created',
@@ -61,38 +66,34 @@ class ControlRealtime implements ControlRealtimeClient {
     );
     _socket = socket;
     socket.onConnect((_) async {
-      _refreshAttempted = false;
+      _auth.connected();
       await onChanged(null);
     });
     socket.on('reconnect_attempt', (_) {
+      if (!_auth.canReconnect) {
+        dispose();
+        return;
+      }
       socket.auth = {'accessToken': accessToken()};
     });
     socket.onDisconnect((_) async {
       if (identical(socket, _socket)) await onChanged(null);
     });
+    socket.on('auth.session_revoked', (_) async {
+      await _auth.sessionRevoked(dispose);
+    });
     socket.on('connect_error', (error) async {
       final code = _authErrorCode(error);
-      if (code == 'AUTH_SESSION_INVALID') {
-        await invalidateSession?.call();
-        dispose();
-        return;
-      }
-      if (code != 'AUTH_ACCESS_EXPIRED' ||
-          _refreshAttempted ||
-          refreshSession == null) {
-        return;
-      }
-      _refreshAttempted = true;
-      try {
-        await refreshSession!();
-        if (identical(socket, _socket)) {
-          socket.auth = {'accessToken': accessToken()};
-          socket.connect();
-        }
-      } on Object {
-        await invalidateSession?.call();
-        dispose();
-      }
+      await _auth.connectionError(
+        code,
+        reconnect: () async {
+          if (identical(socket, _socket) && _auth.canReconnect) {
+            socket.auth = {'accessToken': accessToken()};
+            socket.connect();
+          }
+        },
+        dispose: dispose,
+      );
     });
     for (final topic in topics) {
       socket.on(topic, (value) {

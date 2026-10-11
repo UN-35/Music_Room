@@ -286,4 +286,47 @@ void main() {
       expect(invalidateCount, 1);
     },
   );
+
+  for (final code in const [
+    'REFRESH_TOKEN_REUSED',
+    'INVALID_SESSION',
+    'INVALID_REFRESH_TOKEN',
+  ]) {
+    test('$code clears auth once without recursive refresh', () async {
+      var refreshCount = 0;
+      var invalidationCount = 0;
+      var requestCount = 0;
+      final transport = AuthenticatedHttpClient(
+        Uri.parse('http://localhost:3000'),
+        () => 'revoked-access',
+        TestMetadata(),
+        refreshSession: () async {
+          refreshCount++;
+          throw ApiFailure(
+            code: code,
+            message: 'The session is invalid.',
+            statusCode: 401,
+          );
+        },
+        invalidateSession: () async => invalidationCount++,
+        client: MockClient((request) async {
+          requestCount++;
+          return http.Response(
+            '{"code":"INVALID_ACCESS_TOKEN","message":"Authentication is required."}',
+            401,
+          );
+        }),
+      );
+
+      await expectLater(
+        transport.request('GET', '/v1/auth/sessions'),
+        throwsA(
+          isA<ApiFailure>().having((failure) => failure.code, 'code', code),
+        ),
+      );
+      expect(requestCount, 1);
+      expect(refreshCount, 1);
+      expect(invalidationCount, 1);
+    });
+  }
 }
