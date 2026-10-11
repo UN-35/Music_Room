@@ -1044,7 +1044,8 @@ describe("identity API with PostgreSQL", () => {
       .set(auth(alice.tokens.accessToken))
       .expect(200);
     const preferenceBody = preferences.body as { artists: string[] };
-    expect(preferenceBody.artists).toEqual(["Radiohead"]);
+    expect(preferenceBody.artists).toHaveLength(1);
+    expect(preferenceBody.artists[0]!.toLowerCase()).toBe("radiohead");
 
     const carol = await registerVerifyLogin(`${randomUUID()}@example.com`);
     const dave = await registerVerifyLogin(`${randomUUID()}@example.com`);

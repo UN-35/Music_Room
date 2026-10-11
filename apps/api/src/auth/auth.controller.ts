@@ -238,6 +238,7 @@ export class AuthController {
   }
 
   @Post("sessions/revoke-others")
+  @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @ApiOperation({
     summary: "Revoke every session family except the current session",
