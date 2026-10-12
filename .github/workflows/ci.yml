@@ -278,6 +278,7 @@ jobs:
   android-live-integration:
     name: Android live integration
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17.11-alpine3.24
@@ -387,6 +388,9 @@ jobs:
           profile: pixel_6
           target: google_apis
           disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
+            -no-boot-anim -no-metrics
           script: |
             set -o pipefail
             cd apps/mobile
