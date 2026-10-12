@@ -400,7 +400,9 @@ jobs:
             adb shell dumpsys package com.musicroom.app | grep -A 8 runtime\ permissions > /tmp/music-room-location-permissions.log || true
       - name: Capture emulator diagnostics after failure
         if: failure()
-        run: adb logcat -d > /tmp/music-room-emulator.log 2>&1 || true
+        run: |
+          adb devices -l > /tmp/music-room-emulator.log 2>&1 || true
+          timeout 30s adb logcat -d >> /tmp/music-room-emulator.log 2>&1 || true
       - name: Store Android integration diagnostics
         if: always()
         uses: actions/upload-artifact@v4
