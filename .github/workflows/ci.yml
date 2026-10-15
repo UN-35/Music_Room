@@ -387,11 +387,15 @@ jobs:
           arch: x86_64
           profile: pixel_6
           target: google_apis
-          disk-size: 4096M
+          disk-size: 2048M
           disable-animations: true
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -no-metrics
+          pre-emulator-launch-script: |
+            avd_config="$ANDROID_AVD_HOME/test.avd/config.ini"
+            sed -i '/^disk\.dataPartition\.size=/d' "$avd_config"
+            printf '%s\n' 'disk.dataPartition.size=2048M' >> "$avd_config"
           script: |
             set -o pipefail
             cd apps/mobile
