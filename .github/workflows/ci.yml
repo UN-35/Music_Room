@@ -380,6 +380,10 @@ jobs:
           test "$ready" = true
       - name: Prepare evaluator accounts through public APIs
         run: node scripts/setup-mobile-demo.mjs
+      - name: Free unused hosted toolchains for the Android AVD
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          df -h /
       - name: Run fixture and real-stack Android suites
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -387,14 +391,10 @@ jobs:
           arch: x86_64
           profile: pixel_6
           target: google_apis
-          disk-size: 2048M
           disable-animations: true
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -no-metrics
-          pre-emulator-launch-script: |
-            sed -i '/^disk\.dataPartition\.size=/d' "$ANDROID_AVD_HOME/test.avd/config.ini"
-            printf '%s\n' 'disk.dataPartition.size=2048M' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
           script: |
             set -o pipefail
             cd apps/mobile
