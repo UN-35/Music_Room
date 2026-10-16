@@ -393,9 +393,8 @@ jobs:
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -no-metrics
           pre-emulator-launch-script: |
-            avd_config="$ANDROID_AVD_HOME/test.avd/config.ini"
-            sed -i '/^disk\.dataPartition\.size=/d' "$avd_config"
-            printf '%s\n' 'disk.dataPartition.size=2048M' >> "$avd_config"
+            sed -i '/^disk\.dataPartition\.size=/d' "$ANDROID_AVD_HOME/test.avd/config.ini"
+            printf '%s\n' 'disk.dataPartition.size=2048M' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
           script: |
             set -o pipefail
             cd apps/mobile
