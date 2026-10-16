@@ -215,7 +215,9 @@ void main() {
       // destroys the old authenticated service/socket composition and signs out.
       await _tapVisible(tester, find.text('Account').last);
       await _tapVisible(tester, find.text('Backend settings'));
-      await tester.enterText(find.byKey(const Key('backend-url')), _backendB);
+      final backendUrlField = find.byKey(const Key('backend-url'));
+      await _pumpUntil(tester, backendUrlField);
+      await tester.enterText(backendUrlField, _backendB);
       await _tapVisible(tester, find.text('Check connection'));
       await _pumpUntil(tester, find.textContaining('music-room-api'));
       await _tapVisible(tester, find.text('Use this backend'));
