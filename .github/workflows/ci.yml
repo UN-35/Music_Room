@@ -392,15 +392,14 @@ jobs:
           profile: pixel_6
           target: google_apis
           disable-animations: true
+          working-directory: apps/mobile
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -no-metrics
           script: |
-            set -o pipefail
-            cd apps/mobile
-            flutter test integration_test/mobile_experience_test.dart -d emulator-5554 2>&1 | tee /tmp/music-room-fixture-android.log
+            bash -o pipefail -c 'flutter test integration_test/mobile_experience_test.dart -d emulator-5554 2>&1 | tee /tmp/music-room-fixture-android.log'
             adb shell pm revoke com.musicroom.app android.permission.ACCESS_FINE_LOCATION || true
-            flutter test integration_test/live_mobile_e2e_test.dart -d emulator-5554 --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json 2>&1 | tee /tmp/music-room-live-android.log
+            bash -o pipefail -c 'flutter test integration_test/live_mobile_e2e_test.dart -d emulator-5554 --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json 2>&1 | tee /tmp/music-room-live-android.log'
             adb shell dumpsys package com.musicroom.app | grep -A 8 runtime\ permissions > /tmp/music-room-location-permissions.log || true
       - name: Capture emulator diagnostics after failure
         if: failure()
