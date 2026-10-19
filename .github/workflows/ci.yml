@@ -384,6 +384,13 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
           df -h /
+      - name: Prebuild the Android integration application
+        working-directory: apps/mobile
+        run: >-
+          flutter build apk --debug
+          --target integration_test/ci_android_test.dart
+          --target-platform android-x64
+          --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json
       - name: Run fixture and real-stack Android suites
         uses: reactivecircus/android-emulator-runner@v2
         with:
