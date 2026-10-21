@@ -391,6 +391,13 @@ jobs:
           --target integration_test/ci_android_test.dart
           --target-platform android-x64
           --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json
+      - name: Place the generated AVD on hosted temporary storage
+        run: |
+          sudo install -d -o "$USER" /mnt/music-room-android-avd
+          mkdir -p "$HOME/.android"
+          test ! -e "$HOME/.android/avd"
+          ln -s /mnt/music-room-android-avd "$HOME/.android/avd"
+          df -h / /mnt
       - name: Run fixture and real-stack Android suites
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -402,7 +409,7 @@ jobs:
           working-directory: apps/mobile
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
-            -no-boot-anim -no-metrics -partition-size 2048
+            -no-boot-anim -no-metrics
           script: |
             bash -o pipefail -c 'flutter test integration_test/ci_android_test.dart -d emulator-5554 --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json 2>&1 | tee /tmp/music-room-live-android.log'
             adb shell dumpsys package com.musicroom.app | grep -A 8 runtime\ permissions > /tmp/music-room-location-permissions.log || true
