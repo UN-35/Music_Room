@@ -402,7 +402,7 @@ jobs:
           working-directory: apps/mobile
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
-            -no-boot-anim -no-metrics
+            -no-boot-anim -no-metrics -partition-size 2048
           script: |
             bash -o pipefail -c 'flutter test integration_test/ci_android_test.dart -d emulator-5554 --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json 2>&1 | tee /tmp/music-room-live-android.log'
             adb shell dumpsys package com.musicroom.app | grep -A 8 runtime\ permissions > /tmp/music-room-location-permissions.log || true
