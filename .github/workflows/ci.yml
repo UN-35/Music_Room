@@ -391,13 +391,6 @@ jobs:
           --target integration_test/ci_android_test.dart
           --target-platform android-x64
           --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json
-      - name: Place the generated AVD on hosted temporary storage
-        run: |
-          sudo install -d -o "$USER" /mnt/music-room-android-avd
-          mkdir -p "$HOME/.android"
-          test ! -e "$HOME/.android/avd"
-          ln -s /mnt/music-room-android-avd "$HOME/.android/avd"
-          df -h / /mnt
       - name: Run fixture and real-stack Android suites
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -405,6 +398,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           target: google_apis
+          disk-size: 2048M
           disable-animations: true
           working-directory: apps/mobile
           emulator-options: >-
