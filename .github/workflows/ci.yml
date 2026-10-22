@@ -391,6 +391,11 @@ jobs:
           --target integration_test/ci_android_test.dart
           --target-platform android-x64
           --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json
+      - name: Release redundant Android build storage before emulator boot
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/local/lib/android/sdk/cmake
+          rm -rf "$HOME/.gradle/caches" "$HOME/.npm/_cacache"
+          df -h /
       - name: Run fixture and real-stack Android suites
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -405,7 +410,7 @@ jobs:
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -no-metrics
           script: |
-            bash -o pipefail -c 'flutter test integration_test/ci_android_test.dart -d emulator-5554 --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json 2>&1 | tee /tmp/music-room-live-android.log'
+            bash -o pipefail -c 'flutter drive --driver=test_driver/integration_test.dart --target=integration_test/ci_android_test.dart --use-application-binary=build/app/outputs/flutter-apk/app-debug.apk --no-pub -d emulator-5554 --timeout=720 --screenshot=/tmp/music-room-android-screenshots 2>&1 | tee /tmp/music-room-live-android.log'
             adb shell dumpsys package com.musicroom.app | grep -A 8 runtime\ permissions > /tmp/music-room-location-permissions.log || true
       - name: Capture emulator diagnostics after failure
         if: failure()
@@ -425,3 +430,4 @@ jobs:
             /tmp/music-room-live-android.log
             /tmp/music-room-location-permissions.log
             /tmp/music-room-emulator.log
+            /tmp/music-room-android-screenshots/
