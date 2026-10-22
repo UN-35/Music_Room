@@ -394,10 +394,10 @@ jobs:
       - name: Run fixture and real-stack Android suites
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 31
           arch: x86_64
-          profile: pixel_6
-          target: google_apis
+          profile: pixel_2
+          target: default
           disk-size: 2048M
           disable-animations: true
           working-directory: apps/mobile
