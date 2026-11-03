@@ -2,6 +2,7 @@ import { forwardRef, Inject, Injectable } from "@nestjs/common";
 import {
   ConnectedSocket,
   MessageBody,
+  type OnGatewayConnection,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
@@ -32,7 +33,7 @@ type AuthSocket = Socket & { userId?: string; sessionId?: string };
 @WebSocketGateway({
   namespace: "/events",
 })
-export class VoteEventsGateway {
+export class VoteEventsGateway implements OnGatewayConnection {
   @WebSocketServer() server!: Server;
   constructor(
     private readonly dataSource: DataSource,
@@ -58,6 +59,15 @@ export class VoteEventsGateway {
         .then(() => next())
         .catch((error: Error) => next(error));
     });
+  }
+
+  /**
+   * Personal rooms let user- and session-scoped events reach exactly their audience
+   * instead of scanning every connected socket.
+   */
+  async handleConnection(socket: AuthSocket): Promise<void> {
+    if (!socket.userId || !socket.sessionId) return;
+    await socket.join([userRoom(socket.userId), sessionRoom(socket.sessionId)]);
   }
 
   private async authenticate(socket: AuthSocket): Promise<void> {
@@ -169,7 +179,9 @@ export class VoteEventsGateway {
   async emitCommitted(row: VoteOutboxEntity): Promise<boolean> {
     if (!this.server) return false;
     if (row.topic === "auth.session_revoked") {
-      const sockets = await this.server.fetchSockets();
+      const sockets = await this.server
+        .in(sessionRoom(row.aggregateId))
+        .fetchSockets();
       for (const socket of sockets) {
         const candidate = socket as unknown as AuthSocket;
         if (candidate.sessionId !== row.aggregateId) continue;
@@ -182,42 +194,122 @@ export class VoteEventsGateway {
       return true;
     }
     if (row.topic.startsWith("control.")) {
-      const sockets = await this.server.fetchSockets();
-      for (const socket of sockets) {
-        const candidate = socket as unknown as AuthSocket;
-        if (
-          !candidate.userId ||
-          !candidate.sessionId ||
-          !(await this.isSessionValid(candidate.userId, candidate.sessionId))
-        ) {
-          candidate.disconnect(true);
-          continue;
-        }
-        if (await this.authorizeControlEvent(candidate.userId, row)) {
-          candidate.emit(row.topic, { ...row.payload, eventId: row.id });
-        }
-      }
+      // Only the device owner and users holding a grant on the device can ever be
+      // authorized, so only their sockets are considered and revalidated.
+      const audience = await this.controlAudience(row);
+      if (audience.length === 0) return true;
+      const sockets = await this.server
+        .in(audience.map(userRoom))
+        .fetchSockets();
+      await this.deliver(
+        sockets as unknown as AuthSocket[],
+        row,
+        (userId) => this.authorizeControlEvent(userId, row),
+        false,
+      );
       return true;
     }
-    const room = this.roomFor(row);
-    const sockets = await this.server.in(room).fetchSockets();
-    for (const socket of sockets) {
-      const candidate = socket as unknown as AuthSocket;
-      if (
-        !candidate.userId ||
-        !candidate.sessionId ||
-        !(await this.isCurrentViewer(
-          candidate.userId,
-          candidate.sessionId,
-          row,
-        ))
-      ) {
+    const sockets = await this.server.in(this.roomFor(row)).fetchSockets();
+    await this.deliver(
+      sockets as unknown as AuthSocket[],
+      row,
+      (userId) => this.isCurrentViewer(userId, row),
+      true,
+    );
+    return true;
+  }
+
+  /**
+   * Revalidates every recipient before delivery: invalid sessions are disconnected,
+   * and authorization is evaluated once per user for this event. Sessions are checked
+   * in one query rather than one per socket.
+   */
+  private async deliver(
+    sockets: AuthSocket[],
+    row: VoteOutboxEntity,
+    authorize: (userId: string) => Promise<boolean>,
+    disconnectUnauthorized: boolean,
+  ): Promise<void> {
+    const valid = await this.validSessions(sockets);
+    const decisions = new Map<string, Promise<boolean>>();
+    for (const candidate of sockets) {
+      const { userId, sessionId } = candidate;
+      if (!userId || !sessionId || !valid.has(sessionId)) {
         candidate.disconnect(true);
         continue;
       }
-      candidate.emit(row.topic, { ...row.payload, eventId: row.id });
+      let decision = decisions.get(userId);
+      if (!decision) {
+        decision = authorize(userId);
+        decisions.set(userId, decision);
+      }
+      if (await decision) {
+        candidate.emit(row.topic, { ...row.payload, eventId: row.id });
+      } else if (disconnectUnauthorized) {
+        candidate.disconnect(true);
+      }
     }
-    return true;
+  }
+
+  private async validSessions(sockets: AuthSocket[]): Promise<Set<string>> {
+    const sessionIds = [
+      ...new Set(
+        sockets
+          .map((socket) => socket.sessionId)
+          .filter((id): id is string => typeof id === "string"),
+      ),
+    ];
+    if (sessionIds.length === 0) return new Set();
+    const rows = await this.sessions
+      .createQueryBuilder("session")
+      .innerJoin(UserEntity, "user", "user.id = session.user_id")
+      .select("session.id", "id")
+      .addSelect("session.user_id", "userId")
+      .where("session.id IN (:...sessionIds)", { sessionIds })
+      .andWhere("session.revoked_at IS NULL")
+      .andWhere("session.expires_at > now()")
+      .andWhere("user.status = :active", { active: AccountStatus.Active })
+      .andWhere("user.email_verified_at IS NOT NULL")
+      .getRawMany<{ id: string; userId: string }>();
+    const owners = new Map(
+      sockets.map((socket) => [socket.sessionId, socket.userId]),
+    );
+    return new Set(
+      rows.filter((row) => owners.get(row.id) === row.userId).map((r) => r.id),
+    );
+  }
+
+  private async controlAudience(row: VoteOutboxEntity): Promise<string[]> {
+    if (
+      row.topic === "control.grant_created" ||
+      row.topic === "control.grant_updated" ||
+      row.topic === "control.grant_revoked" ||
+      row.topic === "control.access_changed"
+    ) {
+      return [row.payload.ownerUserId, row.payload.granteeUserId].filter(
+        (id): id is string => typeof id === "string",
+      );
+    }
+    const device = await this.dataSource
+      .getRepository(PlaybackDeviceEntity)
+      .findOneBy({ id: row.aggregateId });
+    if (!device) return [];
+    const connection = await this.dataSource
+      .getRepository(ProviderConnectionEntity)
+      .findOneBy({ id: device.connectionId });
+    if (!connection) return [];
+    const grants = await this.dataSource
+      .getRepository(DeviceControlGrantEntity)
+      .find({
+        where: { deviceId: device.id },
+        select: { granteeUserId: true },
+      });
+    return [
+      ...new Set([
+        connection.userId,
+        ...grants.map((grant) => grant.granteeUserId),
+      ]),
+    ];
   }
 
   private roomFor(row: VoteOutboxEntity): string {
@@ -228,25 +320,15 @@ export class VoteEventsGateway {
 
   private async isCurrentViewer(
     userId: string,
-    sessionId: string,
     row: VoteOutboxEntity,
   ): Promise<boolean> {
-    if (row.topic.startsWith("playlist.")) {
-      if (row.topic === "playlist.deleted") {
-        return (
-          (await this.isSessionValid(userId, sessionId)) &&
-          (await this.authorizeDeletedPlaylistView(userId, row))
-        );
-      }
-      return Boolean(
-        (await this.isSessionValid(userId, sessionId)) &&
-        (await this.authorizePlaylistView(userId, row.aggregateId)),
-      );
+    if (row.topic === "playlist.deleted") {
+      return this.authorizeDeletedPlaylistView(userId, row);
     }
-    return Boolean(
-      (await this.isSessionValid(userId, sessionId)) &&
-      (await this.events.authorizeView(userId, row.aggregateId)),
-    );
+    if (row.topic.startsWith("playlist.")) {
+      return this.authorizePlaylistView(userId, row.aggregateId);
+    }
+    return this.events.authorizeView(userId, row.aggregateId);
   }
 
   private async authorizeDeletedPlaylistView(
@@ -352,4 +434,12 @@ export class VoteEventsGateway {
     ]);
     return friend && !blocked;
   }
+}
+
+function userRoom(userId: string): string {
+  return `user:${userId}`;
+}
+
+function sessionRoom(sessionId: string): string {
+  return `session:${sessionId}`;
 }

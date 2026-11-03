@@ -20,7 +20,7 @@ import {
 import { BlockEntity } from "../social/entities/block.entity";
 import { UserEntity } from "../auth/entities/user.entity";
 import { ProfileEntity } from "../social/entities/profile.entity";
-import { lockUsers } from "../common/database/lock-users";
+import { lockUsers, shareLockUsers } from "../common/database/lock-users";
 import {
   CreateVoteEventDto,
   LocationDto,
@@ -276,8 +276,11 @@ export class VoteEventsService {
       });
     const eventForLock = await this.eventOr404(eventId);
     const result = await this.dataSource.transaction(async (manager) => {
-      await lockUsers(manager, userId, eventForLock.hostUserId);
-      const event = await this.lockEvent(manager, eventId);
+      // Shared locks: participants run concurrently (uniqueness is enforced by
+      // constraints), while advance, invitation removal, and blocks take exclusive
+      // locks on the same rows and therefore still order against every vote.
+      await shareLockUsers(manager, userId, eventForLock.hostUserId);
+      const event = await this.lockEvent(manager, eventId, "pessimistic_read");
       await this.authorizeParticipationLocked(
         manager,
         userId,
@@ -329,8 +332,11 @@ export class VoteEventsService {
   ): Promise<Json> {
     const eventForLock = await this.eventOr404(eventId);
     const result = await this.dataSource.transaction(async (manager) => {
-      await lockUsers(manager, userId, eventForLock.hostUserId);
-      const event = await this.lockEvent(manager, eventId);
+      // Shared locks: participants run concurrently (uniqueness is enforced by
+      // constraints), while advance, invitation removal, and blocks take exclusive
+      // locks on the same rows and therefore still order against every vote.
+      await shareLockUsers(manager, userId, eventForLock.hostUserId);
+      const event = await this.lockEvent(manager, eventId, "pessimistic_read");
       await this.authorizeParticipationLocked(
         manager,
         userId,
@@ -680,11 +686,12 @@ export class VoteEventsService {
   private async lockEvent(
     manager: EntityManager,
     id: string,
+    mode: "pessimistic_write" | "pessimistic_read" = "pessimistic_write",
   ): Promise<VoteEventEntity> {
     return manager
       .getRepository(VoteEventEntity)
       .createQueryBuilder("e")
-      .setLock("pessimistic_write")
+      .setLock(mode)
       .where("e.id=:id", { id })
       .getOneOrFail();
   }
