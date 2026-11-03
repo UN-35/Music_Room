@@ -26,6 +26,7 @@ build/
 **/ios/.symlinks/
 **/ios/Flutter/ephemeral/
 **/test/failures/
+backups/
 
 # Editors and operating systems
 .idea/

@@ -14,6 +14,7 @@ DART ?= dart
 	mobile-format-check mobile-check mobile-linux-check vote-load vote-load-setup \
 	playlist-load playlist-load-setup \
 	control-load control-load-setup \
+	capacity-setup capacity-load host-info resilience-check backup-restore-check \
 	mobile-demo-setup mobile-integration mobile-live-integration \
 	repository-check check
 
@@ -142,5 +143,26 @@ control-load: ## Run the delegated control k6 smoke with temporary supplied acto
 
 control-load-setup: ## Create temporary verified users/devices/grants for control-load.
 	node scripts/setup-control-load.mjs
+
+CAPACITY_FIXTURE ?= /tmp/music-room-capacity.json
+PROFILE ?= smoke
+TARGET_VUS ?= 100
+
+capacity-setup: ## Create CAPACITY_USERS verified users, friend pairs, devices, and shared rooms.
+	CAPACITY_FIXTURE=$(CAPACITY_FIXTURE) node scripts/setup-capacity-load.mjs
+
+capacity-load: ## Run the mixed three-service capacity test; PROFILE=smoke|step|sustained|spike|soak TARGET_VUS=n.
+	@test -f $(CAPACITY_FIXTURE) || (printf '%s\n' 'Run make capacity-setup first.' && exit 1)
+	@command -v k6 >/dev/null || (printf '%s\n' 'k6 is not installed; see docs/CAPACITY.md.' && exit 1)
+	CAPACITY_FIXTURE=$(CAPACITY_FIXTURE) PROFILE=$(PROFILE) TARGET_VUS=$(TARGET_VUS) k6 run load/capacity-mixed.js
+
+host-info: ## Print the host characteristics required next to a capacity claim.
+	@sh scripts/capture-host.sh
+
+resilience-check: ## Drill Redis/PostgreSQL outage and recovery; requires TOKEN=<access token>.
+	sh scripts/resilience-check.sh
+
+backup-restore-check: ## Dump PostgreSQL, restore into an isolated database, and verify it.
+	sh scripts/backup-restore-check.sh
 
 check: repository-check backend-check mobile-check ## Run all local foundation checks.
