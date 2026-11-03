@@ -14,7 +14,7 @@ import { AuthSessionEntity } from "../entities/auth-session.entity";
 import { UserEntity } from "../entities/user.entity";
 import { AccessTokenService } from "../services/access-token.service";
 import type { AuthenticatedRequest } from "./auth-principal";
-import { IS_PUBLIC_ROUTE } from "./public.decorator";
+import { IS_OPTIONAL_AUTH_ROUTE, IS_PUBLIC_ROUTE } from "./public.decorator";
 
 @Injectable()
 export class AccessTokenGuard implements CanActivate {
@@ -36,7 +36,16 @@ export class AccessTokenGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const token = this.readBearerToken(request);
-    if (!token) throw this.unauthorized();
+    if (!token) {
+      const isOptional = this.reflector.getAllAndOverride<boolean>(
+        IS_OPTIONAL_AUTH_ROUTE,
+        [context.getHandler(), context.getClass()],
+      );
+      if (isOptional && request.header("authorization") === undefined) {
+        return true;
+      }
+      throw this.unauthorized();
+    }
 
     try {
       const claims = await this.accessTokens.verify(token);

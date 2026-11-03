@@ -10,6 +10,7 @@ import '../health/health_client.dart';
 import '../playlists/playlist_screen.dart';
 import '../providers/provider_screen.dart';
 import '../social/social_screen.dart';
+import '../telemetry/telemetry_providers.dart';
 import '../ui/music_room_ui.dart';
 import '../vote_events/vote_events_screen.dart';
 import 'authenticated_services.dart';
@@ -22,6 +23,7 @@ class AuthenticatedShell extends ConsumerStatefulWidget {
 }
 
 class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell> {
+  static const _tabNames = ['home', 'community', 'music', 'account'];
   int _index = 0;
   final Set<int> _visited = {0};
   late final AuthenticatedServices services;
@@ -40,6 +42,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell> {
 
   void _openVote() => Navigator.of(context).push(
     MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'vote_events'),
       builder: (_) => VoteEventsScreen(
         api: services.voteEvents,
         currentUserId: services.auth.user!.id,
@@ -52,6 +55,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell> {
 
   void _openPlaylists() => Navigator.of(context).push(
     MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'playlists'),
       builder: (_) => PlaylistScreen(
         api: services.playlists,
         currentUserId: services.auth.user!.id,
@@ -63,6 +67,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell> {
 
   void _openControl() => Navigator.of(context).push(
     MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'control'),
       builder: (_) => ControlScreen(
         api: services.control,
         currentUserId: services.auth.user!.id,
@@ -102,10 +107,15 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (value) => setState(() {
-          _visited.add(value);
-          _index = value;
-        }),
+        onDestinationSelected: (value) {
+          if (value != _index) {
+            ref.read(telemetryReporterProvider)?.screenView(_tabNames[value]);
+          }
+          setState(() {
+            _visited.add(value);
+            _index = value;
+          });
+        },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
@@ -435,6 +445,7 @@ class AccountTab extends StatelessWidget {
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
+                            settings: const RouteSettings(name: 'sessions'),
                             builder: (_) => SessionsScreen(
                               api: services.sessions,
                               logoutCurrent: auth.logout,
@@ -458,6 +469,7 @@ class AccountTab extends StatelessWidget {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: 'backend_settings'),
                         builder: (_) => const BackendSettingsScreen(),
                       ),
                     ),

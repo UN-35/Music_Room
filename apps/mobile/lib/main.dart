@@ -7,6 +7,7 @@ import 'src/auth/data/client_metadata.dart';
 import 'src/auth/data/google_identity_gateway.dart';
 import 'src/auth/data/session_storage.dart';
 import 'src/config/api_config.dart';
+import 'src/telemetry/telemetry_reporter.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,6 +17,12 @@ Future<void> main() async {
     PlatformClientMetadataProvider(storage),
   );
   final auth = AuthController(api, storage, NativeGoogleIdentityGateway());
+  final telemetry = TelemetryReporter(
+    baseUrl: () => auth.baseUrl,
+    accessToken: () => auth.accessToken,
+    metadata: PlatformClientMetadataProvider(storage),
+  )..attachToBinding();
   await auth.restore();
-  runApp(MusicRoomApp(authController: auth));
+  telemetry.followAuth(auth);
+  runApp(MusicRoomApp(authController: auth, telemetry: telemetry));
 }
