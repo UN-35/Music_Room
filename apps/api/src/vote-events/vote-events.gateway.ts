@@ -82,31 +82,46 @@ export class VoteEventsGateway implements OnGatewayConnection {
       (typeof candidate === "string" ? candidate : undefined) ??
       socket.handshake.headers.authorization?.replace(/^Bearer /i, "");
     if (typeof raw !== "string") throw this.authError("AUTH_SESSION_INVALID");
+    let claims: Awaited<ReturnType<AccessTokenService["verify"]>>;
     try {
-      const claims = await this.tokens.verify(raw);
-      if (claims.typ !== ACCESS_TOKEN_TYPE || claims.email_verified !== true)
-        throw this.authError("AUTH_SESSION_INVALID");
-      socket.userId = claims.sub;
-      socket.sessionId = claims.sid;
-      const [session, user] = await Promise.all([
-        this.sessions.findOneBy({ id: claims.sid, userId: claims.sub }),
-        this.users.findOneBy({ id: claims.sub }),
-      ]);
-      if (
-        !session ||
-        session.revokedAt ||
-        session.expiresAt <= new Date() ||
-        !user ||
-        user.status !== AccountStatus.Active ||
-        !user.emailVerifiedAt
-      )
-        throw this.authError("AUTH_SESSION_INVALID");
+      claims = await this.tokens.verify(raw);
     } catch (error) {
-      if (this.isAuthError(error)) throw error;
       if (error instanceof Error && error.name === "TokenExpiredError")
         throw this.authError("AUTH_ACCESS_EXPIRED");
       throw this.authError("AUTH_SESSION_INVALID");
     }
+    if (claims.typ !== ACCESS_TOKEN_TYPE || claims.email_verified !== true)
+      throw this.authError("AUTH_SESSION_INVALID");
+    socket.userId = claims.sub;
+    socket.sessionId = claims.sid;
+    let session: AuthSessionEntity | null;
+    let user: UserEntity | null;
+    try {
+      [session, user] = await Promise.all([
+        this.sessions.findOneBy({ id: claims.sid, userId: claims.sub }),
+        this.users.findOneBy({ id: claims.sub }),
+      ]);
+    } catch {
+      // A database outage is not a session verdict: clients retry instead of
+      // signing out.
+      const unavailable = new Error("SERVICE_UNAVAILABLE") as Error & {
+        data?: unknown;
+      };
+      unavailable.data = {
+        code: "SERVICE_UNAVAILABLE",
+        message: "Realtime is temporarily unavailable.",
+      };
+      throw unavailable;
+    }
+    if (
+      !session ||
+      session.revokedAt ||
+      session.expiresAt <= new Date() ||
+      !user ||
+      user.status !== AccountStatus.Active ||
+      !user.emailVerifiedAt
+    )
+      throw this.authError("AUTH_SESSION_INVALID");
   }
 
   private authError(
@@ -117,13 +132,6 @@ export class VoteEventsGateway implements OnGatewayConnection {
     return error;
   }
 
-  private isAuthError(error: unknown): boolean {
-    return (
-      error instanceof Error &&
-      (error.message === "AUTH_ACCESS_EXPIRED" ||
-        error.message === "AUTH_SESSION_INVALID")
-    );
-  }
   @SubscribeMessage("join_event")
   async join(
     @ConnectedSocket() socket: AuthSocket,

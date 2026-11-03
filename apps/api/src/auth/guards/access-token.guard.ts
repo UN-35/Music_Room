@@ -47,35 +47,39 @@ export class AccessTokenGuard implements CanActivate {
       throw this.unauthorized();
     }
 
+    let claims: Awaited<ReturnType<AccessTokenService["verify"]>>;
     try {
-      const claims = await this.accessTokens.verify(token);
-      if (claims.typ !== ACCESS_TOKEN_TYPE || claims.email_verified !== true) {
-        throw this.unauthorized();
-      }
-      const [session, user] = await Promise.all([
-        this.sessions.findOneBy({ id: claims.sid, userId: claims.sub }),
-        this.users.findOneBy({ id: claims.sub }),
-      ]);
-      const now = new Date();
-      if (
-        !session ||
-        !user ||
-        session.revokedAt ||
-        session.expiresAt <= now ||
-        user.status !== AccountStatus.Active ||
-        !user.emailVerifiedAt
-      ) {
-        throw this.unauthorized();
-      }
-      request.authPrincipal = {
-        userId: user.id,
-        sessionId: session.id,
-        authenticatedAt: session.authenticatedAt,
-      };
-      return true;
+      claims = await this.accessTokens.verify(token);
     } catch {
       throw this.unauthorized();
     }
+    if (claims.typ !== ACCESS_TOKEN_TYPE || claims.email_verified !== true) {
+      throw this.unauthorized();
+    }
+    // Lookup failures (for example a PostgreSQL outage) must surface as server errors,
+    // never as 401: clients sign the user out on 401, so an outage would otherwise
+    // end every session.
+    const [session, user] = await Promise.all([
+      this.sessions.findOneBy({ id: claims.sid, userId: claims.sub }),
+      this.users.findOneBy({ id: claims.sub }),
+    ]);
+    const now = new Date();
+    if (
+      !session ||
+      !user ||
+      session.revokedAt ||
+      session.expiresAt <= now ||
+      user.status !== AccountStatus.Active ||
+      !user.emailVerifiedAt
+    ) {
+      throw this.unauthorized();
+    }
+    request.authPrincipal = {
+      userId: user.id,
+      sessionId: session.id,
+      authenticatedAt: session.authenticatedAt,
+    };
+    return true;
   }
 
   private readBearerToken(request: Request): string | null {
