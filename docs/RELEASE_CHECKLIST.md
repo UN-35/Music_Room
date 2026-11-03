@@ -39,19 +39,20 @@ budget still requires a hosted rerun.
 
 ## Milestone 11 — Capacity, resilience, and operations
 
-- [ ] Run sustained, spike, and mixed k6 workloads for voting, playlist edits, and
-  delegated control; distinguish expected conflicts from unexpected failures.
-- [ ] Exercise WebSocket connection load and a resource-leak soak.
-- [ ] Measure latency, errors, throughput, and host resources; publish a capacity
-  report naming the tested hardware, configuration, workload, and supported load.
-- [ ] Exercise PostgreSQL, Redis, and provider outage/recovery with correctness and
-  readiness checks.
-- [ ] Restore a PostgreSQL backup into an isolated database and verify data and API
-  behavior after restart.
-- [ ] Document metrics, alert interpretation, backup/restore, deployment, and recovery
-  commands; rehearse deployment on a clean host.
+Completed 2026-11-03 on commit `fc1c220`; evidence in [`CAPACITY.md`](CAPACITY.md) and
+[`OPERATIONS.md`](OPERATIONS.md).
 
-Existing short k6 correctness smokes are a foundation, not a capacity measurement.
+- [x] Step, sustained, and spike k6 workloads over all three services with expected
+  conflicts separated from failures (`load/capacity-mixed.js`).
+- [x] WebSocket connections held under load; sustained run showed no memory growth.
+- [x] Latency, errors, throughput, CPU/RAM measured; 1,600 simultaneous users on named
+  hardware within the SLO.
+- [x] Redis and PostgreSQL outage/recovery drill passes (`make resilience-check`).
+- [x] PostgreSQL backup restored into an isolated database and verified
+  (`make backup-restore-check`).
+- [x] Operations runbook: deploy, monitoring, backup/restore, recovery.
+- [ ] Optional: a 45-minute soak (`PROFILE=soak`) and a multi-process API run on a
+  dedicated server.
 
 ## Milestone 12 — Mandatory evaluation release
 

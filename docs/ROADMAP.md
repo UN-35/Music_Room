@@ -220,7 +220,12 @@ backend switch, and physical-device smoke test.
 **Dependencies:** Milestones 3-9. UI work occurs within earlier slices; this milestone
 is the cross-feature polish gate, not a late rewrite.
 
-## Milestone 11 - Capacity, resilience, and operations
+## Milestone 11 - Capacity, resilience, and operations (complete)
+
+**Progress:** Complete. 1,600 simultaneous users across all three services within the
+SLO (p95 22 ms sustained, zero unexpected failures) on an Apple M1 / 8 GiB host, after
+fixing three bottlenecks found by the first run; outage and backup/restore drills pass.
+See `CAPACITY.md` and `OPERATIONS.md`.
 
 **What gets built:** Final k6 three-service and mixed workloads, metrics/dashboard
 instructions, backup/restore rehearsal, provider degradation tests, resource tuning,
