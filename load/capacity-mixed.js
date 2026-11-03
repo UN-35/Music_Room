@@ -12,9 +12,13 @@ import { check, sleep } from "k6";
 import { SharedArray } from "k6/data";
 import { Counter, Rate, Trend } from "k6/metrics";
 
-const fixture = JSON.parse(open(__ENV.CAPACITY_FIXTURE || "/tmp/music-room-capacity.json"));
-const users = new SharedArray("users", () => fixture.users);
-const base = __ENV.API_URL || fixture.api;
+// Parse the fixture once and share it read-only across VUs: parsing it per VU costs
+// gigabytes at a few thousand VUs on the same host as the API.
+const fixturePath = __ENV.CAPACITY_FIXTURE || "/tmp/music-room-capacity.json";
+const users = new SharedArray("users", () => JSON.parse(open(fixturePath)).users);
+const rooms = new SharedArray("rooms", () => JSON.parse(open(fixturePath)).rooms);
+const trackIds = new SharedArray("tracks", () => JSON.parse(open(fixturePath)).trackIds);
+const base = __ENV.API_URL || new SharedArray("api", () => [JSON.parse(open(fixturePath)).api])[0];
 const wsBase = base.replace(/^http/, "ws");
 const profile = __ENV.PROFILE || "smoke";
 const target = Number(__ENV.TARGET_VUS || 100);
@@ -138,7 +142,7 @@ function browse(user, room) {
 }
 
 function vote(user, room) {
-  const trackId = fixture.trackIds[Math.floor(Math.random() * fixture.trackIds.length)];
+  const trackId = trackIds[Math.floor(Math.random() * trackIds.length)];
   const suggestion = http.post(
     `${base}/v1/vote-events/${room.eventId}/suggestions`,
     JSON.stringify({ canonicalTrackId: trackId }),
@@ -222,7 +226,7 @@ function telemetry(user) {
 
 export default function () {
   const user = users[(__VU - 1) % users.length];
-  const room = fixture.rooms[user.room];
+  const room = rooms[user.room];
   if (__ITER === 0) telemetry(user);
   // Session-shaped iteration: open the realtime room, browse, act, think.
   browse(user, room);
