@@ -12,6 +12,17 @@ class TestMetadata implements ClientMetadataProvider {
   Future<Map<String, String>> headers() async => {'Accept': 'application/json'};
 }
 
+class _DelayedMetadata implements ClientMetadataProvider {
+  final started = Completer<void>();
+  final result = Completer<Map<String, String>>();
+
+  @override
+  Future<Map<String, String>> headers() {
+    started.complete();
+    return result.future;
+  }
+}
+
 AuthTokens tokens(String access, String refresh) => AuthTokens(
   accessToken: access,
   refreshToken: refresh,
@@ -27,6 +38,245 @@ AuthTokens tokens(String access, String refresh) => AuthTokens(
 );
 
 void main() {
+  test(
+    'a delayed retry rejection cannot invalidate a replacement session',
+    () async {
+      var current = true;
+      var sends = 0;
+      var invalidations = 0;
+      final retryStarted = Completer<void>();
+      final retryResponse = Completer<http.Response>();
+      final transport = AuthenticatedHttpClient(
+        Uri.parse('https://old.music-room.test'),
+        () => 'old-access',
+        TestMetadata(),
+        isSessionCurrent: () => current,
+        refreshSession: () async => tokens('rotated-access', 'rotated-refresh'),
+        invalidateSession: () async => invalidations++,
+        client: MockClient((request) {
+          if (++sends == 1) return Future.value(http.Response('', 401));
+          expect(request.headers['authorization'], 'Bearer rotated-access');
+          retryStarted.complete();
+          return retryResponse.future;
+        }),
+      );
+      final request = transport.request('GET', '/v1/profile');
+      await retryStarted.future;
+      current = false;
+      final rejected = expectLater(
+        request,
+        throwsA(
+          isA<ApiFailure>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
+        ),
+      );
+      retryResponse.complete(http.Response('', 401));
+      await rejected;
+      expect(sends, 2);
+      expect(invalidations, 0);
+    },
+  );
+
+  test('an anonymous request never borrows a later access token', () async {
+    final metadata = _DelayedMetadata();
+    String? access;
+    final transport = AuthenticatedHttpClient(
+      Uri.parse('https://old.music-room.test'),
+      () => access,
+      metadata,
+      refreshSession: () async => tokens('unexpected', 'unexpected'),
+      invalidateSession: () async {},
+      client: MockClient((request) async {
+        expect(request.headers.containsKey('authorization'), isFalse);
+        return http.Response('', 200);
+      }),
+    );
+    final request = transport.request('GET', '/v1/profile');
+    await metadata.started.future;
+    access = 'new-login-token';
+    metadata.result.complete({});
+    expect((await request).statusCode, 200);
+  });
+
+  for (final change in ['session', 'backend']) {
+    test(
+      '$change change during metadata setup prevents sending credentials',
+      () async {
+        final metadata = _DelayedMetadata();
+        var current = true;
+        var sends = 0;
+        final transport = AuthenticatedHttpClient(
+          Uri.parse('https://old.music-room.test'),
+          () => 'access-token',
+          metadata,
+          isSessionCurrent: () => current,
+          refreshSession: () async => tokens('unexpected', 'unexpected'),
+          invalidateSession: () async {},
+          client: MockClient((request) async {
+            sends++;
+            return http.Response('', 200);
+          }),
+        );
+        final request = transport.request('GET', '/v1/profile');
+        await metadata.started.future;
+        if (change == 'session') {
+          current = false;
+        } else {
+          transport.baseUrl = Uri.parse('https://new.music-room.test');
+        }
+        final rejected = expectLater(
+          request,
+          throwsA(
+            isA<ApiFailure>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
+          ),
+        );
+        metadata.result.complete({});
+        await rejected;
+        expect(sends, 0);
+      },
+    );
+  }
+
+  for (final status in [200, 401]) {
+    test(
+      'delayed $status from the previous session cannot affect a new login',
+      () async {
+        final response = Completer<http.Response>();
+        final started = Completer<void>();
+        var current = true;
+        var access = 'old-access';
+        var sends = 0;
+        var refreshes = 0;
+        var invalidations = 0;
+        final transport = AuthenticatedHttpClient(
+          Uri.parse('https://old.music-room.test'),
+          () => access,
+          TestMetadata(),
+          isSessionCurrent: () => current,
+          refreshSession: () async {
+            refreshes++;
+            return tokens('unexpected', 'unexpected');
+          },
+          invalidateSession: () async => invalidations++,
+          client: MockClient((request) {
+            sends++;
+            expect(request.headers['authorization'], 'Bearer old-access');
+            started.complete();
+            return response.future;
+          }),
+        );
+        final request = transport.request('GET', '/v1/profile');
+        await started.future;
+        current = false;
+        access = 'new-login-access';
+        final rejected = expectLater(
+          request,
+          throwsA(
+            isA<ApiFailure>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
+          ),
+        );
+        response.complete(http.Response('old response', status));
+        await rejected;
+        expect(sends, 1);
+        expect(refreshes, 0);
+        expect(invalidations, 0);
+      },
+    );
+  }
+
+  for (final rejectedRefresh in [false, true]) {
+    test(
+      'session change during refresh suppresses stale result $rejectedRefresh',
+      () async {
+        final refresh = Completer<AuthTokens>();
+        final started = Completer<void>();
+        var current = true;
+        var sends = 0;
+        var invalidations = 0;
+        final transport = AuthenticatedHttpClient(
+          Uri.parse('https://old.music-room.test'),
+          () => 'old-access',
+          TestMetadata(),
+          isSessionCurrent: () => current,
+          refreshSession: () {
+            started.complete();
+            return refresh.future;
+          },
+          invalidateSession: () async => invalidations++,
+          client: MockClient((request) async {
+            sends++;
+            return http.Response('', 401);
+          }),
+        );
+        final request = transport.request('GET', '/v1/profile');
+        await started.future;
+        current = false;
+        final rejected = expectLater(
+          request,
+          throwsA(
+            isA<ApiFailure>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
+          ),
+        );
+        if (rejectedRefresh) {
+          refresh.completeError(
+            const ApiFailure(message: 'Old session revoked.', statusCode: 401),
+          );
+        } else {
+          refresh.complete(tokens('stale-access', 'stale-refresh'));
+        }
+        await rejected;
+        expect(sends, 1);
+        expect(invalidations, 0);
+      },
+    );
+  }
+
+  for (final status in <int?>[null, 429, 503]) {
+    test(
+      'refresh failure $status preserves the session for recovery',
+      () async {
+        var currentAccess = 'expired-access';
+        var refreshes = 0;
+        var invalidations = 0;
+        var requests = 0;
+        final transport = AuthenticatedHttpClient(
+          Uri.parse('http://localhost:3000'),
+          () => currentAccess,
+          TestMetadata(),
+          refreshSession: () async {
+            if (++refreshes == 1) {
+              throw ApiFailure(
+                message: 'Temporarily unavailable.',
+                statusCode: status,
+              );
+            }
+            currentAccess = 'new-access';
+            return tokens(currentAccess, 'rotated-refresh');
+          },
+          invalidateSession: () async => invalidations++,
+          client: MockClient((request) async {
+            requests++;
+            return request.headers['authorization'] == 'Bearer expired-access'
+                ? http.Response('', 401)
+                : http.Response('ok', 200);
+          }),
+        );
+
+        await expectLater(
+          transport.request('GET', '/v1/profile'),
+          throwsA(isA<ApiFailure>()),
+        );
+        expect(invalidations, 0);
+        expect(requests, 1);
+        expect(currentAccess, 'expired-access');
+
+        expect((await transport.request('GET', '/v1/profile')).statusCode, 200);
+        expect(refreshes, 2);
+        expect(requests, 3);
+        expect(invalidations, 0);
+      },
+    );
+  }
+
   test('refreshes once, persists rotation, and retries the request', () async {
     var currentAccess = 'expired-access';
     var persistedRefresh = 'old-refresh';

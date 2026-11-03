@@ -14,6 +14,7 @@ class PlaylistApi {
     required AccessTokenReader accessToken,
     required SessionRefresh refreshSession,
     required SessionInvalidator invalidateSession,
+    SessionScopeValidator? isSessionCurrent,
     http.Client? client,
   }) : _client = AuthenticatedHttpClient(
          baseUrl,
@@ -21,6 +22,7 @@ class PlaylistApi {
          metadata,
          refreshSession: refreshSession,
          invalidateSession: invalidateSession,
+         isSessionCurrent: isSessionCurrent,
          client: client,
        );
 

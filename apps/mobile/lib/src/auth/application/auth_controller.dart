@@ -25,22 +25,33 @@ class AuthController extends ChangeNotifier {
   String? _accessToken;
   String? _registrationProof;
   Future<AuthTokens>? _refreshing;
+  int? _refreshVersion;
+  int _sessionVersion = 0;
+  int _storedSessionVersion = -1;
+  Future<void> _sessionStorageWrites = Future<void>.value();
   Future<void>? _invalidating;
 
   Uri get baseUrl => _api.baseUrl;
   String? get accessToken => _accessToken;
+  int get sessionVersion => _sessionVersion;
 
   Future<AuthTokens> refreshForAuthenticatedRequest() async {
     final existing = _refreshing;
-    if (existing != null) return existing;
-    final future = _refreshSessionOnce();
+    if (existing != null && _refreshVersion == _sessionVersion) return existing;
+    final future = _refreshSessionOnce(_sessionVersion);
     _refreshing = future;
-    return future;
+    _refreshVersion = _sessionVersion;
+    try {
+      return await future;
+    } finally {
+      if (identical(_refreshing, future)) _refreshing = null;
+    }
   }
 
-  Future<AuthTokens> _refreshSessionOnce() async {
+  Future<AuthTokens> _refreshSessionOnce(int version) async {
     try {
       final stored = await _storage.readSession();
+      _requireSessionVersion(version);
       if (stored == null || stored.baseUrl != baseUrl.toString()) {
         throw const ApiFailure(
           code: 'SESSION_UNAVAILABLE',
@@ -49,10 +60,12 @@ class AuthController extends ChangeNotifier {
         );
       }
       final tokens = await _api.refresh(stored.refreshToken);
-      await _acceptTokens(tokens);
+      await _acceptTokens(tokens, version);
       return tokens;
-    } finally {
-      _refreshing = null;
+    } on Object {
+      // A rejection belonging to an old login/backend must not invalidate a new one.
+      _requireSessionVersion(version);
+      rethrow;
     }
   }
 
@@ -68,28 +81,33 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _invalidateFromTransportOnce() async {
-    await _clearSessionSafely();
+    final version = ++_sessionVersion;
     _accessToken = null;
     user = null;
     phase = AuthPhase.signedOut;
     notifyListeners();
+    await _clearSessionSafely(version: version);
   }
 
   Future<void> restore() async {
+    final version = ++_sessionVersion;
     phase = AuthPhase.restoring;
     notifyListeners();
     try {
       final stored = await _storage.readSession();
+      _requireSessionVersion(version);
       if (stored == null || stored.baseUrl != baseUrl.toString()) {
-        if (stored != null) await _storage.clearSession();
-        await _restorePendingOrSignOut();
+        if (stored != null) await _clearSessionSafely(version: version);
+        await _restorePendingOrSignOut(version);
         return;
       }
       final tokens = await _api.refresh(stored.refreshToken);
-      await _acceptTokens(tokens);
+      await _acceptTokens(tokens, version);
     } on Object {
-      await _clearSessionSafely();
-      await _restorePendingOrSignOut();
+      if (version == _sessionVersion) {
+        await _clearSessionSafely(version: version);
+        await _restorePendingOrSignOut(version);
+      }
     } finally {
       notifyListeners();
     }
@@ -134,8 +152,9 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> login(String email, String password) async {
+    final version = ++_sessionVersion;
     final succeeded = await _perform(() async {
-      await _acceptTokens(await _api.login(email, password));
+      await _acceptTokens(await _api.login(email, password), version);
     });
     if (!succeeded && _errorCode == 'EMAIL_VERIFICATION_REQUIRED') {
       pendingEmail = email.trim();
@@ -154,6 +173,7 @@ class AuthController extends ChangeNotifier {
   Future<bool> resetPassword(String token, String newPassword) async {
     return _perform(() async {
       message = await _api.resetPassword(token, newPassword);
+      ++_sessionVersion;
       await _clearSessionSafely();
       await _clearRegistrationSafely();
       _accessToken = null;
@@ -163,9 +183,11 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> googleAuthenticate(GoogleAuthIntent intent) async {
+    final version = ++_sessionVersion;
     return _perform(() async {
       final idToken = await _google.obtainIdToken();
-      await _acceptTokens(await _api.google(idToken, intent));
+      _requireSessionVersion(version);
+      await _acceptTokens(await _api.google(idToken, intent), version);
     });
   }
 
@@ -188,34 +210,41 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    final version = ++_sessionVersion;
     final accessToken = _accessToken;
-    final storedSession = await _storage.readSession();
+    _accessToken = null;
+    user = null;
+    pendingEmail = null;
+    _registrationProof = null;
+    phase = AuthPhase.signedOut;
     busy = true;
     notifyListeners();
     try {
-      if (accessToken != null && storedSession != null) {
+      final storedSession = await _storage.readSession();
+      if (version == _sessionVersion &&
+          accessToken != null &&
+          storedSession != null) {
         await _api.logout(accessToken, storedSession.refreshToken);
       }
     } on Object {
       // Local credentials are removed even when the backend is unavailable.
     } finally {
-      _accessToken = null;
-      user = null;
-      pendingEmail = null;
-      _registrationProof = null;
-      busy = false;
-      phase = AuthPhase.signedOut;
-      await _clearSessionSafely();
-      await _clearRegistrationSafely();
-      notifyListeners();
+      await _clearSessionSafely(version: version);
+      if (version == _sessionVersion) {
+        busy = false;
+        await _clearRegistrationSafely();
+        notifyListeners();
+      }
     }
   }
 
   Future<void> changeBackendUrl(String value) async {
     final parsed = ApiConfig.parseBaseUrl(value);
     if (parsed == baseUrl) return;
-    await _clearSessionSafely();
+    final version = ++_sessionVersion;
+    await _clearSessionSafely(version: version);
     await _clearRegistrationSafely();
+    _requireSessionVersion(version);
     _accessToken = null;
     user = null;
     pendingEmail = null;
@@ -244,28 +273,52 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _acceptTokens(AuthTokens tokens) async {
-    await _storage.writeSession(
-      StoredSession(
-        refreshToken: tokens.refreshToken,
-        baseUrl: baseUrl.toString(),
-      ),
-    );
-    _accessToken = tokens.accessToken;
-    user = tokens.user;
-    phase = AuthPhase.authenticated;
-    pendingEmail = null;
-    _registrationProof = null;
-    await _clearRegistrationSafely();
-  }
-
-  Future<void> _clearSessionSafely() async {
-    try {
-      await _storage.clearSession();
-    } on Object {
-      // Authentication remains fail-closed even if platform storage is unavailable.
+  void _requireSessionVersion(int version) {
+    if (version != _sessionVersion) {
+      throw const ApiFailure(
+        code: 'SESSION_CHANGED',
+        message: 'Your session changed. Please try again.',
+      );
     }
   }
+
+  Future<void> _writeSessionStorage(Future<void> Function() action) {
+    final result = _sessionStorageWrites.then((_) => action());
+    // Keep the queue usable after a failed write; the caller still receives its error.
+    _sessionStorageWrites = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<void> _acceptTokens(AuthTokens tokens, int version) =>
+      _writeSessionStorage(() async {
+        _requireSessionVersion(version);
+        await _storage.writeSession(
+          StoredSession(
+            refreshToken: tokens.refreshToken,
+            baseUrl: baseUrl.toString(),
+          ),
+        );
+        _storedSessionVersion = version;
+        await _clearRegistrationSafely();
+        _requireSessionVersion(version);
+        _accessToken = tokens.accessToken;
+        user = tokens.user;
+        phase = AuthPhase.authenticated;
+        pendingEmail = null;
+        _registrationProof = null;
+      });
+
+  Future<void> _clearSessionSafely({int? version}) => _writeSessionStorage(
+    () async {
+      // A delayed clear may remove older credentials, but never a newer login.
+      if (version != null && _storedSessionVersion > version) return;
+      try {
+        await _storage.clearSession();
+      } on Object {
+        // Authentication remains fail-closed even if platform storage is unavailable.
+      }
+    },
+  );
 
   Future<void> _clearRegistrationSafely() async {
     try {
@@ -275,9 +328,10 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  Future<void> _restorePendingOrSignOut() async {
+  Future<void> _restorePendingOrSignOut(int version) async {
     try {
       final pending = await _storage.readRegistration();
+      if (version != _sessionVersion) return;
       if (pending != null && pending.baseUrl == baseUrl.toString()) {
         pendingEmail = pending.email;
         _registrationProof = pending.proof;
@@ -288,7 +342,7 @@ class AuthController extends ChangeNotifier {
     } on Object {
       // Ignore unavailable pending state and remain signed out.
     }
-    phase = AuthPhase.signedOut;
+    if (version == _sessionVersion) phase = AuthPhase.signedOut;
   }
 
   Future<bool> _perform(Future<void> Function() action) async {

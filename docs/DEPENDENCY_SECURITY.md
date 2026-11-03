@@ -22,3 +22,18 @@ Milestone 9 Pass A adds direct runtime dependency `helmet` 8.1.0 for maintained 
 security-header behavior. It introduces no high/critical advisory and is covered by the
 same lockfile audit gate; CSP/HSTS/frame/referrer/nosniff behavior is configured and
 tested rather than relying on defaults blindly.
+
+## Local release-gate refresh — 2026-10-25
+
+The restored lockfile reported 7 findings (3 high and 4 moderate). Compatible updates
+now select `body-parser` 2.4.0, `fast-uri` 3.1.9, `qs` 6.16.1, and direct dependency
+`nodemailer` 10.2.1. Nest's current platform adapter pins vulnerable `multer` 2.4.0,
+so a scoped `@nestjs/platform-express` override selects the patched 2.5.0 release.
+Remove that override once the adapter itself depends on a patched version. No
+framework downgrade, forced audit fix, or lowered audit threshold was used.
+
+`npm audit --audit-level=high` now passes with zero high/critical findings. Two
+moderate findings remain: `js-yaml` and its parent `@nestjs/swagger`. The registry
+proposes Swagger 12 as the automatic fix; this refresh retains Swagger 11 rather
+than combining a framework-major migration with the security patch set. These are
+current local audit results, not evidence of a new hosted CI run.

@@ -79,6 +79,13 @@ composition, real sessions/HTTP/Socket.IO, PostgreSQL, Redis, and DemoProvider. 
 Track Vote persistence, playlist ordering after reload, delegated playback success,
 backend switching through Account, and server-triggered exact-session invalidation.
 The temporary define file contains credentials and must not be committed or uploaded.
+The Make target and hosted Android job set `LIVE_E2E_REQUIRED=true`; missing or blank
+backend/account/resource defines fail the run instead of silently skipping the real
+journey. Diagnostics name only missing keys. Direct local Flutter invocations without
+that flag may still skip when no live configuration is supplied.
+
+On a hosted mobile screenshot failure, inspect the `mobile-golden-failures` artifact
+for master, actual, and difference images before changing any baseline.
 
 ## Physical Android smoke
 

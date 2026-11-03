@@ -42,6 +42,7 @@ class ControlApi implements ControlClient {
     required AccessTokenReader accessToken,
     required SessionRefresh refreshSession,
     required SessionInvalidator invalidateSession,
+    SessionScopeValidator? isSessionCurrent,
     http.Client? client,
   }) : _client = AuthenticatedHttpClient(
          baseUrl,
@@ -49,6 +50,7 @@ class ControlApi implements ControlClient {
          metadata,
          refreshSession: refreshSession,
          invalidateSession: invalidateSession,
+         isSessionCurrent: isSessionCurrent,
          client: client,
        );
 

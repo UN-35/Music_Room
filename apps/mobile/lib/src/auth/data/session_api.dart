@@ -65,6 +65,7 @@ class SessionApi implements SessionsClient {
     required AccessTokenReader accessToken,
     required SessionRefresh refreshSession,
     required SessionInvalidator invalidateSession,
+    SessionScopeValidator? isSessionCurrent,
     http.Client? client,
   }) : _client = AuthenticatedHttpClient(
          baseUrl,
@@ -72,6 +73,7 @@ class SessionApi implements SessionsClient {
          metadata,
          refreshSession: refreshSession,
          invalidateSession: invalidateSession,
+         isSessionCurrent: isSessionCurrent,
          client: client,
        );
 

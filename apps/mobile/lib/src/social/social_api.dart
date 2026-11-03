@@ -36,6 +36,7 @@ class SocialApi implements SocialClient {
     required AccessTokenReader accessToken,
     required SessionRefresh refreshSession,
     required SessionInvalidator invalidateSession,
+    SessionScopeValidator? isSessionCurrent,
     http.Client? client,
   }) : _client = AuthenticatedHttpClient(
          baseUrl,
@@ -43,6 +44,7 @@ class SocialApi implements SocialClient {
          metadata,
          refreshSession: refreshSession,
          invalidateSession: invalidateSession,
+         isSessionCurrent: isSessionCurrent,
          client: client,
        );
 

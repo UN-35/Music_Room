@@ -11,6 +11,8 @@ import 'package:music_room/src/auth/data/session_storage.dart';
 import 'package:music_room/src/control/control_realtime.dart';
 import 'package:music_room/src/ui/music_room_ui.dart';
 
+import 'support/live_test_configuration.dart';
+
 const _ownerEmail = String.fromEnvironment('LIVE_E2E_OWNER_EMAIL');
 const _ownerPassword = String.fromEnvironment('LIVE_E2E_OWNER_PASSWORD');
 const _collaboratorEmail = String.fromEnvironment(
@@ -22,16 +24,6 @@ const _collaboratorPassword = String.fromEnvironment(
 const _deviceId = String.fromEnvironment('LIVE_E2E_DEVICE_ID');
 const _grantId = String.fromEnvironment('LIVE_E2E_GRANT_ID');
 const _backendB = String.fromEnvironment('LIVE_E2E_BACKEND_B_URL');
-
-final _configured = [
-  _ownerEmail,
-  _ownerPassword,
-  _collaboratorEmail,
-  _collaboratorPassword,
-  _deviceId,
-  _grantId,
-  _backendB,
-].every((value) => value.isNotEmpty);
 
 class _RemoteClientMetadata implements ClientMetadataProvider {
   var _request = 0;
@@ -138,6 +130,16 @@ Future<void> _openHomeFeature(WidgetTester tester, Key key) async {
 }
 
 void main() {
+  final configured = validateLiveTestConfiguration(const {
+    'API_BASE_URL': String.fromEnvironment('API_BASE_URL'),
+    'LIVE_E2E_OWNER_EMAIL': _ownerEmail,
+    'LIVE_E2E_OWNER_PASSWORD': _ownerPassword,
+    'LIVE_E2E_COLLABORATOR_EMAIL': _collaboratorEmail,
+    'LIVE_E2E_COLLABORATOR_PASSWORD': _collaboratorPassword,
+    'LIVE_E2E_DEVICE_ID': _deviceId,
+    'LIVE_E2E_GRANT_ID': _grantId,
+    'LIVE_E2E_BACKEND_B_URL': _backendB,
+  }, mustRun: const bool.fromEnvironment('LIVE_E2E_REQUIRED'));
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
@@ -308,7 +310,7 @@ void main() {
     },
     // Local invocations without the mode-0600 setup output skip cleanly. CI and
     // evaluator runs provide every value through --dart-define-from-file.
-    skip: !_configured,
+    skip: !configured,
     timeout: const Timeout(Duration(minutes: 6)),
   );
 }

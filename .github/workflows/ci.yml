@@ -22,6 +22,10 @@ jobs:
           fetch-depth: 0
       - name: Check tracked files and whitespace
         run: ./scripts/check-repository.sh
+      - name: Verify environment bootstrap
+        run: sh scripts/test-setup-env.sh
+      - name: Verify Android wrapper bootstrap
+        run: sh scripts/test-android-wrapper.sh
       - name: Scan committed history for secrets
         uses: gitleaks/gitleaks-action@v2
         env:
@@ -248,7 +252,7 @@ jobs:
 
   mobile:
     name: Flutter Android and Web
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -264,10 +268,14 @@ jobs:
         run: make mobile-install
       - name: Format, analyze, and test
         working-directory: apps/mobile
-        run: |
-          dart format --output=none --set-exit-if-changed lib test integration_test
-          flutter analyze
-          flutter test
+        run: sh ../../scripts/check-mobile-linux.sh
+      - name: Store failed mobile screenshot comparisons
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-golden-failures
+          if-no-files-found: ignore
+          path: apps/mobile/test/failures/
       - name: Build Android debug APK
         working-directory: apps/mobile
         run: flutter build apk --debug --no-pub
@@ -390,6 +398,7 @@ jobs:
           flutter build apk --debug
           --target integration_test/ci_android_test.dart
           --target-platform android-x64
+          --dart-define=LIVE_E2E_REQUIRED=true
           --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json
       - name: Release redundant Android build storage before emulator boot
         run: |
@@ -406,6 +415,13 @@ jobs:
           disk-size: 2048M
           disable-animations: true
           working-directory: apps/mobile
+          pre-emulator-launch-script: |
+            df -h "$ANDROID_AVD_HOME"
+            available_kib=$(df -Pk "$ANDROID_AVD_HOME" | awk 'NR == 2 { print $4 }')
+            if [ "$available_kib" -lt 3145728 ]; then
+              echo "::error::Android emulator requires at least 3 GiB free for its 2 GiB test data partition."
+              exit 1
+            fi
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -no-metrics

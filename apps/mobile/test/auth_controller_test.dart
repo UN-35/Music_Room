@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_room/src/auth/application/auth_controller.dart';
 import 'package:music_room/src/auth/data/session_storage.dart';
@@ -5,7 +7,191 @@ import 'package:music_room/src/auth/domain/auth_models.dart';
 
 import 'support/auth_fakes.dart';
 
+class _DelayedRefreshApi extends FakeAuthApi {
+  final started = Completer<void>();
+  final result = Completer<AuthTokens>();
+
+  @override
+  Future<AuthTokens> refresh(String refreshToken) {
+    if (!started.isCompleted) started.complete();
+    return result.future;
+  }
+}
+
+class _DelayedLogoutApi extends FakeAuthApi {
+  final started = Completer<void>();
+  final result = Completer<void>();
+
+  @override
+  Future<void> logout(String accessToken, String refreshToken) {
+    started.complete();
+    return result.future;
+  }
+}
+
+class _DelayedWriteStorage extends MemorySessionStorage {
+  var delayNextWrite = false;
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> writeSession(StoredSession value) async {
+    if (delayNextWrite) {
+      delayNextWrite = false;
+      started.complete();
+      await release.future;
+    }
+    await super.writeSession(value);
+  }
+}
+
 void main() {
+  test(
+    'failed reauthentication cannot preserve a revoked storage write',
+    () async {
+      final storage = _DelayedWriteStorage();
+      final api = FakeAuthApi();
+      final controller = AuthController(
+        api,
+        storage,
+        FakeGoogleIdentityGateway(),
+      );
+      await controller.login(testUser.email, 'test-password');
+      storage.delayNextWrite = true;
+      final refresh = controller.refreshForAuthenticatedRequest();
+      await storage.started.future;
+      final rejected = expectLater(
+        refresh,
+        throwsA(
+          isA<ApiFailure>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
+        ),
+      );
+      final revocation = controller.invalidateFromTransport();
+      api.loginFailure = const ApiFailure(
+        message: 'Login rejected.',
+        statusCode: 401,
+      );
+      expect(await controller.login(testUser.email, 'wrong-password'), isFalse);
+      storage.release.complete();
+      await rejected;
+      await revocation;
+      expect(controller.phase, AuthPhase.signedOut);
+      expect(controller.accessToken, isNull);
+      expect(storage.session, isNull);
+    },
+  );
+
+  test('revocation clears a refresh write already in secure storage', () async {
+    final storage = _DelayedWriteStorage();
+    final controller = AuthController(
+      FakeAuthApi(),
+      storage,
+      FakeGoogleIdentityGateway(),
+    );
+    await controller.login(testUser.email, 'test-password');
+    storage.delayNextWrite = true;
+    final refresh = controller.refreshForAuthenticatedRequest();
+    await storage.started.future;
+    final rejected = expectLater(
+      refresh,
+      throwsA(
+        isA<ApiFailure>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
+      ),
+    );
+    final revocation = controller.invalidateFromTransport();
+    storage.release.complete();
+    await rejected;
+    await revocation;
+    expect(controller.phase, AuthPhase.signedOut);
+    expect(controller.accessToken, isNull);
+    expect(storage.session, isNull);
+  });
+
+  test('late logout cannot sign out a newer login', () async {
+    final api = _DelayedLogoutApi();
+    final storage = MemorySessionStorage();
+    final controller = AuthController(
+      api,
+      storage,
+      FakeGoogleIdentityGateway(),
+    );
+    await controller.login(testUser.email, 'test-password');
+    final logout = controller.logout();
+    await api.started.future;
+    await controller.login(testUser.email, 'test-password');
+    api.result.complete();
+    await logout;
+    expect(controller.phase, AuthPhase.authenticated);
+    expect(controller.accessToken, testTokens.accessToken);
+    expect(storage.session?.refreshToken, testTokens.refreshToken);
+  });
+
+  for (final transition in ['sign out', 'revocation', 'backend switch']) {
+    test('late refresh cannot restore auth after $transition', () async {
+      final api = _DelayedRefreshApi();
+      final storage = MemorySessionStorage();
+      final controller = AuthController(
+        api,
+        storage,
+        FakeGoogleIdentityGateway(),
+      );
+      await controller.login(testUser.email, 'test-password');
+      final refresh = controller.refreshForAuthenticatedRequest();
+      await api.started.future;
+
+      if (transition == 'sign out') {
+        await controller.logout();
+      } else if (transition == 'revocation') {
+        await controller.invalidateFromTransport();
+      } else {
+        await controller.changeBackendUrl('https://other.music-room.test');
+      }
+      final rejected = expectLater(
+        refresh,
+        throwsA(
+          isA<ApiFailure>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
+        ),
+      );
+      api.result.complete(testTokens);
+      await rejected;
+
+      expect(controller.phase, AuthPhase.signedOut);
+      expect(controller.accessToken, isNull);
+      expect(controller.user, isNull);
+      expect(storage.session, isNull);
+    });
+  }
+
+  test('stale refresh rejection cannot invalidate a newer login', () async {
+    final api = _DelayedRefreshApi();
+    final storage = MemorySessionStorage();
+    final controller = AuthController(
+      api,
+      storage,
+      FakeGoogleIdentityGateway(),
+    );
+    await controller.login(testUser.email, 'test-password');
+    final refresh = controller.refreshForAuthenticatedRequest();
+    await api.started.future;
+    await controller.logout();
+    await controller.login(testUser.email, 'test-password');
+    final rejected = expectLater(
+      refresh,
+      throwsA(
+        isA<ApiFailure>()
+            .having((e) => e.code, 'code', 'SESSION_CHANGED')
+            .having((e) => e.statusCode, 'status', isNull),
+      ),
+    );
+    api.result.completeError(
+      const ApiFailure(message: 'Previous session revoked.', statusCode: 401),
+    );
+    await rejected;
+    expect(controller.phase, AuthPhase.authenticated);
+    expect(controller.accessToken, testTokens.accessToken);
+    expect(storage.session?.refreshToken, testTokens.refreshToken);
+  });
+
   test('restores pending registration proof after app restart', () async {
     final storage = MemorySessionStorage()
       ..registration = const StoredRegistration(
