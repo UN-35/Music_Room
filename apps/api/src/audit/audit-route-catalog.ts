@@ -251,7 +251,25 @@ export const AUDITED_MUTATION_ROUTES: readonly AuditedRoute[] = [
     path: /^\/v1\/control\/devices\/[0-9a-f-]+\/commands$/,
     action: AUDIT_ACTIONS.ControlCommandSubmit,
   },
+  {
+    method: "POST",
+    path: /^\/v1\/telemetry\/events$/,
+    action: AUDIT_ACTIONS.ClientTelemetry,
+  },
 ];
+
+/** Reads that are infrastructure probes rather than user actions. */
+const UNAUDITED_READ_PREFIXES = ["/v1/health"] as const;
+
+export function isAuditedRead(method: string, path: string): boolean {
+  return (
+    method === "GET" &&
+    path.startsWith("/v1/") &&
+    !UNAUDITED_READ_PREFIXES.some(
+      (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+    )
+  );
+}
 
 export function auditActionForRequest(
   method: string,
@@ -276,11 +294,11 @@ export function auditActionForRequest(
       body.action as keyof typeof PLAYBACK_AUDIT_ACTIONS
     ];
   }
-  return (
-    AUDITED_MUTATION_ROUTES.find(
-      (route) => route.method === method && route.path.test(path),
-    )?.action ?? null
-  );
+  const mutation = AUDITED_MUTATION_ROUTES.find(
+    (route) => route.method === method && route.path.test(path),
+  )?.action;
+  if (mutation) return mutation;
+  return isAuditedRead(method, path) ? AUDIT_ACTIONS.ApiRead : null;
 }
 
 function hasStringProperty(

@@ -140,6 +140,17 @@ class (60/minute), reads/search/discovery to 180/minute, and Socket.IO authentic
 120/minute per source address. A Redis outage uses a process-local fallback and is logged as degraded; this
 preserves availability but temporarily weakens cross-instance precision.
 
+Every mobile action produces an `audit_logs` row carrying the installation ID,
+platform, device, and app version (subject V.6). Mutations are recorded by their
+services; every authenticated read is recorded as `api.read` with its route template
+(never raw query strings); rejected requests are recorded as `denied`/`failed`. Actions
+that never reach the API on their own (screen views, app lifecycle, dialogs) are
+batched by the app's `TelemetryReporter` to `POST /v1/telemetry/events`, which accepts
+anonymous pre-login events but rejects an invalid bearer token. Event names are stable
+lowercase codes, so no free text reaches the log. To inspect it during a demo:
+`SELECT created_at, action, outcome, platform, device, app_version, metadata FROM
+audit_logs ORDER BY created_at DESC LIMIT 20;`
+
 Audit actions come from a closed catalog. Metadata is recursively inspected: sensitive
 key families are rejected during development/test and replaced with `[REDACTED]` in
 production. PostgreSQL rejects audit-row updates and ordinary deletes. The sole

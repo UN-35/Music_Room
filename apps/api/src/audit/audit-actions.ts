@@ -57,6 +57,11 @@ export const AUDIT_ACTIONS = {
   ControlCommandSubmit: "control.command.submit",
   ControlCommandExecute: "control.command.execute",
   AuditRetention: "audit.retention",
+  ApiRead: "api.read",
+  ClientTelemetry: "client.telemetry",
+  ClientScreenView: "client.screen_view",
+  ClientLifecycle: "client.lifecycle",
+  ClientInteraction: "client.interaction",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];
@@ -69,6 +74,12 @@ export const FRIEND_AUDIT_ACTIONS = {
   reject: AUDIT_ACTIONS.FriendReject,
   cancel: AUDIT_ACTIONS.FriendCancel,
   remove: AUDIT_ACTIONS.FriendRemove,
+} as const;
+
+export const CLIENT_TELEMETRY_AUDIT_ACTIONS = {
+  screen_view: AUDIT_ACTIONS.ClientScreenView,
+  lifecycle: AUDIT_ACTIONS.ClientLifecycle,
+  interaction: AUDIT_ACTIONS.ClientInteraction,
 } as const;
 
 export const PLAYBACK_AUDIT_ACTIONS = {

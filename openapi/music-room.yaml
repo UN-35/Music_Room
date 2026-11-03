@@ -1620,6 +1620,30 @@ paths:
                 $ref: "#/components/schemas/ControlCommandResponseDto"
       security: *a11
       tags: *a12
+  /v1/telemetry/events:
+    post:
+      description: Logs app actions that do not otherwise reach the API. Anonymous calls are accepted for
+        pre-login screens; a supplied bearer token must be valid.
+      operationId: TelemetryController_record_v1
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TelemetryBatchDto"
+      responses:
+        "202":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelemetryAcceptedDto"
+      security:
+        - bearer: []
+      summary: Record client-side actions (screen views, lifecycle, interactions)
+      tags:
+        - telemetry
 info:
   title: Music Room API
   description: Authoritative HTTP API for Music Room clients and integrations.
@@ -2924,3 +2948,44 @@ components:
         - createdAt
         - startedAt
         - completedAt
+    TelemetryEventDto:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+            - screen_view
+            - lifecycle
+            - interaction
+          example: screen_view
+        name:
+          type: string
+          example: playlists
+          pattern: ^[a-z][a-z0-9_.]{0,63}$
+          description: Stable action code such as a screen name or `app.resumed`.
+        occurredAt:
+          type: string
+          example: 2026-11-03T18:00:00.000Z
+          description: Client clock; the server receive time is stored separately.
+      required:
+        - type
+        - name
+        - occurredAt
+    TelemetryBatchDto:
+      type: object
+      properties:
+        events:
+          maxItems: 25
+          type: array
+          items:
+            $ref: "#/components/schemas/TelemetryEventDto"
+      required:
+        - events
+    TelemetryAcceptedDto:
+      type: object
+      properties:
+        accepted:
+          type: number
+          example: 3
+      required:
+        - accepted

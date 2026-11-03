@@ -56,7 +56,11 @@ class WelcomeScreen extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: 'Backend settings',
-            onPressed: () => _open(context, const BackendSettingsScreen()),
+            onPressed: () => _open(
+              context,
+              'backend_settings',
+              const BackendSettingsScreen(),
+            ),
             icon: const Icon(Icons.settings_outlined),
           ),
         ],
@@ -79,7 +83,7 @@ class WelcomeScreen extends ConsumerWidget {
               key: const Key('register-button'),
               onPressed: auth.busy
                   ? null
-                  : () => _open(context, const RegisterScreen()),
+                  : () => _open(context, 'register', const RegisterScreen()),
               icon: const Icon(Icons.person_add_alt_1),
               label: const Text('Create account'),
             ),
@@ -88,7 +92,7 @@ class WelcomeScreen extends ConsumerWidget {
               key: const Key('login-button'),
               onPressed: auth.busy
                   ? null
-                  : () => _open(context, const LoginScreen()),
+                  : () => _open(context, 'login', const LoginScreen()),
               icon: const Icon(Icons.login),
               label: const Text('Sign in'),
             ),
@@ -220,7 +224,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           child: TextButton(
             onPressed: auth.busy
                 ? null
-                : () => _open(context, const PasswordResetScreen()),
+                : () => _open(
+                    context,
+                    'password_reset',
+                    const PasswordResetScreen(),
+                  ),
             child: const Text('Forgot password?'),
           ),
         ),
@@ -442,6 +450,7 @@ class AccountScreen extends ConsumerWidget {
               key: const Key('community-button'),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
+                  settings: const RouteSettings(name: 'community'),
                   builder: (_) => CommunityScreen(
                     api: SocialApi(
                       auth.baseUrl,
@@ -461,6 +470,7 @@ class AccountScreen extends ConsumerWidget {
               key: const Key('music-devices-button'),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
+                  settings: const RouteSettings(name: 'music'),
                   builder: (_) => MusicDevicesScreen(
                     api: ProviderApi(
                       auth.baseUrl,
@@ -491,6 +501,7 @@ class AccountScreen extends ConsumerWidget {
                 );
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
+                    settings: const RouteSettings(name: 'control'),
                     builder: (_) => ControlScreen(
                       api: ControlApi(
                         auth.baseUrl,
@@ -532,6 +543,7 @@ class AccountScreen extends ConsumerWidget {
                 );
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
+                    settings: const RouteSettings(name: 'vote_events'),
                     builder: (_) => VoteEventsScreen(
                       api: api,
                       currentUserId: auth.user!.id,
@@ -573,6 +585,7 @@ class AccountScreen extends ConsumerWidget {
                 );
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
+                    settings: const RouteSettings(name: 'playlists'),
                     builder: (_) => PlaylistScreen(
                       api: PlaylistApi(
                         auth.baseUrl,
@@ -618,6 +631,7 @@ class AccountScreen extends ConsumerWidget {
                 );
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
+                    settings: const RouteSettings(name: 'sessions'),
                     builder: (_) => SessionsScreen(
                       api: SessionApi(
                         auth.baseUrl,
@@ -958,7 +972,11 @@ PreferredSizeWidget _appBar(BuildContext context, {List<Widget>? actions}) {
   );
 }
 
-Future<void> _open(BuildContext context, Widget screen) {
-  return Navigator.of(context)
-      .push(MaterialPageRoute<void>(builder: (_) => screen));
+Future<void> _open(BuildContext context, String name, Widget screen) {
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      settings: RouteSettings(name: name),
+      builder: (_) => screen,
+    ),
+  );
 }
