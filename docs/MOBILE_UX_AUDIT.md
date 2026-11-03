@@ -222,3 +222,49 @@ does not pass.
 
 M10 remains Pass B in progress until the physical Android checklist in `DEMO_GUIDE.md`
 passes. No emulator or widget result is substituted for that evidence.
+
+## Session recovery follow-up — 2026-10-25
+
+Authenticated HTTP and realtime refresh previously invalidated the session for every
+refresh exception, including transport outages, rate limits, and temporary server
+failures. They now preserve credentials for those failures and allow a later request
+or reconnect to refresh again. A refresh rejected with HTTP 401 still invalidates the
+session, and explicit socket revocation still permanently stops reconnecting.
+
+Regression coverage checks recovery after transport/429/503 failures, rejected refresh
+and token reuse, and revocation while a socket refresh is in flight. This follow-up
+concerns an already authenticated session; it does not claim offline startup support
+or replace the required Android device evidence.
+
+### Authentication transition race coverage
+
+Refresh results are now bound to the session that started them. Sign-out, revocation,
+and backend changes invalidate pending results before they can publish credentials.
+Secure session writes/clears are serialized, and a delayed clear cannot erase a newer
+successful login. Stale refresh rejections are classified as `SESSION_CHANGED` rather
+than HTTP 401 so transports do not invalidate the replacement session.
+
+Regression tests cover all three transitions, a revocation during an in-flight storage
+write, failed reauthentication during revocation, and delayed logout after a new login.
+Pinned Flutter 3.47.2 on this Mac now reports 80 passing tests and the same nine failing
+golden comparisons; analysis passes. No screenshot baseline was regenerated.
+
+The required live Android job and Make target now reject incomplete configuration
+instead of silently skipping. Local configuration tests cover optional skipping,
+required execution, and secret-free missing-key diagnostics. Hosted golden failures
+are retained as comparison-image artifacts for review.
+
+### Feature client isolation after session changes
+
+The authenticated feature composition now captures its backend and session version.
+All six HTTP adapters validate that scope before reading credentials, after metadata
+setup, after responses, and around refresh/retry. A disposed or replaced composition
+cannot send another request or create a realtime client. Old realtime callbacks cannot
+refresh or invalidate the replacement session, and their token reader never returns
+credentials from a new login.
+
+Tests exercise delayed metadata, successful responses and 401s from an old session,
+refresh completion/rejection, a delayed retry rejection, anonymous token isolation,
+and reuse of all six adapters after backend switch, new login, or disposal. The pinned
+local suite now has 91 passing tests and the same nine golden comparison failures.
+No visual baseline was changed.

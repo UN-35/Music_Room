@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -24,7 +26,83 @@ class FailingMetadata implements ClientMetadataProvider {
   );
 }
 
+class _DelayedMetadata implements ClientMetadataProvider {
+  final started = Completer<void>();
+  final result = Completer<Map<String, String>>();
+
+  @override
+  Future<Map<String, String>> headers() {
+    started.complete();
+    return result.future;
+  }
+}
+
 void main() {
+  test(
+    'backend change during metadata setup never forwards login credentials',
+    () async {
+      final metadata = _DelayedMetadata();
+      var sends = 0;
+      final api = HttpAuthApi(
+        Uri.parse('https://old.music-room.test'),
+        metadata,
+        client: MockClient((request) async {
+          sends++;
+          return http.Response('', 500);
+        }),
+      );
+      final login = api.login('listener@example.com', 'private-password');
+      await metadata.started.future;
+      api.baseUrl = Uri.parse('https://new.music-room.test');
+      final rejected = expectLater(
+        login,
+        throwsA(
+          isA<ApiFailure>().having((e) => e.code, 'code', 'SESSION_CHANGED'),
+        ),
+      );
+      metadata.result.complete({});
+      await rejected;
+      expect(sends, 0);
+    },
+  );
+
+  for (final status in [200, 401]) {
+    test(
+      'late auth response $status from a previous backend is discarded',
+      () async {
+        final started = Completer<void>();
+        final response = Completer<http.Response>();
+        final api = HttpAuthApi(
+          Uri.parse('https://old.music-room.test'),
+          FixedMetadata(),
+          client: MockClient((request) {
+            expect(request.url.host, 'old.music-room.test');
+            started.complete();
+            return response.future;
+          }),
+        );
+        final registration = api.register(
+          'listener@example.com',
+          'private-password',
+        );
+        await started.future;
+        api.baseUrl = Uri.parse('https://new.music-room.test');
+        final rejected = expectLater(
+          registration,
+          throwsA(
+            isA<ApiFailure>()
+                .having((e) => e.code, 'code', 'SESSION_CHANGED')
+                .having((e) => e.statusCode, 'status', isNull),
+          ),
+        );
+        response.complete(
+          http.Response('{"registrationProof":"old-backend-proof"}', status),
+        );
+        await rejected;
+      },
+    );
+  }
+
   test(
     'logout falls back to refresh-backed revocation after access expiry',
     () async {

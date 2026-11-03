@@ -160,6 +160,7 @@ class HttpAuthApi implements AuthApi {
     String? accessToken,
     Map<String, Object?>? body,
   }) async {
+    final requestBaseUrl = baseUrl;
     late final Map<String, String> headers;
     try {
       headers = await _metadata.headers();
@@ -175,14 +176,16 @@ class HttpAuthApi implements AuthApi {
     }
 
     try {
+      _requireBackend(requestBaseUrl);
       if (accessToken != null) headers['Authorization'] = 'Bearer $accessToken';
-      final request = http.Request(method, baseUrl.resolve(path));
+      final request = http.Request(method, requestBaseUrl.resolve(path));
       request.headers.addAll(headers);
       if (body != null) request.body = jsonEncode(body);
       final response = await _client
           .send(request)
           .timeout(const Duration(seconds: 10));
       final text = await response.stream.bytesToString();
+      _requireBackend(requestBaseUrl);
       Map<String, Object?> json = <String, Object?>{};
       if (text.isNotEmpty) {
         final decoded = jsonDecode(text);
@@ -210,6 +213,15 @@ class HttpAuthApi implements AuthApi {
         message: kDebugMode
             ? 'Backend request failed: $error'
             : 'The backend is unavailable.',
+      );
+    }
+  }
+
+  void _requireBackend(Uri requestBaseUrl) {
+    if (baseUrl != requestBaseUrl) {
+      throw const ApiFailure(
+        code: 'SESSION_CHANGED',
+        message: 'Your backend changed. Please try again.',
       );
     }
   }

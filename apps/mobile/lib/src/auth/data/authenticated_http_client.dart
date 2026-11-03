@@ -9,6 +9,7 @@ import 'client_metadata.dart';
 typedef AccessTokenReader = String? Function();
 typedef SessionRefresh = Future<AuthTokens> Function();
 typedef SessionInvalidator = Future<void> Function();
+typedef SessionScopeValidator = bool Function();
 
 /// Shared authenticated transport. It owns retry coordination, not session state.
 class AuthenticatedHttpClient {
@@ -18,6 +19,7 @@ class AuthenticatedHttpClient {
     this.metadata, {
     required this.refreshSession,
     required this.invalidateSession,
+    this.isSessionCurrent,
     http.Client? client,
   }) : _client = client ?? http.Client();
 
@@ -26,19 +28,34 @@ class AuthenticatedHttpClient {
   final ClientMetadataProvider metadata;
   final SessionRefresh refreshSession;
   final SessionInvalidator invalidateSession;
+  final SessionScopeValidator? isSessionCurrent;
   final http.Client _client;
+
+  void _requireCurrentSession(Uri expectedBaseUrl) {
+    if (baseUrl != expectedBaseUrl || isSessionCurrent?.call() == false) {
+      throw const ApiFailure(
+        code: 'SESSION_CHANGED',
+        message: 'Your session changed. Please try again.',
+      );
+    }
+  }
+
   Future<http.Response> request(
     String method,
     String path, {
     Map<String, Object?>? body,
   }) async {
+    final requestBaseUrl = baseUrl;
+    _requireCurrentSession(requestBaseUrl);
     final originalToken = accessToken();
     final response = await _send(
       method,
       path,
+      requestBaseUrl: requestBaseUrl,
       body: body,
       token: originalToken,
     );
+    _requireCurrentSession(requestBaseUrl);
     if (response.statusCode != 401 || originalToken == null) return response;
 
     final currentToken = accessToken();
@@ -49,11 +66,22 @@ class AuthenticatedHttpClient {
       try {
         retryToken = (await refreshSession()).accessToken;
       } catch (error) {
-        await invalidateSession();
+        _requireCurrentSession(requestBaseUrl);
+        if (error is ApiFailure && error.statusCode == 401) {
+          await invalidateSession();
+        }
         rethrow;
       }
     }
-    final retry = await _send(method, path, body: body, token: retryToken);
+    _requireCurrentSession(requestBaseUrl);
+    final retry = await _send(
+      method,
+      path,
+      requestBaseUrl: requestBaseUrl,
+      body: body,
+      token: retryToken,
+    );
+    _requireCurrentSession(requestBaseUrl);
     if (retry.statusCode == 401) await invalidateSession();
     return retry;
   }
@@ -61,16 +89,17 @@ class AuthenticatedHttpClient {
   Future<http.Response> _send(
     String method,
     String path, {
+    required Uri requestBaseUrl,
     Map<String, Object?>? body,
     String? token,
   }) async {
     try {
       final headers = await metadata.headers();
-      final currentToken = token ?? accessToken();
-      if (currentToken != null) {
-        headers['Authorization'] = 'Bearer $currentToken';
+      _requireCurrentSession(requestBaseUrl);
+      if (token != null) {
+        headers['Authorization'] = 'Bearer $token';
       }
-      final request = http.Request(method, baseUrl.resolve(path));
+      final request = http.Request(method, requestBaseUrl.resolve(path));
       request.headers.addAll(headers);
       if (body != null) request.body = jsonEncode(body);
       final streamed = await _client

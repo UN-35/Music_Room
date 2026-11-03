@@ -177,6 +177,7 @@ allowed only in the Android debug manifest; deployed environments must use HTTPS
 | `make migration-generate NAME=Name` | Generate a reviewed schema migration. |
 | `make openapi-generate` | Regenerate `openapi/music-room.yaml`. |
 | `make mobile-check` | Verify Dart format, analysis, and Flutter tests. |
+| `make mobile-linux-check` | Run the pinned Linux widget and screenshot reference checks. |
 | `make mobile-demo-setup` | Prepare two verified evaluator accounts and DemoProvider fixtures through public APIs. |
 | `make mobile-integration DEVICE=<id>` | Run the deterministic M10 Android UI/platform fixture harness. |
 | `make mobile-live-integration DEVICE=<id>` | Run real-stack Android E2E after `make mobile-demo-setup`. |
@@ -303,6 +304,8 @@ docs/                      Requirements, architecture, roadmap, ADRs
 - [Requirements and traceability](docs/REQUIREMENTS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Incremental roadmap](docs/ROADMAP.md)
+- [Remaining release checklist](docs/RELEASE_CHECKLIST.md)
+- [Mobile validation environments](docs/MOBILE_VALIDATION.md)
 - [Architecture decisions](docs/DECISIONS.md)
 - [Music Room threat model](docs/THREAT_MODEL.md)
 - [Code/configuration security review](docs/SECURITY_REVIEW.md)

@@ -11,7 +11,7 @@ DART ?= dart
 	backend-typecheck backend-format-check backend-build backend-check \
 	migration-run migration-revert migration-show migration-generate \
 	openapi-generate openapi-check mobile-run mobile-analyze mobile-test \
-	mobile-format-check mobile-check vote-load vote-load-setup \
+	mobile-format-check mobile-check mobile-linux-check vote-load vote-load-setup \
 	playlist-load playlist-load-setup \
 	control-load control-load-setup \
 	mobile-demo-setup mobile-integration mobile-live-integration \
@@ -101,6 +101,9 @@ mobile-format-check: ## Check Dart formatting without modifying files.
 
 mobile-check: mobile-format-check mobile-analyze mobile-test ## Validate the mobile application.
 
+mobile-linux-check: ## Run pinned Flutter checks against Linux screenshot baselines.
+	MUSIC_ROOM_FLUTTER_COMMAND="$(FLUTTER)" sh ./scripts/check-mobile-linux.sh
+
 mobile-integration: ## Run the deterministic M10 Android UI/platform harness; pass DEVICE=<id>.
 	@test -n "$(DEVICE)" || (printf '%s\n' 'DEVICE is required.' && exit 1)
 	cd apps/mobile && $(FLUTTER) test integration_test/mobile_experience_test.dart -d $(DEVICE)
@@ -108,7 +111,7 @@ mobile-integration: ## Run the deterministic M10 Android UI/platform harness; pa
 mobile-live-integration: ## Run real-stack M10 Android E2E; pass DEVICE=<id> after mobile-demo-setup.
 	@test -n "$(DEVICE)" || (printf '%s\n' 'DEVICE is required.' && exit 1)
 	@test -f /tmp/music-room-mobile-demo-defines.json || (printf '%s\n' 'Run make mobile-demo-setup first.' && exit 1)
-	cd apps/mobile && $(FLUTTER) test integration_test/live_mobile_e2e_test.dart -d $(DEVICE) --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json
+	cd apps/mobile && $(FLUTTER) test integration_test/live_mobile_e2e_test.dart -d $(DEVICE) --dart-define=LIVE_E2E_REQUIRED=true --dart-define-from-file=/tmp/music-room-mobile-demo-defines.json
 
 mobile-demo-setup: ## Prepare public-API-only evaluator accounts and DemoProvider data.
 	node scripts/setup-mobile-demo.mjs

@@ -1,3 +1,5 @@
+import '../domain/auth_models.dart';
+
 typedef RealtimeRefresh = Future<void> Function();
 typedef RealtimeInvalidator = Future<void> Function();
 
@@ -38,8 +40,13 @@ class RealtimeAuthLifecycle {
     try {
       await refreshSession!();
       if (!_invalidated) await reconnect();
-    } on Object {
-      await _invalidate(dispose);
+    } on Object catch (error) {
+      if (error is ApiFailure && error.statusCode == 401) {
+        await _invalidate(dispose);
+      } else {
+        // A later socket reconnect may retry after network/server recovery.
+        _refreshAttempted = false;
+      }
     }
   }
 
