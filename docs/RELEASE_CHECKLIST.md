@@ -10,9 +10,10 @@ Keep credentials, tokens, device serials, and private payloads out of evidence.
 - [ ] Run the full Flutter format, analysis, widget/golden, and accessibility checks
   with the pinned CI toolchain; investigate failures rather than regenerating images
   solely to obtain a pass.
-- [ ] Obtain passing hosted fixture and real-stack Android integration evidence for
-  the final commit, including login, all three collaboration services, backend
-  switching, and exact-session revocation.
+- [x] Fixture and real-stack Android integration evidence: 6/6 twice on a local
+  Android 16 arm64 emulator, commit `a0c2fe6` (login, all three services, backend
+  switching, exact-session revocation). See `MOBILE_VALIDATION.md`.
+- [ ] Same suites green in the hosted `android-live-integration` job on the final commit.
 - [ ] Run the physical Android smoke in `DEMO_GUIDE.md`: install/launch, login,
   navigation, Track Vote, Playlist, Control, Community/Music, Sessions, connectivity,
   just-in-time location permission, and sign-out. Record model, Android/app versions,

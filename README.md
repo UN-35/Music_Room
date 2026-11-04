@@ -4,17 +4,19 @@ Music Room is an Android-first, connected, collaborative music application for t
 curriculum. The planned product implements Music Track Vote, Music Playlist Editor, and
 Music Control Delegation.
 
-**Current status:** Milestones 6-9 are complete. Hosted PostgreSQL 17 and Socket.IO
-integration suites now prove the Track Vote race/policy matrix, playlist revision and
-two-client reconnect convergence, and delegated-control authorization, sequencing,
-lease, failure, and realtime behavior. Hosted k6 vote, playlist-conflict, and control
-smokes pass their correctness and latency thresholds. Milestone 9's audit/API hardening,
-session/device management, exact-session realtime revocation, Android, Web, and final
-security evidence are green in GitHub Actions run 38136628882. The final Android
-physical-device release smoke remains scheduled for Milestones 10/12. Milestone 10
-Pass A is complete (hosted run 38160250981); Pass B adds a distinct real-stack Android
-emulator suite and reviewed screen goldens. M10 remains open until the documented
-physical-device smoke is executed on an authorized Android phone.
+**Current status (2026-11-04):** Milestones 1–9 and 11 are complete. All three services
+and the mobile app work end to end; Milestone 10 needs only a green hosted emulator run
+and the physical-phone smoke, and Milestone 12 is the release rehearsal.
+
+- **Android:** the fixture and real-backend suites pass 6/6 on an Android 16 emulator
+  ([`MOBILE_VALIDATION.md`](docs/MOBILE_VALIDATION.md)).
+- **Capacity:** 1,600 simultaneous users across all three services within the SLO
+  (p95 22 ms sustained, zero unexpected failures) on an Apple M1 / 8 GiB host
+  ([`CAPACITY.md`](docs/CAPACITY.md)).
+- **Resilience:** Redis and PostgreSQL outage drills and backup/restore pass
+  ([`OPERATIONS.md`](docs/OPERATIONS.md)).
+- **Evidence:** every subject requirement mapped to its test and demo step
+  ([`EVALUATION.md`](docs/EVALUATION.md)).
 
 ## Foundation stack
 
