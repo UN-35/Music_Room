@@ -20,6 +20,7 @@ class AuthController extends ChangeNotifier {
   String? pendingEmail;
   String? message;
   String? error;
+  List<FieldError> fieldErrors = const [];
   String? _errorCode;
   bool busy = false;
   String? _accessToken;
@@ -252,6 +253,7 @@ class AuthController extends ChangeNotifier {
     phase = AuthPhase.signedOut;
     message = 'Backend changed. Sign in again for this environment.';
     error = null;
+    fieldErrors = const [];
     _errorCode = null;
     notifyListeners();
   }
@@ -259,6 +261,7 @@ class AuthController extends ChangeNotifier {
   void clearFeedback() {
     message = null;
     error = null;
+    fieldErrors = const [];
     _errorCode = null;
     notifyListeners();
   }
@@ -269,6 +272,7 @@ class AuthController extends ChangeNotifier {
     _registrationProof = null;
     await _clearRegistrationSafely();
     error = null;
+    fieldErrors = const [];
     _errorCode = null;
     notifyListeners();
   }
@@ -348,6 +352,7 @@ class AuthController extends ChangeNotifier {
   Future<bool> _perform(Future<void> Function() action) async {
     busy = true;
     error = null;
+    fieldErrors = const [];
     _errorCode = null;
     message = null;
     notifyListeners();
@@ -356,6 +361,7 @@ class AuthController extends ChangeNotifier {
       return true;
     } on ApiFailure catch (failure) {
       error = failure.message;
+      fieldErrors = failure.fieldErrors;
       _errorCode = failure.code;
       return false;
     } on Object {
