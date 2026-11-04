@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/authenticated_shell.dart';
 import '../../config/api_config.dart';
+import '../../config/app_flags.dart';
 import '../../control/control_api.dart';
 import '../../control/control_realtime.dart';
 import '../../control/control_screen.dart';
@@ -14,6 +15,7 @@ import '../../providers/provider_api.dart';
 import '../../providers/provider_screen.dart';
 import '../../social/social_api.dart';
 import '../../social/social_screen.dart';
+import '../../ui/music_room_ui.dart';
 import '../../vote_events/vote_events_api.dart';
 import '../../vote_events/vote_events_realtime.dart';
 import '../../vote_events/vote_events_screen.dart';
@@ -54,15 +56,16 @@ class WelcomeScreen extends ConsumerWidget {
       appBar: _appBar(
         context,
         actions: [
-          IconButton(
-            tooltip: 'Backend settings',
-            onPressed: () => _open(
-              context,
-              'backend_settings',
-              const BackendSettingsScreen(),
+          if (AppFlags.showDevTools)
+            IconButton(
+              tooltip: 'Backend settings',
+              onPressed: () => _open(
+                context,
+                'backend_settings',
+                const BackendSettingsScreen(),
+              ),
+              icon: const Icon(Icons.settings_outlined),
             ),
-            icon: const Icon(Icons.settings_outlined),
-          ),
         ],
       ),
       body: _PageBody(
@@ -931,33 +934,137 @@ class _PasswordField extends StatelessWidget {
   }
 }
 
-class _Feedback extends StatelessWidget {
+class _Feedback extends ConsumerStatefulWidget {
   const _Feedback({required this.auth});
 
   final AuthController auth;
 
   @override
+  ConsumerState<_Feedback> createState() => _FeedbackState();
+}
+
+class _FeedbackState extends ConsumerState<_Feedback> {
+  String? _lastToast;
+
+  @override
   Widget build(BuildContext context) {
-    final text = auth.error ?? auth.message;
+    final auth = widget.auth;
     if (auth.busy) {
       return const Padding(
         padding: EdgeInsets.only(top: 20),
         child: Center(child: CircularProgressIndicator()),
       );
     }
-    if (text == null) return const SizedBox.shrink();
+    _maybeShowSuccessToast();
+    final error = auth.error;
+    if (error == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(top: 20),
-      child: Text(
-        text,
+      child: Card(
         key: const Key('auth-feedback'),
-        style: TextStyle(
-          color: auth.error == null
-              ? Theme.of(context).colorScheme.primary
-              : Theme.of(context).colorScheme.error,
+        color: scheme.errorContainer,
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Icon(
+                  Icons.error_outline,
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        error,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(color: scheme.onErrorContainer),
+                      ),
+                      if (auth.fieldErrors.isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        for (final fieldError in auth.fieldErrors)
+                          Padding(
+                            padding: const EdgeInsets.only(top: AppSpacing.xs),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('•'),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    fieldError.message,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: scheme.onErrorContainer,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Dismiss',
+                onPressed: ref.read(authControllerProvider).clearFeedback,
+                icon: Icon(
+                  Icons.close,
+                  size: 20,
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  void _maybeShowSuccessToast() {
+    final message = widget.auth.message;
+    if (message == null) {
+      _lastToast = null;
+      return;
+    }
+    if (widget.auth.error != null || message == _lastToast) return;
+    _lastToast = message;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final scheme = Theme.of(context).colorScheme;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Row(
+              children: [
+                Icon(Icons.check_circle_outline, color: scheme.onPrimary),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    message,
+                    style: TextStyle(color: scheme.onPrimary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+    });
   }
 }
 

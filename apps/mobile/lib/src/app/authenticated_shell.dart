@@ -5,6 +5,7 @@ import '../auth/application/auth_controller.dart';
 import '../auth/application/auth_providers.dart';
 import '../auth/presentation/auth_screens.dart';
 import '../auth/presentation/sessions_screen.dart';
+import '../config/app_flags.dart';
 import '../control/control_screen.dart';
 import '../health/health_client.dart';
 import '../playlists/playlist_screen.dart';
@@ -225,44 +226,45 @@ class _HomeDashboardState extends State<HomeDashboard> {
                   'Choose a collaborative service to begin. Your account and backend session are shared across the app.',
                 ),
                 const SizedBox(height: AppSpacing.md),
-                Wrap(
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.sm,
-                  children: [
-                    AppStatusChip(
-                      label: _checking
-                          ? 'Checking backend'
-                          : _online
-                          ? 'Backend ready'
-                          : 'Backend unavailable',
-                      tone: _checking
-                          ? AppStatusTone.neutral
-                          : _online
-                          ? AppStatusTone.positive
-                          : AppStatusTone.negative,
-                    ),
-                    AppStatusChip(
-                      label: _providerReady
-                          ? 'DemoProvider ready'
-                          : 'DemoProvider not connected',
-                      tone: _providerReady
-                          ? AppStatusTone.positive
-                          : AppStatusTone.warning,
-                    ),
-                    AppStatusChip(
-                      label:
-                          '$_deviceCount playback device${_deviceCount == 1 ? '' : 's'}',
-                    ),
-                    AppStatusChip(
-                      label: widget.services.auth.user?.emailVerified == true
-                          ? 'Account verified'
-                          : 'Verification needed',
-                      tone: widget.services.auth.user?.emailVerified == true
-                          ? AppStatusTone.positive
-                          : AppStatusTone.warning,
-                    ),
-                  ],
-                ),
+                if (AppFlags.showDevTools)
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      AppStatusChip(
+                        label: _checking
+                            ? 'Checking backend'
+                            : _online
+                            ? 'Backend ready'
+                            : 'Backend unavailable',
+                        tone: _checking
+                            ? AppStatusTone.neutral
+                            : _online
+                            ? AppStatusTone.positive
+                            : AppStatusTone.negative,
+                      ),
+                      AppStatusChip(
+                        label: _providerReady
+                            ? 'DemoProvider ready'
+                            : 'DemoProvider not connected',
+                        tone: _providerReady
+                            ? AppStatusTone.positive
+                            : AppStatusTone.warning,
+                      ),
+                      AppStatusChip(
+                        label:
+                            '$_deviceCount playback device${_deviceCount == 1 ? '' : 's'}',
+                      ),
+                      AppStatusChip(
+                        label: widget.services.auth.user?.emailVerified == true
+                            ? 'Account verified'
+                            : 'Verification needed',
+                        tone: widget.services.auth.user?.emailVerified == true
+                            ? AppStatusTone.positive
+                            : AppStatusTone.warning,
+                      ),
+                    ],
+                  ),
                 const AppSectionHeader(
                   'Collaborate',
                   subtitle: 'The three required Music Room services',
@@ -456,25 +458,29 @@ class AccountTab extends StatelessWidget {
                     ],
                   ),
                 ),
-                const AppSectionHeader('App environment'),
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.dns_outlined),
-                    title: const Text('Backend settings'),
-                    subtitle: Text(
-                      auth.baseUrl.toString(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        settings: const RouteSettings(name: 'backend_settings'),
-                        builder: (_) => const BackendSettingsScreen(),
+                if (AppFlags.showDevTools) ...[
+                  const AppSectionHeader('App environment'),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.dns_outlined),
+                      title: const Text('Backend settings'),
+                      subtitle: Text(
+                        auth.baseUrl.toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          settings: const RouteSettings(
+                            name: 'backend_settings',
+                          ),
+                          builder: (_) => const BackendSettingsScreen(),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
                 const SizedBox(height: AppSpacing.lg),
                 OutlinedButton.icon(
                   key: const Key('logout-button'),
