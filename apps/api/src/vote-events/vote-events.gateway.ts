@@ -1,4 +1,4 @@
-import { forwardRef, Inject, Injectable } from "@nestjs/common";
+import { forwardRef, Inject, Injectable, Logger } from "@nestjs/common";
 import {
   ConnectedSocket,
   MessageBody,
@@ -35,6 +35,7 @@ type AuthSocket = Socket & { userId?: string; sessionId?: string };
 })
 export class VoteEventsGateway implements OnGatewayConnection {
   @WebSocketServer() server!: Server;
+  private readonly logger = new Logger(VoteEventsGateway.name);
   constructor(
     private readonly dataSource: DataSource,
     private readonly tokens: AccessTokenService,
@@ -190,6 +191,7 @@ export class VoteEventsGateway implements OnGatewayConnection {
       const sockets = await this.server
         .in(sessionRoom(row.aggregateId))
         .fetchSockets();
+      let disconnected = 0;
       for (const socket of sockets) {
         const candidate = socket as unknown as AuthSocket;
         if (candidate.sessionId !== row.aggregateId) continue;
@@ -198,7 +200,11 @@ export class VoteEventsGateway implements OnGatewayConnection {
           eventId: row.id,
         });
         candidate.disconnect(true);
+        disconnected += 1;
       }
+      this.logger.log(
+        `Session revocation event=${row.id} disconnected ${disconnected} socket(s)`,
+      );
       return true;
     }
     if (row.topic.startsWith("control.")) {

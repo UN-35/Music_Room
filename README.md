@@ -313,6 +313,9 @@ docs/                      Requirements, architecture, roadmap, ADRs
 ## Project documents
 
 - [Requirements and traceability](docs/REQUIREMENTS.md)
+- [Evaluation evidence map](docs/EVALUATION.md): each requirement, its test, and how to demo it
+- [Capacity and load report](docs/CAPACITY.md)
+- [Operations runbook](docs/OPERATIONS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Incremental roadmap](docs/ROADMAP.md)
 - [Remaining release checklist](docs/RELEASE_CHECKLIST.md)

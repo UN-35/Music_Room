@@ -552,6 +552,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
             const ListTile(subtitle: Text('You have no playlists yet.')),
           ..._mine.map(
             (playlist) => ListTile(
+              key: Key('playlist-mine-${playlist['id']}'),
               title: Text('${playlist['title']}'),
               subtitle: Text('${playlist['visibility']}'),
               selected: playlist['id'] == _selected?['id'],
