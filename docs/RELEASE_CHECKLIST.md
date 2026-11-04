@@ -58,7 +58,11 @@ Completed 2026-11-03 on commit `fc1c220`; evidence in [`CAPACITY.md`](CAPACITY.m
 ## Milestone 12 — Mandatory evaluation release
 
 - [ ] Resolve remaining defects and review API/schema migration safety.
-- [ ] Run full CI twice from clean state and rehearse fresh-machine setup.
+- [x] Fresh-clone rehearsal (2026-11-04, commit `53a1896`): `git clone` → `make setup`
+  (private `.env`, locked installs, tree unchanged) → `make backend-check` (51 tests,
+  lint, typecheck, build, OpenAPI drift) → 12 migrations on an empty database → API
+  ready with Swagger. Docker Compose was not available on that host; CI covers it.
+- [ ] Run full CI twice from clean state.
 - [ ] Check dependency and secret gates; review remaining moderate advisories.
 - [ ] Map every mandatory requirement in `REQUIREMENTS.md` to passing evidence and a
   concrete evaluator demo step; reread against the supplied subject PDF.
