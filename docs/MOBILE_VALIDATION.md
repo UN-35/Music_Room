@@ -58,6 +58,28 @@ SHA-256 manifest is `1baa06c7b0911eb89596a12457c8671049f9775ef598d4f1dc1f4d00d24
 This snapshot contains local changes on top of `27df9a3d3a3265e8f6cce137d06498c527ab5bd8`;
 it is not represented as a clean-clone or hosted run.
 
+## Local Android emulator run
+
+On 2026-11-04, `integration_test/ci_android_test.dart` (the same entrypoint CI uses)
+ran on a local Android 16 (API 36, arm64-v8a) Pixel 6 emulator with
+`LIVE_E2E_REQUIRED=true`, against the real API, PostgreSQL 17.11, Redis 7.4.9,
+DemoProvider, and Socket.IO. Result: **6/6 passed, twice** (fixture tests A–E and the
+real-backend evaluator journey), commit `a0c2fe6`.
+
+Getting there found three problems, all fixed in that commit:
+
+- **App bug:** when a session ended (server revocation, rejected refresh, or sign-out
+  from Sessions & devices) the app signed out, but a pushed feature screen stayed on
+  top of the sign-in screen. The app now closes pushed screens on sign-out.
+- **Double pop:** Backend settings popped itself after the backend switch had already
+  closed it, removing the root route. It now pops only while it is current.
+- **Test isolation:** the journey tapped the first "Evaluator Track Vote" in the list,
+  which on a shared backend may be another run's event. It now targets its own event and
+  playlist by ID.
+
+The server log confirmed the revocation reached exactly one socket. The Android app's
+screen views and lifecycle events appear in `audit_logs` with `platform = android`.
+
 ## Hosted Android boot failure
 
 [CI run 39278840417](https://github.com/UN-35/Music_Room/actions/runs/39278840417)

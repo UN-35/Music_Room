@@ -196,13 +196,12 @@ dependency audit, secret scan, and manual OWASP-oriented review.
 
 ## Milestone 10 - Complete mobile experience
 
-**Progress:** Pass A is complete; hosted run 38160250981 is green. Pass B is in
-progress. The deterministic Android fixture harness is retained and accurately scoped,
-and a separate real-stack Android suite now drives UI login, Track Vote, playlist,
-delegated control, backend switching, and exact-session revocation against the public
-API, PostgreSQL, Redis, DemoProvider, and authenticated realtime clients. Representative
-screen goldens and the automated accessibility/viewport review are in place. Hosted
-emulator execution and physical-device smoke remain evidence gates; M10 is not complete.
+**Progress:** Pass A is complete (hosted run 38160250981). Pass B: on 2026-11-04 the
+fixture harness and the real-stack journey passed 6/6, twice, on a local Android 16
+arm64 emulator against the real API, PostgreSQL, Redis, DemoProvider, and live sockets
+(commit `a0c2fe6`). That run found and fixed one user-facing bug: ending a session left
+the user on the pushed feature screen. Remaining gates: a green hosted emulator run on
+the final commit and the physical-device smoke in `DEMO_GUIDE.md`.
 
 **What gets built:** Cohesive navigation and visual system across all mandatory flows,
 loading/empty/offline-error/reconnect/conflict states, just-in-time permissions,
