@@ -60,7 +60,7 @@ class _MusicRoomAppState extends State<MusicRoomApp> {
         navigatorKey: _navigatorKey,
         debugShowCheckedModeBanner: false,
         title: 'Music Room',
-        theme: MusicRoomTheme.light(),
+        theme: MusicRoomTheme.dark(),
         navigatorObservers: [?_telemetryObserver],
         home: const AuthRoot(),
       ),

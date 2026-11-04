@@ -251,7 +251,7 @@ void main() {
     expect(find.byKey(const Key('home-track-vote')), findsOneWidget);
     await controller.invalidateFromTransport();
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('login-button')), findsOneWidget);
+    expect(find.byKey(const Key('sign-in-screen')), findsOneWidget);
   });
 
   testWidgets('E: backend switching signs out the previous environment', (
@@ -263,6 +263,6 @@ void main() {
     await controller.changeBackendUrl('http://backend-b.test:4000');
     await tester.pumpAndSettle();
     expect(controller.baseUrl, Uri.parse('http://backend-b.test:4000'));
-    expect(find.byKey(const Key('login-button')), findsOneWidget);
+    expect(find.byKey(const Key('sign-in-screen')), findsOneWidget);
   });
 }

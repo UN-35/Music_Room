@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/authenticated_shell.dart';
@@ -15,6 +16,7 @@ import '../../providers/provider_api.dart';
 import '../../providers/provider_screen.dart';
 import '../../social/social_api.dart';
 import '../../social/social_screen.dart';
+import '../../ui/app_colors.dart';
 import '../../ui/music_room_ui.dart';
 import '../../vote_events/vote_events_api.dart';
 import '../../vote_events/vote_events_realtime.dart';
@@ -37,7 +39,7 @@ class AuthRoot extends ConsumerWidget {
       AuthPhase.restoring => const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       ),
-      AuthPhase.signedOut => const WelcomeScreen(),
+      AuthPhase.signedOut => const SignInScreen(),
       AuthPhase.verificationRequired => const VerificationScreen(),
       AuthPhase.authenticated => AuthenticatedShell(
         key: ValueKey('${auth.baseUrl}:${auth.user?.id}'),
@@ -46,90 +48,207 @@ class AuthRoot extends ConsumerWidget {
   }
 }
 
-class WelcomeScreen extends ConsumerWidget {
-  const WelcomeScreen({super.key});
+class SignInScreen extends ConsumerStatefulWidget {
+  const SignInScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SignInScreen> createState() => _SignInScreenState();
+}
+
+class _SignInScreenState extends ConsumerState<SignInScreen> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    await ref.read(authControllerProvider).login(_email.text, _password.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    final textTheme = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: _appBar(
-        context,
-        actions: [
-          if (AppFlags.showDevTools)
-            IconButton(
-              tooltip: 'Backend settings',
-              onPressed: () => _open(
-                context,
-                'backend_settings',
-                const BackendSettingsScreen(),
-              ),
-              icon: const Icon(Icons.settings_outlined),
-            ),
-        ],
-      ),
-      body: _PageBody(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      key: const Key('sign-in-screen'),
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Stack(
           children: [
-            Text(
-              'Listen together',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Create an account or sign in to continue.',
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 32),
-            FilledButton.icon(
-              key: const Key('register-button'),
-              onPressed: auth.busy
-                  ? null
-                  : () => _open(context, 'register', const RegisterScreen()),
-              icon: const Icon(Icons.person_add_alt_1),
-              label: const Text('Create account'),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const Key('login-button'),
-              onPressed: auth.busy
-                  ? null
-                  : () => _open(context, 'login', const LoginScreen()),
-              icon: const Icon(Icons.login),
-              label: const Text('Sign in'),
-            ),
-            const SizedBox(height: 24),
-            const Row(
-              children: [
-                Expanded(child: Divider()),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12),
-                  child: Text('or'),
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpacing.lg,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 520),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'Music Room',
+                                style: textTheme.headlineMedium?.copyWith(
+                                  fontSize: 34,
+                                  letterSpacing: -0.5,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              Text(
+                                'Pick the music together, wherever you are.',
+                                style: textTheme.bodyLarge?.copyWith(
+                                  color: AppColors.textMuted,
+                                  height: 1.4,
+                                ),
+                              ),
+                              const SizedBox(
+                                height: AppSpacing.xl + AppSpacing.sm,
+                              ),
+                              _EmailField(controller: _email),
+                              const SizedBox(height: AppSpacing.md),
+                              _PasswordField(
+                                controller: _password,
+                                label: 'Password',
+                              ),
+                              const SizedBox(height: AppSpacing.lg),
+                              FilledButton(
+                                key: const Key('login-submit'),
+                                onPressed: auth.busy ? null : _submit,
+                                child: const Text('Sign in'),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              TextButton(
+                                key: const Key('forgot-password-button'),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.accent,
+                                  minimumSize: Size.zero,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: AppSpacing.sm,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: auth.busy
+                                    ? null
+                                    : () => _open(
+                                        context,
+                                        'password_reset',
+                                        const PasswordResetScreen(),
+                                      ),
+                                child: const Text('Forgot your password?'),
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+                              const _OrDivider(),
+                              const SizedBox(height: AppSpacing.md),
+                              FilledButton(
+                                key: const Key('google-sign-in-button'),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: AppColors.surface,
+                                  foregroundColor: AppColors.textPrimary,
+                                ),
+                                onPressed: auth.busy
+                                    ? null
+                                    : () => auth.googleAuthenticate(
+                                        GoogleAuthIntent.signIn,
+                                      ),
+                                child: const Text('Continue with Google'),
+                              ),
+                              const SizedBox(height: AppSpacing.lg),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'New here?',
+                                    style: textTheme.bodyMedium?.copyWith(
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    key: const Key('register-button'),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppColors.accent,
+                                      minimumSize: const Size(0, 40),
+                                      padding: EdgeInsets.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: auth.busy
+                                        ? null
+                                        : () => _open(
+                                            context,
+                                            'register',
+                                            const RegisterScreen(),
+                                          ),
+                                    child: const Text('Create an account'),
+                                  ),
+                                ],
+                              ),
+                              _Feedback(auth: auth),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                Expanded(child: Divider()),
-              ],
+              ),
             ),
-            const SizedBox(height: 24),
-            OutlinedButton.icon(
-              key: const Key('google-sign-in-button'),
-              onPressed: auth.busy
-                  ? null
-                  : () => auth.googleAuthenticate(GoogleAuthIntent.signIn),
-              icon: const Icon(Icons.account_circle_outlined),
-              label: const Text('Sign in with Google'),
-            ),
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: auth.busy
-                  ? null
-                  : () => auth.googleAuthenticate(GoogleAuthIntent.register),
-              child: const Text('Create account with Google'),
-            ),
-            _Feedback(auth: auth),
+            if (AppFlags.showDevTools)
+              Positioned(
+                top: 0,
+                right: 0,
+                child: SafeArea(
+                  child: IconButton(
+                    tooltip: 'Backend settings',
+                    onPressed: () => _open(
+                      context,
+                      'backend_settings',
+                      const BackendSettingsScreen(),
+                    ),
+                    icon: const Icon(Icons.settings_outlined),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _OrDivider extends StatelessWidget {
+  const _OrDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Expanded(child: Divider(height: 1, thickness: 1)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: Text(
+            'or',
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: AppColors.textMuted),
+          ),
+        ),
+        const Expanded(child: Divider(height: 1, thickness: 1)),
+      ],
     );
   }
 }
@@ -180,66 +299,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           onPressed: auth.busy ? null : _submit,
           child: const Text('Create account'),
         ),
-      ],
-    );
-  }
-}
-
-class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
-
-  @override
-  ConsumerState<LoginScreen> createState() => _LoginScreenState();
-}
-
-class _LoginScreenState extends ConsumerState<LoginScreen> {
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-
-  @override
-  void dispose() {
-    _email.dispose();
-    _password.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final controller = ref.read(authControllerProvider);
-    final succeeded = await controller.login(_email.text, _password.text);
-    if (mounted &&
-        (succeeded || controller.phase == AuthPhase.verificationRequired)) {
-      Navigator.of(context).pop();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final auth = ref.watch(authControllerProvider);
-    return _AuthFormScaffold(
-      title: 'Sign in',
-      auth: auth,
-      children: [
-        _EmailField(controller: _email),
-        const SizedBox(height: 16),
-        _PasswordField(controller: _password, label: 'Password'),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton(
-            onPressed: auth.busy
-                ? null
-                : () => _open(
-                    context,
-                    'password_reset',
-                    const PasswordResetScreen(),
-                  ),
-            child: const Text('Forgot password?'),
-          ),
-        ),
-        const SizedBox(height: 8),
-        FilledButton(
-          key: const Key('login-submit'),
-          onPressed: auth.busy ? null : _submit,
-          child: const Text('Sign in'),
+        const SizedBox(height: AppSpacing.md),
+        TextButton(
+          key: const Key('google-register-button'),
+          onPressed: auth.busy
+              ? null
+              : () => auth.googleAuthenticate(GoogleAuthIntent.register),
+          child: const Text('Create account with Google'),
         ),
       ],
     );
@@ -903,10 +969,7 @@ class _EmailField extends StatelessWidget {
       controller: controller,
       keyboardType: TextInputType.emailAddress,
       autofillHints: const [AutofillHints.email],
-      decoration: const InputDecoration(
-        labelText: 'Email',
-        prefixIcon: Icon(Icons.email_outlined),
-      ),
+      decoration: const InputDecoration(labelText: 'Email'),
     );
   }
 }
@@ -926,10 +989,7 @@ class _PasswordField extends StatelessWidget {
       enableSuggestions: false,
       autocorrect: false,
       autofillHints: const [AutofillHints.password],
-      decoration: InputDecoration(
-        labelText: label,
-        prefixIcon: const Icon(Icons.lock_outline),
-      ),
+      decoration: InputDecoration(labelText: label),
     );
   }
 }
@@ -1070,8 +1130,6 @@ class _FeedbackState extends ConsumerState<_Feedback> {
 
 PreferredSizeWidget _appBar(BuildContext context, {List<Widget>? actions}) {
   return AppBar(
-    backgroundColor: const Color(0xFF202728),
-    foregroundColor: Colors.white,
     title: const Row(
       children: [
         Icon(Icons.library_music_outlined),
