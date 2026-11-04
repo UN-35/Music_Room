@@ -24,6 +24,8 @@ const _collaboratorPassword = String.fromEnvironment(
 const _deviceId = String.fromEnvironment('LIVE_E2E_DEVICE_ID');
 const _grantId = String.fromEnvironment('LIVE_E2E_GRANT_ID');
 const _backendB = String.fromEnvironment('LIVE_E2E_BACKEND_B_URL');
+const _voteEventId = String.fromEnvironment('LIVE_E2E_VOTE_EVENT_ID');
+const _playlistId = String.fromEnvironment('LIVE_E2E_PLAYLIST_ID');
 
 class _RemoteClientMetadata implements ClientMetadataProvider {
   var _request = 0;
@@ -139,6 +141,8 @@ void main() {
     'LIVE_E2E_DEVICE_ID': _deviceId,
     'LIVE_E2E_GRANT_ID': _grantId,
     'LIVE_E2E_BACKEND_B_URL': _backendB,
+    'LIVE_E2E_VOTE_EVENT_ID': _voteEventId,
+    'LIVE_E2E_PLAYLIST_ID': _playlistId,
   }, mustRun: const bool.fromEnvironment('LIVE_E2E_REQUIRED'));
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -161,15 +165,20 @@ void main() {
       expect(find.textContaining('playback device'), findsOneWidget);
 
       // Track Vote: public event, real catalog, suggestion, vote, and REST reload.
+      // Target this run's event by ID: a shared backend lists every public event.
+      final ownEvent = find.byKey(const Key('vote-event-$_voteEventId'));
       await _openHomeFeature(tester, const Key('home-track-vote'));
-      await _pumpUntil(tester, find.text('Evaluator Track Vote'));
-      await _tapVisible(tester, find.text('Evaluator Track Vote'));
-      await _pumpUntil(tester, find.text('DemoProvider search'));
+      await _scrollTo(tester, ownEvent);
+      await _tapVisible(tester, ownEvent);
+      await _scrollTo(tester, find.text('DemoProvider search'));
       await tester.enterText(
         find.widgetWithText(TextField, 'DemoProvider search'),
         'blue',
       );
-      await _tapVisible(tester, find.widgetWithText(OutlinedButton, 'Search'));
+      // Submit from the keyboard, as a user would; the on-screen keyboard can
+      // unmount the Search button in a long lazily built list.
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
       await _scrollTo(tester, find.text('Blue Hour'));
       await _tapVisible(tester, find.byTooltip('Suggest this track'));
       await _scrollTo(tester, find.textContaining('0 votes'));
@@ -177,14 +186,16 @@ void main() {
       await _scrollTo(tester, find.textContaining('1 votes'));
       await _returnHome(tester);
       await _openHomeFeature(tester, const Key('home-track-vote'));
-      await _tapVisible(tester, find.text('Evaluator Track Vote'));
+      await _scrollTo(tester, ownEvent);
+      await _tapVisible(tester, ownEvent);
       await _scrollTo(tester, find.textContaining('1 votes'));
       await _returnHome(tester);
 
       // Playlist: load stable state, add a second canonical track, reorder, reload.
       await _openHomeFeature(tester, const Key('home-playlists'));
-      await _pumpUntil(tester, find.text('Evaluator Playlist'));
-      await _tapVisible(tester, find.text('Evaluator Playlist'));
+      final ownPlaylist = find.byKey(const Key('playlist-mine-$_playlistId'));
+      await _pumpUntil(tester, ownPlaylist);
+      await _tapVisible(tester, ownPlaylist);
       await _scrollTo(tester, find.text('Blue Hour'));
       final search = find.widgetWithText(TextField, 'Search catalog');
       await _scrollTo(tester, search);
@@ -203,7 +214,7 @@ void main() {
       await tester.pump();
       await _scrollTo(tester, find.textContaining('Revision 3'), delta: 260);
       await _tapVisible(tester, find.text('All playlists'));
-      await _tapVisible(tester, find.text('Evaluator Playlist'));
+      await _tapVisible(tester, ownPlaylist);
       await _scrollTo(tester, find.textContaining('Revision 3'));
       await _returnHome(tester);
 

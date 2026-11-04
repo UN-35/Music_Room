@@ -786,7 +786,11 @@ class _BackendSettingsScreenState extends ConsumerState<BackendSettingsScreen> {
       if (confirmed != true) return;
     }
     await auth.changeBackendUrl(candidate.toString());
-    if (mounted) Navigator.pop(context);
+    // Signing out already closed every pushed screen (see MusicRoomApp); popping
+    // again would remove the root route, so only pop while still on top.
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      Navigator.pop(context);
+    }
   }
 
   @override

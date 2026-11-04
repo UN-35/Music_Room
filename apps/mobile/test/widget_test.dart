@@ -48,6 +48,32 @@ void main() {
     );
   });
 
+  testWidgets('losing the session closes pushed screens and shows sign-in', (
+    tester,
+  ) async {
+    final controller = await readyController();
+    await controller.login('listener@example.com', 'safe-password');
+    await tester.pumpWidget(MusicRoomApp(authController: controller));
+    await tester.pump();
+
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('feature screen')),
+          ),
+        );
+    await tester.pumpAndSettle();
+    expect(find.text('feature screen'), findsOneWidget);
+
+    // A server-side revocation reaches the app through the realtime/transport path.
+    await controller.invalidateFromTransport();
+    await tester.pumpAndSettle();
+
+    expect(find.text('feature screen'), findsNothing);
+    expect(find.byKey(const Key('login-button')), findsOneWidget);
+  });
+
   testWidgets('registration enters the verification-required state', (
     tester,
   ) async {

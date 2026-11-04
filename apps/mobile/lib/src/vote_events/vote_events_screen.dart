@@ -455,6 +455,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
     child: Text(value, style: const TextStyle(fontWeight: FontWeight.bold)),
   );
   Widget _eventTile(Map<String, Object?> event) => ListTile(
+    key: Key('vote-event-${event['id']}'),
     title: Text('${event['title']}'),
     subtitle: Text('${event['votingPolicy']}'),
     onTap: () => _selectEvent(event['id'] as String?),
