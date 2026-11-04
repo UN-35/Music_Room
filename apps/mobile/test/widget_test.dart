@@ -20,17 +20,16 @@ Future<AuthController> readyController({
 }
 
 void main() {
-  testWidgets('welcome and login visual baseline', (tester) async {
+  testWidgets('sign-in visual baseline', (tester) async {
     await tester.binding.setSurfaceSize(const Size(412, 915));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final controller = await readyController();
     await tester.pumpWidget(MusicRoomApp(authController: controller));
-    await tester.tap(find.byKey(const Key('login-button')));
     await tester.pumpAndSettle();
 
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('goldens/welcome_login.png'),
+      matchesGoldenFile('goldens/sign_in.png'),
     );
   });
 
@@ -71,7 +70,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('feature screen'), findsNothing);
-    expect(find.byKey(const Key('login-button')), findsOneWidget);
+    expect(find.byKey(const Key('sign-in-screen')), findsOneWidget);
   });
 
   testWidgets('registration enters the verification-required state', (
@@ -106,9 +105,8 @@ void main() {
       final storage = MemorySessionStorage();
       final controller = await readyController(api: api, storage: storage);
       await tester.pumpWidget(MusicRoomApp(authController: controller));
-
-      await tester.tap(find.byKey(const Key('login-button')));
       await tester.pumpAndSettle();
+
       await tester.enterText(
         find.byKey(const Key('email-field')),
         'listener@example.com',
@@ -131,7 +129,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('logout-button')));
       await tester.pumpAndSettle();
-      expect(find.text('Listen together'), findsOneWidget);
+      expect(find.text('Music Room'), findsOneWidget);
       expect(api.logoutCount, 1);
       expect(storage.session, isNull);
     },
@@ -148,9 +146,8 @@ void main() {
       );
     final controller = await readyController(api: api);
     await tester.pumpWidget(MusicRoomApp(authController: controller));
-
-    await tester.tap(find.byKey(const Key('login-button')));
     await tester.pumpAndSettle();
+
     await tester.enterText(
       find.byKey(const Key('email-field')),
       'pending@example.com',
@@ -172,10 +169,9 @@ void main() {
     final api = FakeAuthApi();
     final controller = await readyController(api: api);
     await tester.pumpWidget(MusicRoomApp(authController: controller));
-
-    await tester.tap(find.byKey(const Key('login-button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Forgot password?'));
+
+    await tester.tap(find.text('Forgot your password?'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('email-field')),

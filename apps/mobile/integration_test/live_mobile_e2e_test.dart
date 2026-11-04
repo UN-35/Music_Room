@@ -104,7 +104,6 @@ Future<void> _pumpUntilCondition(
 }
 
 Future<void> _signIn(WidgetTester tester, String email, String password) async {
-  await _tapVisible(tester, find.byKey(const Key('login-button')));
   await _pumpUntil(tester, find.byKey(const Key('email-field')));
   await tester.enterText(find.byKey(const Key('email-field')), email);
   await tester.enterText(find.byKey(const Key('password-field')), password);
@@ -155,7 +154,7 @@ void main() {
 
       await application.main();
       await tester.pump();
-      await _pumpUntil(tester, find.byKey(const Key('login-button')));
+      await _pumpUntil(tester, find.byKey(const Key('sign-in-screen')));
 
       // Real UI authentication and Home readiness.
       await _signIn(tester, _ownerEmail, _ownerPassword);
@@ -236,7 +235,7 @@ void main() {
       await _tapVisible(tester, find.text('Use this backend'));
       await _pumpUntil(tester, find.text('Change backend?'));
       await _tapVisible(tester, find.text('Change and sign out'));
-      await _pumpUntil(tester, find.byKey(const Key('login-button')));
+      await _pumpUntil(tester, find.byKey(const Key('sign-in-screen')));
 
       // The collaborator now authenticates and performs real REST/realtime work
       // through endpoint B, proving there is no REST/socket split brain.
@@ -309,14 +308,14 @@ void main() {
       await remoteSessions.revoke(appSession.id);
       await _pumpUntil(
         tester,
-        find.byKey(const Key('login-button')),
+        find.byKey(const Key('sign-in-screen')),
         timeout: const Duration(seconds: 30),
         reason:
             'Server-side exact-session revocation did not sign out Android.',
       );
       expect(await storage.readSession(), isNull);
       await tester.pump(const Duration(seconds: 2));
-      expect(find.byKey(const Key('login-button')), findsOneWidget);
+      expect(find.byKey(const Key('sign-in-screen')), findsOneWidget);
       evidenceRealtime.dispose();
     },
     // Local invocations without the mode-0600 setup output skip cleanly. CI and
