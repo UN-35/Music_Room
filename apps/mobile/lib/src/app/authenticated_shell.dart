@@ -1,37 +1,83 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../auth/application/auth_controller.dart';
 import '../auth/application/auth_providers.dart';
+import '../auth/data/client_metadata.dart';
 import '../auth/presentation/auth_screens.dart';
 import '../auth/presentation/sessions_screen.dart';
+import '../control/control_realtime.dart';
 import '../control/control_screen.dart';
-import '../health/health_client.dart';
+import '../playlists/playlist_realtime.dart';
 import '../playlists/playlist_screen.dart';
 import '../providers/provider_screen.dart';
 import '../social/social_screen.dart';
 import '../telemetry/telemetry_providers.dart';
 import '../ui/music_room_ui.dart';
+import '../vote_events/vote_events_realtime.dart';
 import '../vote_events/vote_events_screen.dart';
+import 'account_tab.dart';
+import 'authenticated_chrome.dart';
+import 'authenticated_scaffold.dart';
 import 'authenticated_services.dart';
+import 'home_dashboard.dart';
+import 'instant_material_page_route.dart';
+import 'music_room_bottom_bar.dart';
+import 'settings_screen.dart';
 
 class AuthenticatedShell extends ConsumerStatefulWidget {
-  const AuthenticatedShell({super.key});
+  const AuthenticatedShell({this.metadata, super.key});
+
+  final ClientMetadataProvider? metadata;
 
   @override
   ConsumerState<AuthenticatedShell> createState() => _AuthenticatedShellState();
 }
 
-class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell> {
-  static const _tabNames = ['home', 'community', 'music', 'account'];
-  int _index = 0;
+class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
+    implements MusicRoomSectionNavigator {
+  static const _tabNames = ['home', 'events', 'playlists', 'devices'];
+  static const _tabTitles = ['Home', 'Events', 'Playlists', 'Devices'];
+  static const _tabsRoute = 'tabs';
+  static const _sectionRoutes = {
+    MusicRoomSection.profile: 'profile',
+    MusicRoomSection.friends: 'friends',
+    MusicRoomSection.subscription: 'subscription',
+    MusicRoomSection.settings: 'settings',
+  };
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+  final _innerNavigatorKey = GlobalKey<NavigatorState>();
+  final _friendsKey = GlobalKey<CommunityScreenState>();
+  final _profileKey = GlobalKey<AccountTabState>();
+  final _homeKey = GlobalKey<HomeDashboardState>();
+  final _eventsKey = GlobalKey<VoteEventsScreenState>();
+  static final _instantTransitions = PageTransitionsTheme(
+    builders: {
+      for (final platform in TargetPlatform.values)
+        platform: const _InstantPageTransitionsBuilder(),
+    },
+  );
   final Set<int> _visited = {0};
   late final AuthenticatedServices services;
+  late final VoteEventsRealtime _voteRealtime;
+  late final PlaylistRealtime _playlistRealtime;
+  late final ControlRealtime _controlRealtime;
+  late final _ShellRouteObserver _routeObserver;
+  int _index = 0;
+  String _routeName = _tabsRoute;
+  bool _eventCreateView = false;
+  bool _eventDetailView = false;
 
   @override
   void initState() {
     super.initState();
-    services = AuthenticatedServices(ref.read(authControllerProvider));
+    services = AuthenticatedServices(
+      ref.read(authControllerProvider),
+      metadata: widget.metadata,
+    );
+    _voteRealtime = services.voteRealtime();
+    _playlistRealtime = services.playlistRealtime();
+    _controlRealtime = services.controlRealtime();
+    _routeObserver = _ShellRouteObserver(_handleRouteChanged);
   }
 
   @override
@@ -40,490 +86,385 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell> {
     super.dispose();
   }
 
-  void _openVote() => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      settings: const RouteSettings(name: 'vote_events'),
-      builder: (_) => VoteEventsScreen(
-        api: services.voteEvents,
-        currentUserId: services.auth.user!.id,
-        realtime: services.voteRealtime(),
-        providerApi: services.providers,
-        socialApi: services.social,
-      ),
-    ),
-  );
+  void _handleRouteChanged() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final name = _routeObserver.currentName;
+      if (_routeName != name) setState(() => _routeName = name);
+    });
+  }
 
-  void _openPlaylists() => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      settings: const RouteSettings(name: 'playlists'),
-      builder: (_) => PlaylistScreen(
-        api: services.playlists,
-        currentUserId: services.auth.user!.id,
-        socialApi: services.social,
-        realtime: services.playlistRealtime(),
-      ),
-    ),
-  );
+  void _selectTab(int value) {
+    if (value != 0) _homeKey.currentState?.dismissProfileReminder();
+    if (value == 0) _homeKey.currentState?.reload();
+    if (value != _index) {
+      ref.read(telemetryReporterProvider)?.screenView(_tabNames[value]);
+    }
+    setState(() {
+      _visited.add(value);
+      _index = value;
+      _routeName = _tabsRoute;
+    });
+  }
 
-  void _openControl() => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      settings: const RouteSettings(name: 'control'),
-      builder: (_) => ControlScreen(
-        api: services.control,
-        currentUserId: services.auth.user!.id,
-        loadFriends: () async => (await services.social.friends())
-            .whereType<Map<String, Object?>>()
-            .toList(),
-        realtime: services.controlRealtime(),
+  void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
+
+  void _closeDrawer() => _scaffoldKey.currentState?.closeDrawer();
+
+  void _fromDrawer(VoidCallback action) {
+    _closeDrawer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) action();
+    });
+  }
+
+  @override
+  void openSection(MusicRoomSection section) {
+    _homeKey.currentState?.dismissProfileReminder();
+    _eventsKey.currentState?.closeCreateView();
+    _eventsKey.currentState?.closeEventView();
+    final navigator = _innerNavigatorKey.currentState;
+    if (navigator == null) return;
+    navigator.popUntil((route) => route.isFirst);
+    navigator.pushNamed(_sectionRoutes[section]!);
+  }
+
+  @override
+  void openTab(int index) {
+    _eventsKey.currentState?.closeCreateView();
+    _eventsKey.currentState?.closeEventView();
+    _innerNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+    _selectTab(index);
+  }
+
+  void _logout() {
+    _closeDrawer();
+    services.auth.logout();
+  }
+
+  void _openPreferences() {
+    openSection(MusicRoomSection.profile);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _profileKey.currentState?.openPreferences();
+    });
+  }
+
+  void _openProfile() => openSection(MusicRoomSection.profile);
+
+  Future<List<String>> _missingProfileFields() async {
+    final profile = await services.social.myProfile();
+    final public = profile['public'] as Map<String, Object?>? ?? {};
+    final friends = profile['friends'] as Map<String, Object?>? ?? {};
+    final private = profile['private'] as Map<String, Object?>? ?? {};
+    final missing = <String>[];
+    if ((public['bio'] as String? ?? '').trim().isEmpty) missing.add('bio');
+    if ((friends['note'] as String? ?? '').trim().isEmpty) {
+      missing.add('friends note');
+    }
+    if ((private['note'] as String? ?? '').trim().isEmpty) {
+      missing.add('private note');
+    }
+    return missing;
+  }
+
+  Future<HomeMetrics> _loadHomeMetrics() async {
+    final results = await Future.wait<Object>([
+      services.voteEvents.events(),
+      services.playlists.mine(),
+      services.social.friends(),
+      services.providers.devices(),
+    ]);
+    return HomeMetrics(
+      events: (results[0] as List<Object?>).length,
+      playlists: (results[1] as List<Map<String, Object?>>).length,
+      friends: (results[2] as List<Object?>).length,
+      devices: (results[3] as List<Object?>).length,
+    );
+  }
+
+  MusicRoomSection? get _selectedSection => switch (_routeName) {
+    'profile' => MusicRoomSection.profile,
+    'friends' => MusicRoomSection.friends,
+    'subscription' => MusicRoomSection.subscription,
+    'settings' ||
+    'sessions' ||
+    'music_devices' ||
+    'backend_settings' => MusicRoomSection.settings,
+    _ => null,
+  };
+
+  String get _title => _routeName == _tabsRoute && _eventCreateView
+      ? 'New event'
+      : _routeName == _tabsRoute && _eventDetailView
+      ? _eventsKey.currentState?.selectedEventTitle ?? 'Event'
+      : switch (_routeName) {
+          'profile' => 'Profile',
+          'friends' => 'Friends',
+          'subscription' => 'Subscription',
+          'settings' => 'Settings',
+          'sessions' => 'Sessions & devices',
+          'music_devices' => 'Music and devices',
+          'backend_settings' => 'Backend settings',
+          'change_password' => 'Change password',
+          'faq' => 'FAQ',
+          'about' => 'About us',
+          _ => _tabTitles[_index],
+        };
+
+  Route<dynamic> _onGenerateRoute(RouteSettings settings) {
+    final route = switch (settings.name) {
+      'profile' => InstantMaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => AccountTab(
+          key: _profileKey,
+          auth: services.auth,
+          services: services,
+          title: 'Profile',
+          navigator: this,
+          embedded: true,
+        ),
       ),
+      'friends' => InstantMaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => CommunityScreen(
+          key: _friendsKey,
+          api: services.social,
+          title: 'Friends',
+          auth: services.auth,
+          navigator: this,
+          embedded: true,
+        ),
+      ),
+      'subscription' => InstantMaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => MusicRoomSubscriptionScreen(
+          auth: services.auth,
+          navigator: this,
+          embedded: true,
+        ),
+      ),
+      'settings' => InstantMaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => MusicRoomSettingsScreen(
+          auth: services.auth,
+          services: services,
+          navigator: this,
+          embedded: true,
+        ),
+      ),
+      'sessions' => InstantMaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => SessionsScreen(
+          api: services.sessions,
+          logoutCurrent: services.auth.logout,
+          auth: services.auth,
+          navigator: this,
+          embedded: true,
+        ),
+      ),
+      'music_devices' => InstantMaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => MusicDevicesScreen(
+          api: services.providers,
+          auth: services.auth,
+          navigator: this,
+          embedded: true,
+        ),
+      ),
+      'backend_settings' => InstantMaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => BackendSettingsScreen(navigator: this, embedded: true),
+      ),
+      _ => InstantMaterialPageRoute<void>(
+        settings: const RouteSettings(name: _tabsRoute),
+        builder: (_) => _tabsBody(),
+      ),
+    };
+    return route;
+  }
+
+  Widget _tabsBody() => IndexedStack(
+    index: _index,
+    children: List.generate(
+      4,
+      (index) => _visited.contains(index)
+          ? KeyedSubtree(
+              key: ValueKey('authenticated-tab-$index'),
+              child: switch (index) {
+                0 => HomeDashboard(
+                  key: _homeKey,
+                  loadMetrics: _loadHomeMetrics,
+                  onCreateEvent: () => _selectTab(1),
+                  onSetPreferences: _openPreferences,
+                  loadMissingProfileFields: _missingProfileFields,
+                  onCompleteProfile: _openProfile,
+                  isActive: () => _index == 0 && _routeName == _tabsRoute,
+                ),
+                1 => VoteEventsScreen(
+                  key: _eventsKey,
+                  api: services.voteEvents,
+                  currentUserId: services.auth.user!.id,
+                  realtime: _voteRealtime,
+                  providerApi: services.providers,
+                  socialApi: services.social,
+                  onCreateViewChanged: (creating) {
+                    setState(() => _eventCreateView = creating);
+                  },
+                  onEventViewChanged: (showing) {
+                    setState(() => _eventDetailView = showing);
+                  },
+                  showAppBar: false,
+                ),
+                2 => PlaylistScreen(
+                  api: services.playlists,
+                  currentUserId: services.auth.user!.id,
+                  socialApi: services.social,
+                  realtime: _playlistRealtime,
+                  showAppBar: false,
+                ),
+                _ => ControlScreen(
+                  api: services.control,
+                  currentUserId: services.auth.user!.id,
+                  loadFriends: () async => (await services.social.friends())
+                      .whereType<Map<String, Object?>>()
+                      .toList(),
+                  realtime: _controlRealtime,
+                  showAppBar: false,
+                ),
+              },
+            )
+          : const SizedBox.shrink(),
     ),
   );
 
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
-    return Scaffold(
-      body: IndexedStack(
-        index: _index,
-        children: List.generate(
-          4,
-          (index) => _visited.contains(index)
-              ? KeyedSubtree(
-                  key: ValueKey('authenticated-tab-$index'),
-                  child: switch (index) {
-                    0 => HomeDashboard(
-                      services: services,
-                      onVote: _openVote,
-                      onPlaylists: _openPlaylists,
-                      onControl: _openControl,
-                    ),
-                    1 => CommunityScreen(api: services.social),
-                    2 => MusicDevicesScreen(api: services.providers),
-                    _ => AccountTab(auth: auth, services: services),
-                  },
-                )
-              : const SizedBox.shrink(),
-        ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (value) {
-          if (value != _index) {
-            ref.read(telemetryReporterProvider)?.screenView(_tabNames[value]);
+    final atRoot =
+        _routeName == _tabsRoute && !_eventCreateView && !_eventDetailView;
+    final isMainView = atRoot || _sectionRoutes.values.contains(_routeName);
+    return PopScope(
+      canPop: atRoot,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          if (_eventCreateView) {
+            _eventsKey.currentState?.closeCreateView();
+          } else if (_eventDetailView) {
+            _eventsKey.currentState?.closeEventView();
+          } else {
+            _innerNavigatorKey.currentState?.maybePop();
           }
-          setState(() {
-            _visited.add(value);
-            _index = value;
-          });
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
-            label: 'Community',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.headphones_outlined),
-            selectedIcon: Icon(Icons.headphones),
-            label: 'Music',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: 'Account',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class HomeDashboard extends StatefulWidget {
-  const HomeDashboard({
-    required this.services,
-    required this.onVote,
-    required this.onPlaylists,
-    required this.onControl,
-    this.healthGateway,
-    super.key,
-  });
-
-  final AuthenticatedServices services;
-  final VoidCallback onVote;
-  final VoidCallback onPlaylists;
-  final VoidCallback onControl;
-  final HealthGateway? healthGateway;
-
-  @override
-  State<HomeDashboard> createState() => _HomeDashboardState();
-}
-
-class _HomeDashboardState extends State<HomeDashboard> {
-  bool _checking = true;
-  bool _online = false;
-  bool _providerReady = false;
-  int _deviceCount = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkReadiness();
-  }
-
-  Future<void> _checkReadiness() async {
-    if (mounted) setState(() => _checking = true);
-    try {
-      await (widget.healthGateway ?? HttpHealthGateway()).check(
-        widget.services.baseUrl,
-      );
-      final values = await Future.wait([
-        widget.services.providers.connections(),
-        widget.services.providers.devices(),
-      ]);
-      final connections = values[0];
-      final devices = values[1];
-      if (!mounted) return;
-      setState(() {
-        _online = true;
-        _providerReady = connections.whereType<Map<String, Object?>>().any(
-          (row) => row['status'] == 'connected',
-        );
-        _deviceCount = devices.length;
-      });
-    } on Object {
-      if (mounted) setState(() => _online = false);
-    } finally {
-      if (mounted) setState(() => _checking = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Music Room')),
-    body: RefreshIndicator(
-      onRefresh: _checkReadiness,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-          if (!_checking && !_online)
-            AppOfflineBanner(onRetry: _checkReadiness),
-          AppPage(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Listen together',
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                const Text(
-                  'Choose a collaborative service to begin. Your account and backend session are shared across the app.',
-                ),
-                const SizedBox(height: AppSpacing.md),
-                Wrap(
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.sm,
-                  children: [
-                    AppStatusChip(
-                      label: _checking
-                          ? 'Checking backend'
-                          : _online
-                          ? 'Backend ready'
-                          : 'Backend unavailable',
-                      tone: _checking
-                          ? AppStatusTone.neutral
-                          : _online
-                          ? AppStatusTone.positive
-                          : AppStatusTone.negative,
-                    ),
-                    AppStatusChip(
-                      label: _providerReady
-                          ? 'DemoProvider ready'
-                          : 'DemoProvider not connected',
-                      tone: _providerReady
-                          ? AppStatusTone.positive
-                          : AppStatusTone.warning,
-                    ),
-                    AppStatusChip(
-                      label:
-                          '$_deviceCount playback device${_deviceCount == 1 ? '' : 's'}',
-                    ),
-                    AppStatusChip(
-                      label: widget.services.auth.user?.emailVerified == true
-                          ? 'Account verified'
-                          : 'Verification needed',
-                      tone: widget.services.auth.user?.emailVerified == true
-                          ? AppStatusTone.positive
-                          : AppStatusTone.warning,
-                    ),
-                  ],
-                ),
-                const AppSectionHeader(
-                  'Collaborate',
-                  subtitle: 'The three required Music Room services',
-                ),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth >= 900
-                        ? (constraints.maxWidth - 32) / 3
-                        : constraints.maxWidth >= 600
-                        ? (constraints.maxWidth - 16) / 2
-                        : constraints.maxWidth;
-                    return Wrap(
-                      spacing: AppSpacing.md,
-                      runSpacing: AppSpacing.md,
-                      children: [
-                        SizedBox(
-                          width: width,
-                          child: _FeatureCard(
-                            key: const Key('home-track-vote'),
-                            icon: Icons.how_to_vote_outlined,
-                            title: 'Track Vote',
-                            message: 'Create, join, and discover live collaborative voting events.',
-                            action: _online
-                                ? 'Open Track Vote'
-                                : 'Unavailable while offline',
-                            onTap: _online ? widget.onVote : null,
-                          ),
-                        ),
-                        SizedBox(
-                          width: width,
-                          child: _FeatureCard(
-                            key: const Key('home-playlists'),
-                            icon: Icons.queue_music_outlined,
-                            title: 'Playlists',
-                            message: 'Browse your playlists and edit shared track ordering together.',
-                            action: _online
-                                ? 'Open Playlists'
-                                : 'Unavailable while offline',
-                            onTap: _online ? widget.onPlaylists : null,
-                          ),
-                        ),
-                        SizedBox(
-                          width: width,
-                          child: _FeatureCard(
-                            key: const Key('home-control'),
-                            icon: Icons.speaker_group_outlined,
-                            title: 'Control',
-                            message: 'Manage owned and shared devices with delegated playback control.',
-                            action: _online
-                                ? 'Open Control'
-                                : 'Unavailable while offline',
-                            onTap: _online ? widget.onControl : null,
-                          ),
-                        ),
-                      ],
-                    );
+        }
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          leading: isMainView
+              ? null
+              : BackButton(
+                  onPressed: () {
+                    if (_eventCreateView) {
+                      _eventsKey.currentState?.closeCreateView();
+                    } else if (_eventDetailView) {
+                      _eventsKey.currentState?.closeEventView();
+                    } else {
+                      _innerNavigatorKey.currentState?.maybePop();
+                    }
                   },
                 ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _FeatureCard extends StatelessWidget {
-  const _FeatureCard({
-    required this.icon,
-    required this.title,
-    required this.message,
-    required this.action,
-    required this.onTap,
-    super.key,
-  });
-  final IconData icon;
-  final String title;
-  final String message;
-  final String action;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: InkWell(
-      borderRadius: BorderRadius.circular(AppRadii.card),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 36, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(height: AppSpacing.md),
-            Text(title, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: AppSpacing.sm),
-            Text(message),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              action,
-              style: TextStyle(
-                color: onTap == null
-                    ? Theme.of(context).colorScheme.onSurfaceVariant
-                    : Theme.of(context).colorScheme.primary,
-                fontWeight: FontWeight.w700,
-              ),
+          title: Text(_title),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.sm),
+              child: MusicRoomAvatarButton(onPressed: _openDrawer),
             ),
           ],
         ),
-      ),
-    ),
-  );
-}
-
-class AccountTab extends StatelessWidget {
-  const AccountTab({required this.auth, required this.services, super.key});
-  final AuthController auth;
-  final AuthenticatedServices services;
-
-  @override
-  Widget build(BuildContext context) {
-    final user = auth.user!;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Account')),
-      body: ListView(
-        children: [
-          AppPage(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const CircleAvatar(
-                  radius: 32,
-                  child: Icon(Icons.person, size: 32),
+        drawer: MusicRoomProfileDrawer(
+          auth: auth,
+          selected: _selectedSection,
+          onSelect: (section) => _fromDrawer(() => openSection(section)),
+          onLogout: _logout,
+        ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(
+              offstage: _eventCreateView,
+              child: Theme(
+                data: Theme.of(context)
+                    .copyWith(pageTransitionsTheme: _instantTransitions),
+                child: Navigator(
+                  key: _innerNavigatorKey,
+                  observers: [_routeObserver],
+                  initialRoute: _tabsRoute,
+                  onGenerateRoute: _onGenerateRoute,
                 ),
-                const SizedBox(height: AppSpacing.md),
-                Text(
-                  user.email,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                const Center(
-                  child: AppStatusChip(
-                    label: 'Email verified',
-                    tone: AppStatusTone.positive,
-                  ),
-                ),
-                const AppSectionHeader('Security and sign-in'),
-                Card(
-                  child: Column(
-                    children: [
-                      ListTile(
-                        leading: const Icon(Icons.account_circle_outlined),
-                        title: const Text('Google'),
-                        subtitle: Text(
-                          user.googleLinked ? 'Linked' : 'Not linked',
-                        ),
-                        trailing: user.hasPassword
-                            ? TextButton(
-                                onPressed: auth.busy
-                                    ? null
-                                    : () => _confirmGoogleChange(
-                                        context,
-                                        user.googleLinked,
-                                      ),
-                                child: Text(
-                                  user.googleLinked ? 'Unlink' : 'Link',
-                                ),
-                              )
-                            : null,
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
-                        key: const Key('sessions-button'),
-                        leading: const Icon(Icons.security_outlined),
-                        title: const Text('Sessions & devices'),
-                        subtitle: const Text(
-                          'Review and revoke signed-in devices',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            settings: const RouteSettings(name: 'sessions'),
-                            builder: (_) => SessionsScreen(
-                              api: services.sessions,
-                              logoutCurrent: auth.logout,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const AppSectionHeader('App environment'),
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.dns_outlined),
-                    title: const Text('Backend settings'),
-                    subtitle: Text(
-                      auth.baseUrl.toString(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        settings: const RouteSettings(name: 'backend_settings'),
-                        builder: (_) => const BackendSettingsScreen(),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                OutlinedButton.icon(
-                  key: const Key('logout-button'),
-                  onPressed: auth.busy ? null : auth.logout,
-                  icon: const Icon(Icons.logout),
-                  label: const Text('Sign out'),
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+            if (_eventCreateView)
+              _eventsKey.currentState?.createEventPage() ??
+                  const SizedBox.shrink(),
+          ],
+        ),
+        bottomNavigationBar: MusicRoomBottomBar(
+          selectedIndex: atRoot ? _index : -1,
+          onSelected: openTab,
+        ),
       ),
     );
   }
+}
 
-  Future<void> _confirmGoogleChange(BuildContext context, bool unlink) async {
-    final password = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(unlink ? 'Unlink Google' : 'Link Google'),
-        content: SingleChildScrollView(
-          child: TextField(
-            controller: password,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Confirm current password',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(unlink ? 'Unlink' : 'Continue'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      if (unlink) {
-        await auth.unlinkGoogle(password.text);
-      } else {
-        await auth.linkGoogle(password.text);
-      }
+class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _InstantPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => child;
+}
+
+class _ShellRouteObserver extends NavigatorObserver {
+  _ShellRouteObserver(this.onChanged);
+
+  final VoidCallback onChanged;
+  final List<String> _names = [];
+
+  String get currentName =>
+      _names.isEmpty ? _AuthenticatedShellState._tabsRoute : _names.last;
+
+  void _changed() => onChanged();
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _names.add(route.settings.name ?? '');
+    _changed();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_names.isNotEmpty) _names.removeLast();
+    _changed();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _names.remove(route.settings.name ?? '');
+    _changed();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (_names.isNotEmpty && oldRoute != null) {
+      final index = _names.lastIndexOf(oldRoute.settings.name ?? '');
+      if (index >= 0) _names[index] = newRoute?.settings.name ?? '';
     }
-    password.dispose();
+    _changed();
   }
 }

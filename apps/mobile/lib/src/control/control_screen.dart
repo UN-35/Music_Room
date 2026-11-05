@@ -16,6 +16,7 @@ class ControlScreen extends StatefulWidget {
     required this.currentUserId,
     required this.loadFriends,
     this.realtime,
+    this.showAppBar = true,
     super.key,
   });
 
@@ -23,6 +24,7 @@ class ControlScreen extends StatefulWidget {
   final String currentUserId;
   final AcceptedFriendsLoader loadFriends;
   final ControlRealtimeClient? realtime;
+  final bool showAppBar;
 
   @override
   State<ControlScreen> createState() => _ControlScreenState();
@@ -110,16 +112,18 @@ class _ControlScreenState extends State<ControlScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Control / Device Sharing'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh control state',
-            onPressed: _load,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: const Text('Control / Device Sharing'),
+              actions: [
+                IconButton(
+                  tooltip: 'Refresh control state',
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            )
+          : null,
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(

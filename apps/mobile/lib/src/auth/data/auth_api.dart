@@ -198,6 +198,9 @@ class HttpAuthApi implements AuthApi {
           statusCode: response.statusCode,
           code: json['code'] as String? ?? 'REQUEST_FAILED',
           message: json['message'] as String? ?? 'The request failed.',
+          fieldErrors: (json['fieldErrors'] as List<Object?>? ?? const [])
+              .map(FieldError.fromJson)
+              .toList(growable: false),
         );
       }
       return _ApiResponse(json, json['message'] as String? ?? '');

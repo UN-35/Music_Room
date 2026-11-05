@@ -101,7 +101,11 @@ class AuthenticatedHttpClient {
       }
       final request = http.Request(method, requestBaseUrl.resolve(path));
       request.headers.addAll(headers);
-      if (body != null) request.body = jsonEncode(body);
+      final methodWithoutBody =
+          method.toUpperCase() == 'GET' || method.toUpperCase() == 'HEAD';
+      if (body != null && !methodWithoutBody) {
+        request.body = jsonEncode(body);
+      }
       final streamed = await _client
           .send(request)
           .timeout(const Duration(seconds: 10));

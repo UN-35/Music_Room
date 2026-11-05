@@ -1,13 +1,24 @@
 import 'package:flutter/material.dart';
 
+import '../app/authenticated_scaffold.dart';
+import '../auth/application/auth_controller.dart';
 import '../auth/domain/auth_models.dart';
 import '../ui/music_room_ui.dart';
 import 'provider_api.dart';
 
 class MusicDevicesScreen extends StatefulWidget {
-  const MusicDevicesScreen({required this.api, super.key});
+  const MusicDevicesScreen({
+    required this.api,
+    this.auth,
+    this.navigator,
+    this.embedded = false,
+    super.key,
+  });
 
   final ProviderClient api;
+  final AuthController? auth;
+  final MusicRoomSectionNavigator? navigator;
+  final bool embedded;
 
   @override
   State<MusicDevicesScreen> createState() => _MusicDevicesScreenState();
@@ -143,19 +154,35 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
     return safeFailureMessage(value);
   }
 
+  Widget _scaffold(Widget body) {
+    if (widget.embedded) return body;
+    final auth = widget.auth;
+    final navigator = widget.navigator;
+    if (auth == null || navigator == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Music and devices')),
+        body: body,
+      );
+    }
+    return MusicRoomSectionScaffold(
+      title: 'Music and devices',
+      auth: auth,
+      section: MusicRoomSection.settings,
+      navigator: navigator,
+      embedded: widget.embedded,
+      body: body,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (loading) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Music and devices')),
-        body: const Center(
-          child: AppLoadingState(label: 'Loading music devices…'),
-        ),
+      return _scaffold(
+        const Center(child: AppLoadingState(label: 'Loading music devices…')),
       );
     }
-    return Scaffold(
-      appBar: AppBar(title: const Text('Music and devices')),
-      body: ListView(
+    return _scaffold(
+      ListView(
         padding: const EdgeInsets.all(16),
         children: [
           if (error != null) AppErrorState(message: error!, onRetry: _load),
