@@ -317,7 +317,7 @@ class AccountTabState extends State<AccountTab> {
                     maxLength: 500,
                     maxLines: 3,
                   ),
-                  const _ProfileSectionLabel('FRIENDS ONLY'),
+                  const SizedBox(height: 24),
                   _ProfileField(
                     key: const Key('profile-friends-note'),
                     controller: _friendsNote,
@@ -325,7 +325,7 @@ class AccountTabState extends State<AccountTab> {
                     maxLength: 500,
                     maxLines: 2,
                   ),
-                  const _ProfileSectionLabel('PRIVATE'),
+                  const SizedBox(height: 24),
                   _ProfileField(
                     key: const Key('profile-private-note'),
                     controller: _privateNote,
@@ -600,10 +600,12 @@ class _ProfileField extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Text(
-            label,
+            label.toUpperCase(),
             style: const TextStyle(
               color: AppColors.textMuted,
-              fontWeight: FontWeight.w600,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.4,
             ),
           ),
         ),
