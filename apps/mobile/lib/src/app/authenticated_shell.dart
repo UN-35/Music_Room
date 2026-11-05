@@ -22,6 +22,7 @@ import 'authenticated_services.dart';
 import 'home_dashboard.dart';
 import 'instant_material_page_route.dart';
 import 'music_room_bottom_bar.dart';
+import 'settings_screen.dart';
 
 class AuthenticatedShell extends ConsumerStatefulWidget {
   const AuthenticatedShell({this.metadata, super.key});
@@ -173,6 +174,9 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
     'sessions' => 'Sessions & devices',
     'music_devices' => 'Music and devices',
     'backend_settings' => 'Backend settings',
+    'change_password' => 'Change password',
+    'faq' => 'FAQ',
+    'about' => 'About us',
     _ => _tabTitles[_index],
   };
 

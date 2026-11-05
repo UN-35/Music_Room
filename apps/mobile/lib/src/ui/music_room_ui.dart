@@ -18,36 +18,73 @@ abstract final class AppRadii {
 
 abstract final class MusicRoomTheme {
   static ThemeData light() {
-    const seed = Color(0xFF315C6D);
-    final scheme = ColorScheme.fromSeed(
-      seedColor: seed,
-      brightness: Brightness.light,
-      surface: const Color(0xFFF8FAFA),
-    );
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: AppColors.accent,
+          brightness: Brightness.light,
+        ).copyWith(
+          primary: AppColors.accent,
+          onPrimary: AppColors.onAccent,
+          secondary: AppColors.accent,
+          onSecondary: AppColors.onAccent,
+          surface: AppColors.surface,
+          onSurface: AppColors.textPrimary,
+          onSurfaceVariant: AppColors.textMuted,
+          outline: AppColors.divider,
+          outlineVariant: AppColors.divider,
+          surfaceContainerHighest: AppColors.surfaceRaised,
+        );
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor: const Color(0xFFF2F5F5),
+      scaffoldBackgroundColor: AppColors.background,
       textTheme: const TextTheme(
         headlineMedium: TextStyle(fontWeight: FontWeight.w700),
         headlineSmall: TextStyle(fontWeight: FontWeight.w700),
         titleLarge: TextStyle(fontWeight: FontWeight.w700),
         titleMedium: TextStyle(fontWeight: FontWeight.w600),
       ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: AppColors.background,
+        foregroundColor: AppColors.textPrimary,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        titleTextStyle: TextStyle(
+          color: AppColors.textPrimary,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+        ),
+        systemOverlayStyle: SystemUiOverlayStyle.dark,
+      ),
       cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
-        color: scheme.surface,
+        color: AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadii.card),
-          side: BorderSide(color: scheme.outlineVariant),
+          side: BorderSide(color: AppColors.divider),
         ),
       ),
+      dividerTheme: DividerThemeData(color: AppColors.divider),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: scheme.surface,
+        fillColor: AppColors.surface,
+        labelStyle: TextStyle(color: AppColors.textMuted),
+        hintStyle: TextStyle(color: AppColors.textSubtle),
+        prefixIconColor: AppColors.textMuted,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppRadii.control),
+          borderSide: BorderSide(color: AppColors.divider),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadii.control),
+          borderSide: BorderSide(color: AppColors.divider),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadii.control),
+          borderSide: BorderSide(color: AppColors.accent, width: 1.5),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -68,11 +105,13 @@ abstract final class MusicRoomTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: 72,
+        backgroundColor: AppColors.surfaceShell,
         labelTextStyle: WidgetStatePropertyAll(
-          TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w600),
+          TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
         ),
       ),
       dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadii.card),
         ),
@@ -111,7 +150,7 @@ abstract final class MusicRoomTheme {
         titleLarge: TextStyle(fontWeight: FontWeight.w700),
         titleMedium: TextStyle(fontWeight: FontWeight.w600),
       ),
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: AppColors.background,
         foregroundColor: AppColors.textPrimary,
         surfaceTintColor: Colors.transparent,
@@ -131,15 +170,15 @@ abstract final class MusicRoomTheme {
         color: AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadii.card),
-          side: const BorderSide(color: AppColors.divider),
+          side: BorderSide(color: AppColors.divider),
         ),
       ),
-      dividerTheme: const DividerThemeData(color: AppColors.divider),
+      dividerTheme: DividerThemeData(color: AppColors.divider),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: AppColors.surface,
-        labelStyle: const TextStyle(color: AppColors.textMuted),
-        hintStyle: const TextStyle(color: AppColors.textSubtle),
+        labelStyle: TextStyle(color: AppColors.textMuted),
+        hintStyle: TextStyle(color: AppColors.textSubtle),
         prefixIconColor: AppColors.textMuted,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.md,
@@ -155,7 +194,7 @@ abstract final class MusicRoomTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppRadii.control),
-          borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
+          borderSide: BorderSide(color: AppColors.accent, width: 1.5),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -179,7 +218,7 @@ abstract final class MusicRoomTheme {
       navigationBarTheme: NavigationBarThemeData(
         height: 72,
         backgroundColor: AppColors.surfaceShell,
-        labelTextStyle: const WidgetStatePropertyAll(
+        labelTextStyle: WidgetStatePropertyAll(
           TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
         ),
       ),

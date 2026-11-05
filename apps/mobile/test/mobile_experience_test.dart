@@ -18,6 +18,7 @@ import 'package:music_room/src/providers/provider_api.dart';
 import 'package:music_room/src/providers/provider_screen.dart';
 import 'package:music_room/src/social/social_api.dart';
 import 'package:music_room/src/social/social_screen.dart';
+import 'package:music_room/src/ui/app_colors.dart';
 import 'package:music_room/src/ui/music_room_ui.dart';
 import 'package:music_room/src/vote_events/location_provider.dart';
 import 'package:music_room/src/vote_events/vote_events_api.dart';
@@ -273,11 +274,14 @@ Future<AuthController> _authenticatedController({
   return controller;
 }
 
-Widget _app(Widget child) => MaterialApp(
-  debugShowCheckedModeBanner: false,
-  theme: MusicRoomTheme.light(),
-  home: child,
-);
+Widget _app(Widget child) {
+  AppColors.useLight = true;
+  return MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: MusicRoomTheme.light(),
+    home: child,
+  );
+}
 
 void main() {
   test('location problems have distinct, nonfatal guidance', () {

@@ -78,7 +78,7 @@ class CommunityScreenState extends State<CommunityScreen> {
           if (error != null) AppErrorState(message: error!, onRetry: _load),
           const _FriendsSectionLabel('REQUESTS'),
           if (incoming.isEmpty && error == null)
-            const Text(
+            Text(
               'No new requests',
               style: TextStyle(color: AppColors.textMuted),
             ),
@@ -363,14 +363,14 @@ class _FriendSearchDialogState extends State<_FriendSearchDialog> {
           (MediaQuery.sizeOf(context).height -
               MediaQuery.viewInsetsOf(context).bottom -
               48) *
-          0.65,
+          0.325,
       child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.only(left: 16, right: 4),
             child: Row(
               children: [
-                const Icon(Icons.search_rounded, color: AppColors.textMuted),
+                Icon(Icons.search_rounded, color: AppColors.textMuted),
                 const SizedBox(width: 10),
                 Expanded(
                   child: TextField(
@@ -397,7 +397,7 @@ class _FriendSearchDialogState extends State<_FriendSearchDialog> {
               ],
             ),
           ),
-          const Divider(height: 1, color: AppColors.divider),
+          Divider(height: 1, color: AppColors.divider),
           Expanded(child: _resultBody()),
         ],
       ),
@@ -434,7 +434,7 @@ class _FriendSearchDialogState extends State<_FriendSearchDialog> {
             backgroundColor: AppColors.accent,
             child: Text(
               name.isEmpty ? '?' : name[0].toUpperCase(),
-              style: const TextStyle(color: AppColors.onAccent),
+              style: TextStyle(color: AppColors.onAccent),
             ),
           ),
           title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -444,7 +444,7 @@ class _FriendSearchDialogState extends State<_FriendSearchDialog> {
             overflow: TextOverflow.ellipsis,
           ),
           trailing: _sentIds.contains(id)
-              ? const Icon(Icons.check_rounded, color: AppColors.accent)
+              ? Icon(Icons.check_rounded, color: AppColors.accent)
               : IconButton(
                   tooltip: 'Send friend request',
                   onPressed: id == null || _sendingIds.contains(id)
@@ -467,7 +467,7 @@ class _FriendsSectionLabel extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(0, 22, 0, 12),
     child: Text(
       label,
-      style: const TextStyle(
+      style: TextStyle(
         color: AppColors.textMuted,
         fontSize: 12,
         fontWeight: FontWeight.w800,
@@ -507,7 +507,7 @@ class _PersonCard extends StatelessWidget {
                 backgroundColor: AppColors.accent,
                 child: Text(
                   name.isEmpty ? '?' : name[0].toUpperCase(),
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: AppColors.onAccent,
                     fontWeight: FontWeight.w800,
                   ),
@@ -531,7 +531,7 @@ class _PersonCard extends StatelessWidget {
                       subtitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: AppColors.textMuted),
+                      style: TextStyle(color: AppColors.textMuted),
                     ),
                   ],
                 ),

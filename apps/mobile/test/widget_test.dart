@@ -209,6 +209,104 @@ void main() {
     expect(find.byKey(const Key('settings-sessions')), findsOneWidget);
     expect(find.byType(BackButton), findsNothing);
     expect(find.byKey(const Key('settings-music-devices')), findsOneWidget);
+    expect(find.byKey(const Key('settings-backend')), findsOneWidget);
+    expect(find.byKey(const Key('settings-notifications')), findsOneWidget);
+    expect(find.byKey(const Key('settings-appearance')), findsOneWidget);
+    expect(
+      tester
+          .widget<SwitchListTile>(
+            find.byKey(const Key('settings-notifications')),
+          )
+          .value,
+      isTrue,
+    );
+    await tester.tap(find.byKey(const Key('settings-notifications')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<SwitchListTile>(
+            find.byKey(const Key('settings-notifications')),
+          )
+          .value,
+      isFalse,
+    );
+    expect(
+      Theme.of(tester.element(find.byKey(const Key('settings-appearance'))))
+          .brightness,
+      Brightness.dark,
+    );
+
+    await tester.tap(find.byKey(const Key('settings-appearance')));
+    await tester.pumpAndSettle();
+    expect(find.text('Light mode'), findsOneWidget);
+    expect(
+      Theme.of(tester.element(find.byKey(const Key('settings-appearance'))))
+          .brightness,
+      Brightness.light,
+    );
+    await tester.tap(find.byKey(const Key('settings-appearance')));
+    await tester.pumpAndSettle();
+    expect(find.text('Dark mode'), findsOneWidget);
+  });
+
+  testWidgets('settings help and password pages provide working actions', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = FakeAuthApi();
+    final controller = await readyController(api: api);
+    await controller.login('listener@example.com', 'safe-password');
+    await tester.pumpWidget(
+      MusicRoomApp(
+        authController: controller,
+        showWelcome: false,
+        metadata: _Metadata(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('profile-avatar')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('drawer-settings')));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-faq')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('settings-faq')));
+    await tester.pumpAndSettle();
+    expect(find.text('How do I find people to listen with?'), findsOneWidget);
+    await tester.tap(find.text('How do I find people to listen with?'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('shared preferences'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-about')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('settings-about')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('brings people together'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings-change-password')),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('settings-change-password')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-password-link')));
+    await tester.pumpAndSettle();
+    expect(api.resetEmail, 'listener@example.com');
+    expect(find.textContaining('Check listener@example.com'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
