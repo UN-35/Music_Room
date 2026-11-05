@@ -49,6 +49,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   final _friendsKey = GlobalKey<CommunityScreenState>();
   final _profileKey = GlobalKey<AccountTabState>();
   final _homeKey = GlobalKey<HomeDashboardState>();
+  final _eventsKey = GlobalKey<VoteEventsScreenState>();
   static final _instantTransitions = PageTransitionsTheme(
     builders: {
       for (final platform in TargetPlatform.values)
@@ -63,6 +64,8 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   late final _ShellRouteObserver _routeObserver;
   int _index = 0;
   String _routeName = _tabsRoute;
+  bool _eventCreateView = false;
+  bool _eventDetailView = false;
 
   @override
   void initState() {
@@ -92,6 +95,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   }
 
   void _selectTab(int value) {
+    if (value != 0) _homeKey.currentState?.dismissProfileReminder();
     if (value == 0) _homeKey.currentState?.reload();
     if (value != _index) {
       ref.read(telemetryReporterProvider)?.screenView(_tabNames[value]);
@@ -116,6 +120,9 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
 
   @override
   void openSection(MusicRoomSection section) {
+    _homeKey.currentState?.dismissProfileReminder();
+    _eventsKey.currentState?.closeCreateView();
+    _eventsKey.currentState?.closeEventView();
     final navigator = _innerNavigatorKey.currentState;
     if (navigator == null) return;
     navigator.popUntil((route) => route.isFirst);
@@ -124,6 +131,8 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
 
   @override
   void openTab(int index) {
+    _eventsKey.currentState?.closeCreateView();
+    _eventsKey.currentState?.closeEventView();
     _innerNavigatorKey.currentState?.popUntil((route) => route.isFirst);
     _selectTab(index);
   }
@@ -138,6 +147,24 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _profileKey.currentState?.openPreferences();
     });
+  }
+
+  void _openProfile() => openSection(MusicRoomSection.profile);
+
+  Future<List<String>> _missingProfileFields() async {
+    final profile = await services.social.myProfile();
+    final public = profile['public'] as Map<String, Object?>? ?? {};
+    final friends = profile['friends'] as Map<String, Object?>? ?? {};
+    final private = profile['private'] as Map<String, Object?>? ?? {};
+    final missing = <String>[];
+    if ((public['bio'] as String? ?? '').trim().isEmpty) missing.add('bio');
+    if ((friends['note'] as String? ?? '').trim().isEmpty) {
+      missing.add('friends note');
+    }
+    if ((private['note'] as String? ?? '').trim().isEmpty) {
+      missing.add('private note');
+    }
+    return missing;
   }
 
   Future<HomeMetrics> _loadHomeMetrics() async {
@@ -166,19 +193,23 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
     _ => null,
   };
 
-  String get _title => switch (_routeName) {
-    'profile' => 'Profile',
-    'friends' => 'Friends',
-    'subscription' => 'Subscription',
-    'settings' => 'Settings',
-    'sessions' => 'Sessions & devices',
-    'music_devices' => 'Music and devices',
-    'backend_settings' => 'Backend settings',
-    'change_password' => 'Change password',
-    'faq' => 'FAQ',
-    'about' => 'About us',
-    _ => _tabTitles[_index],
-  };
+  String get _title => _routeName == _tabsRoute && _eventCreateView
+      ? 'New event'
+      : _routeName == _tabsRoute && _eventDetailView
+      ? _eventsKey.currentState?.selectedEventTitle ?? 'Event'
+      : switch (_routeName) {
+          'profile' => 'Profile',
+          'friends' => 'Friends',
+          'subscription' => 'Subscription',
+          'settings' => 'Settings',
+          'sessions' => 'Sessions & devices',
+          'music_devices' => 'Music and devices',
+          'backend_settings' => 'Backend settings',
+          'change_password' => 'Change password',
+          'faq' => 'FAQ',
+          'about' => 'About us',
+          _ => _tabTitles[_index],
+        };
 
   Route<dynamic> _onGenerateRoute(RouteSettings settings) {
     final route = switch (settings.name) {
@@ -265,13 +296,23 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                   loadMetrics: _loadHomeMetrics,
                   onCreateEvent: () => _selectTab(1),
                   onSetPreferences: _openPreferences,
+                  loadMissingProfileFields: _missingProfileFields,
+                  onCompleteProfile: _openProfile,
+                  isActive: () => _index == 0 && _routeName == _tabsRoute,
                 ),
                 1 => VoteEventsScreen(
+                  key: _eventsKey,
                   api: services.voteEvents,
                   currentUserId: services.auth.user!.id,
                   realtime: _voteRealtime,
                   providerApi: services.providers,
                   socialApi: services.social,
+                  onCreateViewChanged: (creating) {
+                    setState(() => _eventCreateView = creating);
+                  },
+                  onEventViewChanged: (showing) {
+                    setState(() => _eventDetailView = showing);
+                  },
                   showAppBar: false,
                 ),
                 2 => PlaylistScreen(
@@ -299,12 +340,21 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
-    final atRoot = _routeName == _tabsRoute;
+    final atRoot =
+        _routeName == _tabsRoute && !_eventCreateView && !_eventDetailView;
     final isMainView = atRoot || _sectionRoutes.values.contains(_routeName);
     return PopScope(
       canPop: atRoot,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _innerNavigatorKey.currentState?.maybePop();
+        if (!didPop) {
+          if (_eventCreateView) {
+            _eventsKey.currentState?.closeCreateView();
+          } else if (_eventDetailView) {
+            _eventsKey.currentState?.closeEventView();
+          } else {
+            _innerNavigatorKey.currentState?.maybePop();
+          }
+        }
       },
       child: Scaffold(
         key: _scaffoldKey,
@@ -313,7 +363,15 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
           leading: isMainView
               ? null
               : BackButton(
-                  onPressed: () => _innerNavigatorKey.currentState?.maybePop(),
+                  onPressed: () {
+                    if (_eventCreateView) {
+                      _eventsKey.currentState?.closeCreateView();
+                    } else if (_eventDetailView) {
+                      _eventsKey.currentState?.closeEventView();
+                    } else {
+                      _innerNavigatorKey.currentState?.maybePop();
+                    }
+                  },
                 ),
           title: Text(_title),
           actions: [
@@ -329,15 +387,26 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
           onSelect: (section) => _fromDrawer(() => openSection(section)),
           onLogout: _logout,
         ),
-        body: Theme(
-          data: Theme.of(context)
-              .copyWith(pageTransitionsTheme: _instantTransitions),
-          child: Navigator(
-            key: _innerNavigatorKey,
-            observers: [_routeObserver],
-            initialRoute: _tabsRoute,
-            onGenerateRoute: _onGenerateRoute,
-          ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(
+              offstage: _eventCreateView,
+              child: Theme(
+                data: Theme.of(context)
+                    .copyWith(pageTransitionsTheme: _instantTransitions),
+                child: Navigator(
+                  key: _innerNavigatorKey,
+                  observers: [_routeObserver],
+                  initialRoute: _tabsRoute,
+                  onGenerateRoute: _onGenerateRoute,
+                ),
+              ),
+            ),
+            if (_eventCreateView)
+              _eventsKey.currentState?.createEventPage() ??
+                  const SizedBox.shrink(),
+          ],
         ),
         bottomNavigationBar: MusicRoomBottomBar(
           selectedIndex: atRoot ? _index : -1,
