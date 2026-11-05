@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app/authenticated_scaffold.dart';
@@ -68,12 +70,6 @@ class CommunityScreenState extends State<CommunityScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final search = IconButton(
-      key: const Key('user-search'),
-      tooltip: 'Search users',
-      icon: const Icon(Icons.search),
-      onPressed: _searchUsers,
-    );
     final body = RefreshIndicator(
       onRefresh: _load,
       child: ListView(
@@ -134,7 +130,7 @@ class CommunityScreenState extends State<CommunityScreen> {
     final navigator = widget.navigator;
     if (auth == null || navigator == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.title), actions: [search]),
+        appBar: AppBar(title: Text(widget.title)),
         body: body,
       );
     }
@@ -143,7 +139,6 @@ class CommunityScreenState extends State<CommunityScreen> {
       auth: auth,
       section: MusicRoomSection.friends,
       navigator: navigator,
-      actions: [search],
       body: body,
     );
   }
@@ -261,87 +256,206 @@ class CommunityScreenState extends State<CommunityScreen> {
     }
   }
 
-  Future<void> openSearch() => _searchUsers();
-
   Future<void> _searchUsers() async {
-    final query = TextEditingController();
-    List<Object?> results = <Object?>[];
-    String? searchError;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Search users'),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: query,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Name or bio'),
-                ),
-                if (searchError != null) Text(searchError!),
-                ...results.map((item) {
-                  final row = item as Map<String, Object?>;
-                  final public =
-                      row['public'] as Map<String, Object?>? ??
-                      <String, Object?>{};
-                  return ListTile(
-                    title: Text(
-                      public['displayName'] as String? ?? 'Music listener',
-                    ),
-                    subtitle: Text(public['bio'] as String? ?? ''),
-                    trailing: IconButton(
-                      tooltip: 'Send friend request',
-                      icon: const Icon(Icons.person_add_outlined),
-                      onPressed: () async {
-                        try {
-                          await api.requestFriend(row['id'] as String);
-                          if (dialogContext.mounted) {
-                            Navigator.pop(dialogContext);
-                          }
-                          await _load();
-                        } on Object catch (value) {
-                          setDialogState(() => searchError = _message(value));
-                        }
-                      },
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Close'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (query.text.trim().length < 2) return;
-                try {
-                  final found = await api.searchUsers(query.text.trim());
-                  setDialogState(() {
-                    results = found;
-                    searchError = null;
-                  });
-                } on Object catch (value) {
-                  setDialogState(() => searchError = _message(value));
-                }
-              },
-              child: const Text('Search'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _FriendSearchDialog(api: api, onRequestSent: _load),
     );
-    query.dispose();
   }
 
   String _message(Object value) =>
       value is ApiFailure ? value.message : safeFailureMessage(value);
+}
+
+class _FriendSearchDialog extends StatefulWidget {
+  const _FriendSearchDialog({required this.api, required this.onRequestSent});
+
+  final SocialClient api;
+  final Future<void> Function() onRequestSent;
+
+  @override
+  State<_FriendSearchDialog> createState() => _FriendSearchDialogState();
+}
+
+class _FriendSearchDialogState extends State<_FriendSearchDialog> {
+  final _query = TextEditingController();
+  final _sentIds = <String>{};
+  final _sendingIds = <String>{};
+  Timer? _debounce;
+  int _searchVersion = 0;
+  List<Object?> _results = [];
+  String? _error;
+  bool _searching = false;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
+    final version = ++_searchVersion;
+    final query = value.trim();
+    setState(() {
+      _results = [];
+      _error = null;
+      _searching = query.length >= 2;
+    });
+    if (query.length < 2) return;
+    _debounce = Timer(
+      const Duration(milliseconds: 300),
+      () => _search(query, version),
+    );
+  }
+
+  Future<void> _search(String query, int version) async {
+    setState(() => _searching = true);
+    try {
+      final results = await widget.api.searchUsers(query);
+      if (!mounted || version != _searchVersion) return;
+      setState(() {
+        _results = results;
+        _searching = false;
+      });
+    } on Object catch (error) {
+      if (!mounted || version != _searchVersion) return;
+      setState(() {
+        _error = error is ApiFailure
+            ? error.message
+            : safeFailureMessage(error);
+        _searching = false;
+      });
+    }
+  }
+
+  Future<void> _sendRequest(String id) async {
+    setState(() {
+      _sendingIds.add(id);
+      _error = null;
+    });
+    try {
+      await widget.api.requestFriend(id);
+      if (!mounted) return;
+      setState(() => _sentIds.add(id));
+      await widget.onRequestSent();
+    } on Object catch (error) {
+      if (mounted) {
+        setState(
+          () => _error = error is ApiFailure
+              ? error.message
+              : safeFailureMessage(error),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingIds.remove(id));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: AppColors.surface,
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+    child: SizedBox(
+      width: 420,
+      height:
+          (MediaQuery.sizeOf(context).height -
+              MediaQuery.viewInsetsOf(context).bottom -
+              48) *
+          0.65,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 16, right: 4),
+            child: Row(
+              children: [
+                const Icon(Icons.search_rounded, color: AppColors.textMuted),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    key: const Key('friend-search-input'),
+                    controller: _query,
+                    autofocus: true,
+                    onChanged: _onQueryChanged,
+                    textInputAction: TextInputAction.search,
+                    decoration: const InputDecoration(
+                      hintText: 'Search by name or bio',
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      contentPadding: EdgeInsets.symmetric(vertical: 18),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close search',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppColors.divider),
+          Expanded(child: _resultBody()),
+        ],
+      ),
+    ),
+  );
+
+  Widget _resultBody() {
+    if (_searching) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Padding(
+        padding: const EdgeInsets.all(20),
+        child: Center(child: Text(_error!, textAlign: TextAlign.center)),
+      );
+    }
+    if (_query.text.trim().length < 2) {
+      return const Center(
+        child: Text('Type at least 2 characters to find listeners.'),
+      );
+    }
+    if (_results.isEmpty) {
+      return const Center(child: Text('No listeners found.'));
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      itemCount: _results.length,
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final row = _results[index] as Map<String, Object?>;
+        final public = row['public'] as Map<String, Object?>? ?? {};
+        final id = row['id'] as String?;
+        final name = public['displayName'] as String? ?? 'Music listener';
+        return ListTile(
+          leading: CircleAvatar(
+            backgroundColor: AppColors.accent,
+            child: Text(
+              name.isEmpty ? '?' : name[0].toUpperCase(),
+              style: const TextStyle(color: AppColors.onAccent),
+            ),
+          ),
+          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            public['bio'] as String? ?? '',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: _sentIds.contains(id)
+              ? const Icon(Icons.check_rounded, color: AppColors.accent)
+              : IconButton(
+                  tooltip: 'Send friend request',
+                  onPressed: id == null || _sendingIds.contains(id)
+                      ? null
+                      : () => _sendRequest(id),
+                  icon: const Icon(Icons.person_add_outlined),
+                ),
+        );
+      },
+    );
+  }
 }
 
 class _FriendsSectionLabel extends StatelessWidget {
