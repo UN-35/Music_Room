@@ -96,7 +96,7 @@ class HomeDashboardState extends State<HomeDashboard> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: AppSpacing.xs),
-              const Text(
+              Text(
                 'A quick look at your music room.',
                 style: TextStyle(color: AppColors.textMuted),
               ),
@@ -164,7 +164,7 @@ class _EmptyHome extends StatelessWidget {
                   shape: BoxShape.circle,
                   border: Border.all(color: AppColors.divider),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.library_music_outlined,
                   size: 38,
                   color: AppColors.accent,
@@ -177,7 +177,7 @@ class _EmptyHome extends StatelessWidget {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: AppSpacing.sm),
-              const Text(
+              Text(
                 'Create an event to listen together, or add music you love to find your people.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.textMuted, height: 1.4),
@@ -284,7 +284,7 @@ class _MetricCard extends StatelessWidget {
           alignment: Alignment.centerLeft,
           child: Text(
             label,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
+            style: TextStyle(color: AppColors.textMuted, fontSize: 13),
           ),
         ),
       ],

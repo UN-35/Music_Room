@@ -230,7 +230,7 @@ class AccountTabState extends State<AccountTab> {
               children: [
                 Row(
                   children: [
-                    const CircleAvatar(
+                    CircleAvatar(
                       radius: 38,
                       backgroundColor: AppColors.avatar,
                       child: Icon(
@@ -256,7 +256,7 @@ class AccountTabState extends State<AccountTab> {
                             user.email,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: AppColors.textMuted),
+                            style: TextStyle(color: AppColors.textMuted),
                           ),
                           const SizedBox(height: 4),
                           Row(
@@ -269,19 +269,19 @@ class AccountTabState extends State<AccountTab> {
                                 size: 17,
                               ),
                               const SizedBox(width: 5),
-                            Expanded(
-                              child: Text(
-                                user.emailVerified
-                                    ? 'Email verified'
-                                    : 'Verification needed',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: AppColors.accent,
-                                  fontWeight: FontWeight.w600,
+                              Expanded(
+                                child: Text(
+                                  user.emailVerified
+                                      ? 'Email verified'
+                                      : 'Verification needed',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: AppColors.accent,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
-                            ),
                             ],
                           ),
                         ],
@@ -379,7 +379,7 @@ class AccountTabState extends State<AccountTab> {
         if (_hasLoaded)
           Container(
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: AppColors.background,
               border: Border(top: BorderSide(color: AppColors.divider)),
             ),
@@ -418,7 +418,7 @@ class AccountTabState extends State<AccountTab> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Add artists, genres, and tracks you love.',
           style: TextStyle(color: AppColors.textMuted),
         ),
@@ -464,7 +464,7 @@ class AccountTabState extends State<AccountTab> {
             const SizedBox(height: 12),
             Text(
               kind[0].toUpperCase() + kind.substring(1),
-              style: const TextStyle(
+              style: TextStyle(
                 color: AppColors.textMuted,
                 fontWeight: FontWeight.w700,
               ),
@@ -553,7 +553,7 @@ class _ProfileSectionLabel extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(0, 24, 0, 10),
     child: Text(
       label,
-      style: const TextStyle(
+      style: TextStyle(
         color: AppColors.textMuted,
         fontSize: 12,
         fontWeight: FontWeight.w800,
@@ -601,7 +601,7 @@ class _ProfileField extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 8),
           child: Text(
             label.toUpperCase(),
-            style: const TextStyle(
+            style: TextStyle(
               color: AppColors.textMuted,
               fontSize: 12,
               fontWeight: FontWeight.w800,

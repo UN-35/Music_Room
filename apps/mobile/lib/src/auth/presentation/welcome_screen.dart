@@ -25,7 +25,7 @@ class WelcomeScreen extends StatelessWidget {
           return SizedBox.expand(
             key: const Key('welcome-screen'),
             child: DecoratedBox(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
@@ -73,7 +73,7 @@ class WelcomeScreen extends StatelessWidget {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Text(
+                                Text(
                                   'YOUR MUSIC, TOGETHER',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
@@ -99,7 +99,7 @@ class WelcomeScreen extends StatelessWidget {
                                   ),
                                 ),
                                 SizedBox(height: compact ? 8 : 14),
-                                const Text(
+                                Text(
                                   'Share the moment. Shape the soundtrack.',
                                   textAlign: TextAlign.center,
                                   maxLines: 2,
@@ -196,7 +196,7 @@ class _HeroArtwork extends StatelessWidget {
           height: size * 0.59,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [Color(0xFFD9FF6C), AppColors.accent, Color(0xFF78AE22)],
@@ -231,7 +231,7 @@ class _HeroArtwork extends StatelessWidget {
           child: Container(
             width: size * 0.035,
             height: size * 0.035,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: AppColors.accent,
             ),

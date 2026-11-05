@@ -43,7 +43,7 @@ class MusicRoomBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
+    decoration: BoxDecoration(
       color: AppColors.surfaceShell,
       border: Border(top: BorderSide(color: AppColors.divider)),
     ),

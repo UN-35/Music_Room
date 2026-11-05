@@ -34,7 +34,7 @@ class MusicRoomAvatarButton extends StatelessWidget {
       splashFactory: NoSplash.splashFactory,
     ),
     onPressed: onPressed,
-    icon: const CircleAvatar(
+    icon: CircleAvatar(
       radius: 18,
       backgroundColor: AppColors.accent,
       child: Icon(Icons.person, size: 20, color: AppColors.onAccent),
@@ -155,7 +155,7 @@ class MusicRoomProfileDrawer extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const CircleAvatar(
+                  CircleAvatar(
                     radius: 32,
                     backgroundColor: AppColors.avatar,
                     child: Icon(
@@ -233,7 +233,7 @@ class MusicRoomProfileDrawer extends StatelessWidget {
                   minimumSize: const Size.fromHeight(52),
                   backgroundColor: AppColors.surface,
                   foregroundColor: AppColors.danger,
-                  side: const BorderSide(color: AppColors.divider),
+                  side: BorderSide(color: AppColors.divider),
                   textStyle: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
