@@ -171,6 +171,25 @@ class _FriendsSocial extends _Social {
   ];
 }
 
+class _SearchSocial extends _Social {
+  final queries = <String>[];
+  final requests = <String>[];
+
+  @override
+  Future<List<Object?>> searchUsers(String query) async {
+    queries.add(query);
+    return [
+      {
+        'id': 'listener-1',
+        'public': {'displayName': 'Alice', 'bio': 'Loves jazz'},
+      },
+    ];
+  }
+
+  @override
+  Future<void> requestFriend(String id) async => requests.add(id);
+}
+
 class _SectionNavigator implements MusicRoomSectionNavigator {
   @override
   void openSection(MusicRoomSection section) {}
@@ -359,6 +378,34 @@ void main() {
     expect(find.text('Youssef'), findsOneWidget);
     expect(find.text('Accept'), findsOneWidget);
     expect(find.text('Samira'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('add friend searches live inside the dialog', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final social = _SearchSocial();
+    await tester.pumpWidget(_app(CommunityScreen(api: social)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('user-search')), findsNothing);
+    await tester.tap(find.byKey(const Key('friends-add')));
+    await tester.pumpAndSettle();
+    expect(find.text('Search'), findsNothing);
+    await tester.enterText(
+      find.byKey(const Key('friend-search-input')),
+      'alice',
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+
+    expect(social.queries, ['alice']);
+    expect(find.text('Alice'), findsOneWidget);
+    expect(find.text('Loves jazz'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send friend request'));
+    await tester.pumpAndSettle();
+    expect(social.requests, ['listener-1']);
+    expect(find.byTooltip('Close search'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

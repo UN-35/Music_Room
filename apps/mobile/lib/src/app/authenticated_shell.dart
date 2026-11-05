@@ -313,13 +313,6 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                 ),
           title: Text(_title),
           actions: [
-            if (_routeName == 'friends')
-              IconButton(
-                key: const Key('user-search'),
-                tooltip: 'Search users',
-                icon: const Icon(Icons.search),
-                onPressed: () => _friendsKey.currentState?.openSearch(),
-              ),
             Padding(
               padding: const EdgeInsets.only(right: AppSpacing.sm),
               child: MusicRoomAvatarButton(onPressed: _openDrawer),
