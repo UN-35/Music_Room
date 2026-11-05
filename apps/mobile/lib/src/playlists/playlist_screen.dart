@@ -12,6 +12,7 @@ class PlaylistScreen extends StatefulWidget {
     required this.currentUserId,
     this.socialApi,
     this.realtime,
+    this.showAppBar = true,
     super.key,
   });
 
@@ -19,6 +20,7 @@ class PlaylistScreen extends StatefulWidget {
   final String currentUserId;
   final SocialClient? socialApi;
   final PlaylistRealtime? realtime;
+  final bool showAppBar;
 
   @override
   State<PlaylistScreen> createState() => _PlaylistScreenState();
@@ -486,16 +488,25 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
         .whereType<Map<String, dynamic>>()
         .toList();
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Playlists'),
-        actions: [
-          IconButton(
-            onPressed: _create,
-            icon: const Icon(Icons.add),
-            tooltip: 'Create playlist',
-          ),
-        ],
-      ),
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: const Text('Playlists'),
+              actions: [
+                IconButton(
+                  onPressed: _create,
+                  icon: const Icon(Icons.add),
+                  tooltip: 'Create playlist',
+                ),
+              ],
+            )
+          : null,
+      floatingActionButton: widget.showAppBar
+          ? null
+          : FloatingActionButton(
+              onPressed: _create,
+              tooltip: 'Create playlist',
+              child: const Icon(Icons.add),
+            ),
       body: _loading
           ? const Center(child: AppLoadingState(label: 'Loading playlists…'))
           : _error != null && _selected == null

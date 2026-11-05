@@ -16,6 +16,7 @@ class VoteEventsScreen extends StatefulWidget {
     this.realtime,
     this.providerApi,
     this.socialApi,
+    this.showAppBar = true,
     super.key,
   });
   final VoteEventsApi api;
@@ -24,6 +25,7 @@ class VoteEventsScreen extends StatefulWidget {
   final VoteEventsRealtime? realtime;
   final ProviderClient? providerApi;
   final SocialClient? socialApi;
+  final bool showAppBar;
   @override
   State<VoteEventsScreen> createState() => _VoteEventsScreenState();
 }
@@ -273,7 +275,7 @@ class _VoteEventsScreenState extends State<VoteEventsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Track Vote')),
+    appBar: widget.showAppBar ? AppBar(title: const Text('Track Vote')) : null,
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [

@@ -473,12 +473,14 @@ coordination, while `AuthController` owns secure refresh persistence and sign-ou
 real-time gateway merges versioned events into refetched server state.
 
 The authenticated shell has four state-preserving destinations: **Home** promotes Track
-Vote, Playlists, and Control; **Community** owns profile/friends/taste; **Music** owns
-provider connections, catalog, and playback devices; **Account** owns identity,
-sessions, backend settings, and sign-out. `AuthenticatedServices` is a scoped
-composition owned by this shell. It creates feature APIs and realtime clients from one
-`AuthController`, one metadata provider, and one backend URL, then disposes every live
-client with the shell. It is deliberately not a global singleton.
+Vote, Playlists, and Devices; **Events** owns live voting; **Playlists** owns playlist
+collaboration; **Devices** owns playback devices and delegated control. A profile
+drawer opened from the top-bar avatar owns identity, friends, subscription state,
+sessions, provider connections, backend settings, and sign-out.
+`AuthenticatedServices` is a scoped composition owned by this shell. It creates feature
+APIs and realtime clients from one `AuthController`, one metadata provider, and one
+backend URL, then disposes every live client with the shell. It is deliberately not a
+global singleton.
 
 The first-party UI layer centralizes Material 3 theme tokens, spacing, radii, cards,
 section headings, status chips, loading/empty/error states, offline/retry banners,

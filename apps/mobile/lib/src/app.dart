@@ -3,16 +3,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth/application/auth_controller.dart';
 import 'auth/application/auth_providers.dart';
+import 'auth/data/client_metadata.dart';
 import 'auth/presentation/auth_screens.dart';
 import 'telemetry/telemetry_providers.dart';
 import 'telemetry/telemetry_reporter.dart';
 import 'ui/music_room_ui.dart';
 
 class MusicRoomApp extends StatefulWidget {
-  const MusicRoomApp({required this.authController, this.telemetry, super.key});
+  const MusicRoomApp({
+    required this.authController,
+    this.telemetry,
+    this.showWelcome = true,
+    this.metadata,
+    super.key,
+  });
 
   final AuthController authController;
   final TelemetryReporter? telemetry;
+  final bool showWelcome;
+  final ClientMetadataProvider? metadata;
 
   @override
   State<MusicRoomApp> createState() => _MusicRoomAppState();
@@ -62,7 +71,10 @@ class _MusicRoomAppState extends State<MusicRoomApp> {
         title: 'Music Room',
         theme: MusicRoomTheme.dark(),
         navigatorObservers: [?_telemetryObserver],
-        home: const AuthRoot(),
+        home: AuthRoot(
+          showWelcome: widget.showWelcome,
+          metadata: widget.metadata,
+        ),
       ),
     );
   }

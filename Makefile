@@ -3,6 +3,9 @@ SHELL := /bin/sh
 
 COMPOSE := docker compose --env-file .env -f infra/compose.yaml
 MOBILE_API_BASE_URL ?= http://10.0.2.2:3000
+MOBILE_MODE ?= profile
+MOBILE_WEB_API_BASE_URL ?= http://localhost:3000
+MOBILE_WEB_PORT ?= 8080
 FLUTTER ?= flutter
 DART ?= dart
 
@@ -10,7 +13,7 @@ DART ?= dart
 	infra-up infra-down infra-logs backend-dev backend-test backend-lint \
 	backend-typecheck backend-format-check backend-build backend-check \
 	migration-run migration-revert migration-show migration-generate \
-	openapi-generate openapi-check mobile-run mobile-analyze mobile-test \
+	openapi-generate openapi-check mobile-run mobile-web-run mobile-analyze mobile-test \
 	mobile-format-check mobile-check mobile-linux-check vote-load vote-load-setup \
 	playlist-load playlist-load-setup \
 	control-load control-load-setup \
@@ -88,8 +91,11 @@ openapi-generate: ## Regenerate the committed OpenAPI contract.
 openapi-check: ## Fail when the committed OpenAPI contract is stale.
 	cd apps/api && npm run openapi:check
 
-mobile-run: ## Run Flutter; override with MOBILE_API_BASE_URL=http://host:port.
-	cd apps/mobile && $(FLUTTER) run --dart-define=API_BASE_URL=$(MOBILE_API_BASE_URL)
+mobile-run: ## Run Flutter in profile mode; override with MOBILE_MODE=debug if needed.
+	cd apps/mobile && $(FLUTTER) run --$(MOBILE_MODE) --dart-define=API_BASE_URL=$(MOBILE_API_BASE_URL)
+
+mobile-web-run: ## Serve Flutter web on port 8080 in profile mode without opening a browser.
+	cd apps/mobile && $(FLUTTER) run -d web-server --$(MOBILE_MODE) --web-hostname 127.0.0.1 --web-port $(MOBILE_WEB_PORT) --dart-define=API_BASE_URL=$(MOBILE_WEB_API_BASE_URL)
 
 mobile-analyze: ## Run strict Flutter static analysis.
 	cd apps/mobile && $(FLUTTER) analyze

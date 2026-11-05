@@ -246,9 +246,15 @@ void main() {
     tester,
   ) async {
     final controller = await _controller();
-    await tester.pumpWidget(MusicRoomApp(authController: controller));
+    await tester.pumpWidget(
+      MusicRoomApp(
+        authController: controller,
+        showWelcome: false,
+        metadata: _Metadata(),
+      ),
+    );
     await tester.pump();
-    expect(find.byKey(const Key('home-track-vote')), findsOneWidget);
+    expect(find.byKey(const Key('home-dashboard')), findsOneWidget);
     await controller.invalidateFromTransport();
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('sign-in-screen')), findsOneWidget);
@@ -258,7 +264,13 @@ void main() {
     tester,
   ) async {
     final controller = await _controller();
-    await tester.pumpWidget(MusicRoomApp(authController: controller));
+    await tester.pumpWidget(
+      MusicRoomApp(
+        authController: controller,
+        showWelcome: false,
+        metadata: _Metadata(),
+      ),
+    );
     await tester.pump();
     await controller.changeBackendUrl('http://backend-b.test:4000');
     await tester.pumpAndSettle();

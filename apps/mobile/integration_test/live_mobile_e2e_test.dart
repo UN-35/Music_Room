@@ -104,28 +104,26 @@ Future<void> _pumpUntilCondition(
 }
 
 Future<void> _signIn(WidgetTester tester, String email, String password) async {
+  await _pumpUntil(tester, find.byKey(const Key('welcome-sign-in')));
+  await tester.tap(find.byKey(const Key('welcome-sign-in')));
   await _pumpUntil(tester, find.byKey(const Key('email-field')));
   await tester.enterText(find.byKey(const Key('email-field')), email);
   await tester.enterText(find.byKey(const Key('password-field')), password);
+  await tester.pump();
   await tester.tap(find.byKey(const Key('login-submit')));
   await _pumpUntil(
     tester,
-    find.byKey(const Key('home-track-vote')),
+    find.byKey(const Key('home-dashboard')),
     reason: 'The real login did not reach the authenticated Home screen.',
-  );
-  await _pumpUntil(
-    tester,
-    find.text('Backend ready'),
-    reason: 'The app did not report the real backend as ready.',
   );
 }
 
 Future<void> _returnHome(WidgetTester tester) async {
-  await tester.pageBack();
-  await _pumpUntil(tester, find.byKey(const Key('home-track-vote')));
+  await _tapVisible(tester, find.byKey(const Key('nav-home')));
+  await _pumpUntil(tester, find.byKey(const Key('home-dashboard')));
 }
 
-Future<void> _openHomeFeature(WidgetTester tester, Key key) async {
+Future<void> _openBottomTab(WidgetTester tester, Key key) async {
   final finder = find.byKey(key);
   await _tapVisible(tester, finder);
 }
@@ -156,17 +154,15 @@ void main() {
       await tester.pump();
       await _pumpUntil(tester, find.byKey(const Key('sign-in-screen')));
 
-      // Real UI authentication and Home readiness.
+      // Real UI authentication and Home navigation.
       await _signIn(tester, _ownerEmail, _ownerPassword);
-      expect(find.byKey(const Key('home-playlists')), findsOneWidget);
-      expect(find.byKey(const Key('home-control')), findsOneWidget);
-      expect(find.text('DemoProvider ready'), findsOneWidget);
-      expect(find.textContaining('playback device'), findsOneWidget);
+      expect(find.byKey(const Key('nav-playlists')), findsOneWidget);
+      expect(find.byKey(const Key('nav-devices')), findsOneWidget);
 
       // Track Vote: public event, real catalog, suggestion, vote, and REST reload.
       // Target this run's event by ID: a shared backend lists every public event.
       final ownEvent = find.byKey(const Key('vote-event-$_voteEventId'));
-      await _openHomeFeature(tester, const Key('home-track-vote'));
+      await _openBottomTab(tester, const Key('nav-events'));
       await _scrollTo(tester, ownEvent);
       await _tapVisible(tester, ownEvent);
       await _scrollTo(tester, find.text('DemoProvider search'));
@@ -184,14 +180,14 @@ void main() {
       await _tapVisible(tester, find.byTooltip('Vote for this suggestion'));
       await _scrollTo(tester, find.textContaining('1 votes'));
       await _returnHome(tester);
-      await _openHomeFeature(tester, const Key('home-track-vote'));
+      await _openBottomTab(tester, const Key('nav-events'));
       await _scrollTo(tester, ownEvent);
       await _tapVisible(tester, ownEvent);
       await _scrollTo(tester, find.textContaining('1 votes'));
       await _returnHome(tester);
 
       // Playlist: load stable state, add a second canonical track, reorder, reload.
-      await _openHomeFeature(tester, const Key('home-playlists'));
+      await _openBottomTab(tester, const Key('nav-playlists'));
       final ownPlaylist = find.byKey(const Key('playlist-mine-$_playlistId'));
       await _pumpUntil(tester, ownPlaylist);
       await _tapVisible(tester, ownPlaylist);
@@ -218,14 +214,16 @@ void main() {
       await _returnHome(tester);
 
       // Owner sees the real DemoProvider device and prepared grant.
-      await _openHomeFeature(tester, const Key('home-control'));
+      await _openBottomTab(tester, const Key('nav-devices'));
       await _pumpUntil(tester, find.byKey(Key('control-device-$_deviceId')));
       await _scrollTo(tester, find.byKey(Key('grant-$_grantId')));
       await _returnHome(tester);
 
-      // Switch through the real Account UI to a second healthy endpoint. This
-      // destroys the old authenticated service/socket composition and signs out.
-      await _tapVisible(tester, find.text('Account').last);
+      // Switch through the real profile drawer to a second healthy endpoint.
+      // This destroys the old authenticated service/socket composition and
+      // signs out.
+      await _tapVisible(tester, find.byKey(const Key('profile-avatar')));
+      await _tapVisible(tester, find.byKey(const Key('drawer-profile')));
       await _tapVisible(tester, find.text('Backend settings'));
       final backendUrlField = find.byKey(const Key('backend-url'));
       await _pumpUntil(tester, backendUrlField);
@@ -265,7 +263,7 @@ void main() {
         },
       );
       await realtimeReady.future.timeout(const Duration(seconds: 20));
-      await _openHomeFeature(tester, const Key('home-control'));
+      await _openBottomTab(tester, const Key('nav-devices'));
       final sharedDevice = find.byKey(Key('control-device-$_deviceId'));
       await _pumpUntil(tester, sharedDevice);
       await _tapVisible(tester, sharedDevice);
