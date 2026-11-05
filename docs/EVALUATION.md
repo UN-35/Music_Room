@@ -16,9 +16,9 @@ To show any log row live:
 |---|---|---|
 | USR-01 | `auth` › *enforces verification, single-use tokens, sessions, logout, and reset* | First launch shows Welcome with Create account / Sign in. |
 | USR-02 | `auth` › same, plus *creates Google accounts by subject…* | Register with email/password; Google button when configured. |
-| USR-03 | `auth` › *requires explicit Google linking and enforces subject ownership* | Account → Link Google (asks for the current password). |
-| USR-04–06 | `auth` › *enforces profile privacy, friendship transitions, blocking, and taste discovery* | Community → edit public / friends / private sections; view Bob's profile as friend and as stranger. |
-| USR-07 | same test; `serializes friendship and preference mutations…` | Community → add a genre/artist/track preference. |
+| USR-03 | `auth` › *requires explicit Google linking and enforces subject ownership* | Profile drawer → Profile → Link Google (asks for the current password). |
+| USR-04–06 | `auth` › *enforces profile privacy, friendship transitions, blocking, and taste discovery* | Profile drawer → Friends → edit public / friends / private sections; view Bob's profile as friend and as stranger. |
+| USR-07 | same test; `serializes friendship and preference mutations…` | Profile drawer → Friends → add a genre/artist/track preference. |
 | USR-08 | `auth` › *enforces verification…*, *invalidates older verification tokens…* | Register → the app blocks collaboration until the emailed token is entered (Mailpit). |
 | USR-09 | `auth` › *enforces verification… and reset* (non-enumerating, single-use) | Sign in → Forgot password → token from Mailpit → new password; old sessions are revoked. |
 
@@ -38,7 +38,7 @@ To show any log row live:
 
 | ID | Automated evidence | Live demonstration |
 |---|---|---|
-| CTRL-01 | `control` › *enforces the complete owner, friendship, device, permission…matrix* | Music → Alice's device; Control → grant is per device. |
+| CTRL-01 | `control` › *enforces the complete owner, friendship, device, permission…matrix* | Devices → Alice's device; Control → grant is per device. |
 | CTRL-02 | same; `control.socket` › *delivers… only to the owner and exact authorized grantee* | Grant Bob control of one device with chosen permissions. |
 | CTRL-03 | `control` › *serializes revoke versus command…*, *executes one device in sequence…*, *recovers an expired lease…* | Bob pauses/resumes Alice's device; Alice revokes; Bob's next command is refused immediately. |
 
@@ -61,7 +61,7 @@ To show any log row live:
 | API-01–04 | `npm run openapi:check` (contract drift fails CI) | Open Swagger at `/docs`; ADRs in `DECISIONS.md` justify REST/JSON. |
 | MOB-01 | `integration_test/live_mobile_e2e_test.dart` A–E on Android; 94 widget tests | The whole demo uses only the app. |
 | MOB-03 | Mobile tests assert no local-only mutation; conflicts resync from REST | Edits stay provisional until the server confirms. |
-| MOB-04 | `live_mobile_e2e_test.dart` › *E: backend switching…*; `api_config_test.dart` | Account → Backend settings → change URL (health-checked first). |
+| MOB-04 | `live_mobile_e2e_test.dart` › *E: backend switching…*; `api_config_test.dart` | Profile drawer → Profile → Backend settings → change URL (health-checked first). |
 | MOB-05 | `auth` › Google verifier boundary tests | Google sign-in when client IDs are configured. |
 
 ## Security, logging, load, and quality (V.6–V.8)

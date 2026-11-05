@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/authenticated_scaffold.dart';
 import '../../app/authenticated_shell.dart';
 import '../../config/api_config.dart';
 import '../../config/app_flags.dart';
@@ -27,22 +28,42 @@ import '../data/client_metadata.dart';
 import '../data/session_api.dart';
 import '../data/session_storage.dart';
 import '../domain/auth_models.dart';
+import '../domain/auth_validation.dart';
 import 'sessions_screen.dart';
+import 'welcome_screen.dart';
 
-class AuthRoot extends ConsumerWidget {
-  const AuthRoot({super.key});
+class AuthRoot extends ConsumerStatefulWidget {
+  const AuthRoot({this.showWelcome = true, this.metadata, super.key});
+
+  final bool showWelcome;
+  final ClientMetadataProvider? metadata;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AuthRoot> createState() => _AuthRootState();
+}
+
+class _AuthRootState extends ConsumerState<AuthRoot> {
+  bool _welcomeDismissed = false;
+  bool _hasBeenAuthenticated = false;
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    if (auth.phase == AuthPhase.authenticated) _hasBeenAuthenticated = true;
     return switch (auth.phase) {
       AuthPhase.restoring => const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       ),
-      AuthPhase.signedOut => const SignInScreen(),
+      AuthPhase.signedOut =>
+        widget.showWelcome && !_welcomeDismissed && !_hasBeenAuthenticated
+            ? WelcomeScreen(
+                onSignIn: () => setState(() => _welcomeDismissed = true),
+              )
+            : const SignInScreen(),
       AuthPhase.verificationRequired => const VerificationScreen(),
       AuthPhase.authenticated => AuthenticatedShell(
         key: ValueKey('${auth.baseUrl}:${auth.user?.id}'),
+        metadata: widget.metadata,
       ),
     };
   }
@@ -60,14 +81,34 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   final _password = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _email.addListener(_onChanged);
+    _password.addListener(_onChanged);
+  }
+
+  @override
   void dispose() {
+    _email.removeListener(_onChanged);
+    _password.removeListener(_onChanged);
     _email.dispose();
     _password.dispose();
     super.dispose();
   }
 
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _canSubmit =>
+      AuthValidation.isValidEmail(_email.text) &&
+      AuthValidation.isValidPassword(_password.text);
+
   Future<void> _submit() async {
-    await ref.read(authControllerProvider).login(_email.text, _password.text);
+    if (!_canSubmit) return;
+    await ref
+        .read(authControllerProvider)
+        .login(_email.text.trim(), _password.text);
   }
 
   @override
@@ -127,7 +168,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                               const SizedBox(height: AppSpacing.lg),
                               FilledButton(
                                 key: const Key('login-submit'),
-                                onPressed: auth.busy ? null : _submit,
+                                onPressed: auth.busy || !_canSubmit
+                                    ? null
+                                    : _submit,
                                 child: const Text('Sign in'),
                               ),
                               const SizedBox(height: AppSpacing.sm),
@@ -154,23 +197,19 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                               const SizedBox(height: AppSpacing.md),
                               const _OrDivider(),
                               const SizedBox(height: AppSpacing.md),
-                              FilledButton(
-                                key: const Key('google-sign-in-button'),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: AppColors.surface,
-                                  foregroundColor: AppColors.textPrimary,
-                                ),
+                              _GoogleAuthButton(
+                                buttonKey: const Key('google-sign-in-button'),
                                 onPressed: auth.busy
                                     ? null
                                     : () => auth.googleAuthenticate(
                                         GoogleAuthIntent.signIn,
                                       ),
-                                child: const Text('Continue with Google'),
                               ),
                               const SizedBox(height: AppSpacing.lg),
                               Wrap(
                                 alignment: WrapAlignment.center,
                                 crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: AppSpacing.sm,
                                 children: [
                                   Text(
                                     'New here?',
@@ -253,6 +292,31 @@ class _OrDivider extends StatelessWidget {
   }
 }
 
+class _GoogleAuthButton extends StatelessWidget {
+  const _GoogleAuthButton({required this.buttonKey, required this.onPressed});
+
+  final Key buttonKey;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    key: buttonKey,
+    style: FilledButton.styleFrom(
+      backgroundColor: AppColors.surface,
+      foregroundColor: AppColors.textPrimary,
+    ),
+    onPressed: onPressed,
+    icon: Image.asset(
+      'assets/google_g.png',
+      width: 20,
+      height: 20,
+      filterQuality: FilterQuality.high,
+      excludeFromSemantics: true,
+    ),
+    label: const Text('Continue with Google'),
+  );
+}
+
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
 
@@ -265,16 +329,34 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _password = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _email.addListener(_onChanged);
+    _password.addListener(_onChanged);
+  }
+
+  @override
   void dispose() {
+    _email.removeListener(_onChanged);
+    _password.removeListener(_onChanged);
     _email.dispose();
     _password.dispose();
     super.dispose();
   }
 
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _canSubmit =>
+      AuthValidation.isValidEmail(_email.text) &&
+      AuthValidation.isValidPassword(_password.text);
+
   Future<void> _submit() async {
+    if (!_canSubmit) return;
     final succeeded = await ref
         .read(authControllerProvider)
-        .register(_email.text, _password.text);
+        .register(_email.text.trim(), _password.text);
     if (succeeded && mounted) Navigator.of(context).pop();
   }
 
@@ -288,24 +370,20 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         _EmailField(controller: _email),
         const SizedBox(height: 16),
         _PasswordField(controller: _password, label: 'Password'),
-        const SizedBox(height: 8),
-        Text(
-          'Use 12 to 128 characters.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
         const SizedBox(height: 24),
         FilledButton(
           key: const Key('register-submit'),
-          onPressed: auth.busy ? null : _submit,
+          onPressed: auth.busy || !_canSubmit ? null : _submit,
           child: const Text('Create account'),
         ),
         const SizedBox(height: AppSpacing.md),
-        TextButton(
-          key: const Key('google-register-button'),
+        const _OrDivider(),
+        const SizedBox(height: AppSpacing.md),
+        _GoogleAuthButton(
+          buttonKey: const Key('google-register-button'),
           onPressed: auth.busy
               ? null
               : () => auth.googleAuthenticate(GoogleAuthIntent.register),
-          child: const Text('Create account with Google'),
         ),
       ],
     );
@@ -372,8 +450,13 @@ class _VerificationScreenState extends ConsumerState<VerificationScreen> {
                         .verifyEmail(_token.text),
               child: const Text('Verify email'),
             ),
-            TextButton(
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton(
               key: const Key('resend-verification'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.surface,
+                foregroundColor: AppColors.textPrimary,
+              ),
               onPressed: auth.busy
                   ? null
                   : ref.read(authControllerProvider).resendVerification,
@@ -406,12 +489,33 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
   bool _requested = false;
 
   @override
+  void initState() {
+    super.initState();
+    _email.addListener(_onChanged);
+    _token.addListener(_onChanged);
+    _password.addListener(_onChanged);
+  }
+
+  @override
   void dispose() {
+    _email.removeListener(_onChanged);
+    _token.removeListener(_onChanged);
+    _password.removeListener(_onChanged);
     _email.dispose();
     _token.dispose();
     _password.dispose();
     super.dispose();
   }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _canRequestReset => AuthValidation.isValidEmail(_email.text);
+
+  bool get _canCompleteReset =>
+      AuthValidation.isValidToken(_token.text) &&
+      AuthValidation.isValidPassword(_password.text);
 
   @override
   Widget build(BuildContext context) {
@@ -424,10 +528,12 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
         const SizedBox(height: 16),
         OutlinedButton(
           key: const Key('request-reset'),
-          onPressed: auth.busy
+          onPressed: auth.busy || !_canRequestReset
               ? null
               : () async {
-                  final ok = await auth.requestPasswordReset(_email.text);
+                  final ok = await auth.requestPasswordReset(
+                    _email.text.trim(),
+                  );
                   if (ok && mounted) setState(() => _requested = true);
                 },
           child: const Text('Send reset email'),
@@ -448,11 +554,11 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
           const SizedBox(height: 16),
           FilledButton(
             key: const Key('complete-reset'),
-            onPressed: auth.busy
+            onPressed: auth.busy || !_canCompleteReset
                 ? null
                 : () async {
                     final ok = await auth.resetPassword(
-                      _token.text,
+                      _token.text.trim(),
                       _password.text,
                     );
                     if (!context.mounted) return;
@@ -762,9 +868,16 @@ class AccountScreen extends ConsumerWidget {
 }
 
 class BackendSettingsScreen extends ConsumerStatefulWidget {
-  const BackendSettingsScreen({this.healthGateway, super.key});
+  const BackendSettingsScreen({
+    this.healthGateway,
+    this.navigator,
+    this.embedded = false,
+    super.key,
+  });
 
   final HealthGateway? healthGateway;
+  final MusicRoomSectionNavigator? navigator;
+  final bool embedded;
 
   @override
   ConsumerState<BackendSettingsScreen> createState() =>
@@ -864,44 +977,58 @@ class _BackendSettingsScreenState extends ConsumerState<BackendSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Backend settings')),
-      body: _PageBody(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Current backend',
-              style: Theme.of(context).textTheme.labelLarge,
+    final auth = ref.watch(authControllerProvider);
+    final body = _PageBody(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Current backend',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          Text(auth.baseUrl.toString()),
+          const SizedBox(height: 16),
+          TextField(
+            key: const Key('backend-url'),
+            controller: _url,
+            onChanged: (_) => setState(() => _checkedBaseUrl = null),
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'Backend URL',
+              prefixIcon: Icon(Icons.dns_outlined),
             ),
-            Text(ref.watch(authControllerProvider).baseUrl.toString()),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('backend-url'),
-              controller: _url,
-              onChanged: (_) => setState(() => _checkedBaseUrl = null),
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Backend URL',
-                prefixIcon: Icon(Icons.dns_outlined),
-              ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _checking ? null : _check,
-              icon: const Icon(Icons.wifi_tethering),
-              label: const Text('Check connection'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: _checking ? null : _apply,
-              child: const Text('Use this backend'),
-            ),
-            const SizedBox(height: 24),
-            Text(_health),
-          ],
-        ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _checking ? null : _check,
+            icon: const Icon(Icons.wifi_tethering),
+            label: const Text('Check connection'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _checking ? null : _apply,
+            child: const Text('Use this backend'),
+          ),
+          const SizedBox(height: 24),
+          Text(_health),
+        ],
       ),
+    );
+    if (widget.embedded) return body;
+    final navigator = widget.navigator;
+    if (navigator == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Backend settings')),
+        body: body,
+      );
+    }
+    return MusicRoomSectionScaffold(
+      title: 'Backend settings',
+      auth: auth,
+      section: MusicRoomSection.settings,
+      navigator: navigator,
+      embedded: widget.embedded,
+      body: body,
     );
   }
 }

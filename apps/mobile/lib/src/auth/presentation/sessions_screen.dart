@@ -1,17 +1,25 @@
 import 'package:flutter/material.dart';
 
+import '../../app/authenticated_scaffold.dart';
 import '../../ui/music_room_ui.dart';
+import '../application/auth_controller.dart';
 import '../data/session_api.dart';
 
 class SessionsScreen extends StatefulWidget {
   const SessionsScreen({
     required this.api,
     required this.logoutCurrent,
+    this.auth,
+    this.navigator,
+    this.embedded = false,
     super.key,
   });
 
   final SessionsClient api;
   final Future<void> Function() logoutCurrent;
+  final AuthController? auth;
+  final MusicRoomSectionNavigator? navigator;
+  final bool embedded;
 
   @override
   State<SessionsScreen> createState() => _SessionsScreenState();
@@ -46,15 +54,34 @@ class _SessionsScreenState extends State<SessionsScreen> {
     }
   }
 
+  Widget _scaffold(Widget body) {
+    if (widget.embedded) return body;
+    final auth = widget.auth;
+    final navigator = widget.navigator;
+    if (auth == null || navigator == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Sessions & devices')),
+        body: body,
+      );
+    }
+    return MusicRoomSectionScaffold(
+      title: 'Sessions & devices',
+      auth: auth,
+      section: MusicRoomSection.settings,
+      navigator: navigator,
+      embedded: widget.embedded,
+      body: body,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeOthers = _sessions.where(
       (session) =>
           !session.current && session.status == UserSessionStatus.active,
     );
-    return Scaffold(
-      appBar: AppBar(title: const Text('Sessions & devices')),
-      body: RefreshIndicator(
+    return _scaffold(
+      RefreshIndicator(
         onRefresh: _load,
         child: ListView(
           padding: const EdgeInsets.all(16),

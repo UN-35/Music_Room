@@ -112,9 +112,17 @@ abstract final class MusicRoomTheme {
         titleMedium: TextStyle(fontWeight: FontWeight.w600),
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.surface,
+        backgroundColor: AppColors.background,
         foregroundColor: AppColors.textPrimary,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        titleTextStyle: TextStyle(
+          color: AppColors.textPrimary,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+        ),
         systemOverlayStyle: SystemUiOverlayStyle.light,
       ),
       cardTheme: CardThemeData(
@@ -170,7 +178,7 @@ abstract final class MusicRoomTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: 72,
-        backgroundColor: AppColors.surface,
+        backgroundColor: AppColors.surfaceShell,
         labelTextStyle: const WidgetStatePropertyAll(
           TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
         ),

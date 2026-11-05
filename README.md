@@ -80,14 +80,14 @@ on every use, stored only as hashes in PostgreSQL, and persisted on Android only
 token revokes its complete session family.
 
 Each login creates one PostgreSQL session family with user-facing device metadata. From
-**Account → Sessions & devices**, a user can distinguish the current device, inspect
-active/revoked/expired sessions, revoke one remote session, or sign out everywhere else
-while keeping the current session. Revocation atomically disables that family's active
-refresh token; every REST request validates the live session, so existing access tokens
-also stop immediately. The same committed outbox event targets the exact Socket.IO
-session, sends only `AUTH_SESSION_REVOKED`, disconnects it, and causes Flutter to clear
-secure credentials without refreshing or reconnecting again. Password reset and refresh
-replay use this same revocation primitive.
+**Profile drawer → Settings → Sessions & devices**, a user can distinguish the current
+device, inspect active/revoked/expired sessions, revoke one remote session, or sign out
+everywhere else while keeping the current session. Revocation atomically disables that
+family's active refresh token; every REST request validates the live session, so
+existing access tokens also stop immediately. The same committed outbox event targets
+the exact Socket.IO session, sends only `AUTH_SESSION_REVOKED`, disconnects it, and
+causes Flutter to clear secure credentials without refreshing or reconnecting again.
+Password reset and refresh replay use this same revocation primitive.
 
 Google sign-in is enabled only when the mobile build receives
 `--dart-define=GOOGLE_SERVER_CLIENT_ID=...` and the backend has matching
@@ -201,11 +201,11 @@ on the host so emulators, devices, and hot reload work normally.
 
 ## DemoProvider flow
 
-After signing in on the mobile app, open **Music and devices**. The screen registers the
-current app installation, connects the local DemoProvider, searches its original fixture
-catalog, synchronizes simulated playback devices, and supports play/pause/resume. The
-phone/app installation is shown separately from playback devices; it is never treated as
-a speaker or player.
+After signing in on the mobile app, open **Settings → Music and devices**. The screen
+registers the current app installation, connects the local DemoProvider, searches its
+original fixture catalog, synchronizes simulated playback devices, and supports
+play/pause/resume. The phone/app installation is shown separately from playback devices;
+it is never treated as a speaker or player.
 
 The DemoProvider is deterministic and credential-free. Its failure modes can be
 controlled in backend tests for unavailable, timeout, rate-limited, authentication, and
@@ -219,14 +219,15 @@ ready for a separately configured adapter after the official documentation is re
 
 ## Mobile evaluator experience
 
-After authentication, one app shell preserves state across **Home**, **Community**,
-**Music**, and **Account**. Home makes Track Vote, Playlists, and Control prominent and
-summarizes backend, account, DemoProvider, and playback-device readiness without
-exposing infrastructure internals. All feature APIs and realtime clients are composed
-from one `AuthController`, one backend URL, and one metadata source. A backend change
-must pass a candidate health check, then signs out the old environment and disposes its
-live clients; the runtime override is intentionally not persisted across app reinstall
-or restart.
+After authentication, one app shell preserves state across **Home**, **Events**,
+**Playlists**, and **Devices**. The top-bar avatar opens a profile drawer with Profile,
+Friends, Subscription, Settings, and sign-out. Home makes Track Vote, Playlists, and
+Control prominent and summarizes backend, account, DemoProvider, and playback-device
+readiness without exposing infrastructure internals. All feature APIs and realtime
+clients are composed from one `AuthController`, one backend URL, and one metadata
+source. A backend change must pass a candidate health check, then signs out the old
+environment and disposes its live clients; the runtime override is intentionally not
+persisted across app reinstall or restart.
 
 Remote screens share accessible loading, empty, safe-error, offline, reconnecting,
 resyncing, access-lost, and conflict states. Transient network loss does not erase the
@@ -237,8 +238,8 @@ disabled location services. See [the evaluator demo guide](docs/DEMO_GUIDE.md) f
 credential-free local walkthrough.
 
 Mobile evidence is intentionally split. Unit/widget tests verify state and interaction
-boundaries; deterministic goldens cover Welcome/login, Home, Community, Music, Track
-Vote, Playlist, Control, Sessions, and common remote states; the fixture Android
+boundaries; deterministic goldens cover sign-in, Home, Track Vote, Playlist, Control,
+Sessions, and common remote states; the fixture Android
 `integration_test` validates platform navigation with controlled clients; and
 `live_mobile_e2e_test.dart` launches the production composition against NestJS,
 PostgreSQL, Redis, Mailpit, DemoProvider, real sessions, and real Socket.IO. Hosted CI

@@ -34,7 +34,7 @@ no production backdoor.
 
 1. **Home:** confirm the three prominent cards—Track Vote, Playlists, and Control—and
    the backend/DemoProvider readiness summary.
-2. **Track Vote:** open the prepared public event, search the canonical demo catalog,
+2. **Events:** open the prepared public event, search the canonical demo catalog,
    suggest a track, and vote. Sign in as the collaborator on a second client to observe
    committed updates and reconnect/resync behavior. Location is requested only if a
    location-constrained event action is chosen.
@@ -42,14 +42,15 @@ no production backdoor.
    client, observe the revision update on the other, then briefly disconnect one client
    and verify that reconnect performs an authoritative resync. A stale edit remains an
    explicit conflict; it is never silently overwritten.
-4. **Control:** the owner can review and update the prepared grant for the demo playback
+4. **Devices:** the owner can review and update the prepared grant for the demo playback
    device. The collaborator sees the shared device and can issue the granted
    play/pause/resume/stop/next commands. Both clients converge on the provider-neutral
    playback state and command history.
-5. **Community / Music / Account:** review the accepted friendship, DemoProvider
-   connection and devices, Sessions & devices, and the backend switcher. Changing the
-   backend requires a successful health check, signs out the old environment, and
-   disposes its live clients before new REST/realtime clients are composed.
+5. **Profile drawer:** open the avatar menu to review the accepted friendship, then open
+   Settings for DemoProvider connections, Sessions & devices, and the backend switcher.
+   Changing the backend requires a successful health check, signs out the old
+   environment, and disposes its live clients before new REST/realtime clients are
+   composed.
 
 ## Android evidence layers
 
@@ -77,7 +78,8 @@ make mobile-live-integration DEVICE=<android-device-id>
 `live_mobile_e2e_test.dart` signs in through the UI and uses the production service
 composition, real sessions/HTTP/Socket.IO, PostgreSQL, Redis, and DemoProvider. It proves
 Track Vote persistence, playlist ordering after reload, delegated playback success,
-backend switching through Account, and server-triggered exact-session invalidation.
+backend switching through the profile drawer, and server-triggered exact-session
+invalidation.
 The temporary define file contains credentials and must not be committed or uploaded.
 The Make target and hosted Android job set `LIVE_E2E_REQUIRED=true`; missing or blank
 backend/account/resource defines fail the run instead of silently skipping the real
@@ -105,6 +107,6 @@ flutter run -d <physical-device-id> \
 ```
 
 Record only device model, Android version, app version, endpoint type, and PASS/FAIL for
-install/launch, login, Home/navigation, Track Vote, Playlist, Control, Community/Music,
-Sessions, connectivity, just-in-time location permission, and sign-out. Never record the
+install/launch, login, Home/navigation, Events, Playlists, Devices, Friends, Sessions,
+connectivity, just-in-time location permission, and sign-out. Never record the
 device serial. This manual phone result remains required before M10 can be complete.
