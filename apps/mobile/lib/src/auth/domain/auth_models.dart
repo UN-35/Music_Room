@@ -59,16 +59,33 @@ class AuthTokens {
   final UserIdentity user;
 }
 
+class FieldError {
+  const FieldError({required this.field, required this.message});
+
+  factory FieldError.fromJson(Object? json) {
+    final map = json is Map<String, Object?> ? json : const <String, Object?>{};
+    return FieldError(
+      field: map['field'] as String? ?? '',
+      message: map['message'] as String? ?? '',
+    );
+  }
+
+  final String field;
+  final String message;
+}
+
 class ApiFailure implements Exception {
   const ApiFailure({
     required this.message,
     this.code = 'REQUEST_FAILED',
     this.statusCode,
+    this.fieldErrors = const [],
   });
 
   final String code;
   final String message;
   final int? statusCode;
+  final List<FieldError> fieldErrors;
 
   @override
   String toString() => message;

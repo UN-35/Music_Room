@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:music_room/src/app.dart';
+import 'package:music_room/src/app/account_tab.dart';
+import 'package:music_room/src/app/authenticated_scaffold.dart';
 import 'package:music_room/src/app/authenticated_services.dart';
 import 'package:music_room/src/auth/application/auth_controller.dart';
 import 'package:music_room/src/auth/application/auth_providers.dart';
@@ -16,6 +18,7 @@ import 'package:music_room/src/providers/provider_api.dart';
 import 'package:music_room/src/providers/provider_screen.dart';
 import 'package:music_room/src/social/social_api.dart';
 import 'package:music_room/src/social/social_screen.dart';
+import 'package:music_room/src/ui/app_colors.dart';
 import 'package:music_room/src/ui/music_room_ui.dart';
 import 'package:music_room/src/vote_events/location_provider.dart';
 import 'package:music_room/src/vote_events/vote_events_api.dart';
@@ -107,6 +110,94 @@ class _Social implements SocialClient {
   Future<void> unblock(String id) async {}
 }
 
+class _EditableSocial extends _Social {
+  final profileData = <String, Object?>{
+    'public': <String, Object?>{
+      'displayName': 'Demo Listener',
+      'bio': 'Old bio',
+    },
+    'friends': <String, Object?>{'note': ''},
+    'private': <String, Object?>{'note': ''},
+  };
+  final preferenceData = <String, Object?>{
+    'artists': <String>[],
+    'genres': <String>[],
+    'tracks': <String>[],
+  };
+  Map<String, String>? savedFields;
+  final added = <String>[];
+
+  @override
+  Future<Map<String, Object?>> myProfile() async => profileData;
+  @override
+  Future<Map<String, Object?>> preferences() async => preferenceData;
+  @override
+  Future<Map<String, Object?>> updateProfile(Map<String, String> body) async {
+    savedFields = body;
+    final public = profileData['public'] as Map<String, Object?>;
+    if (body['publicDisplayName'] != null) {
+      public['displayName'] = body['publicDisplayName'];
+    }
+    if (body['publicBio'] != null) public['bio'] = body['publicBio'];
+    return profileData;
+  }
+
+  @override
+  Future<Map<String, Object?>> addPreference(String kind, String value) async {
+    added.add('$kind:$value');
+    (preferenceData['${kind}s'] as List<String>).add(value);
+    return preferenceData;
+  }
+}
+
+class _FriendsSocial extends _Social {
+  @override
+  Future<List<Object?>> friends() async => [
+    {
+      'otherUserId': 'friend-1',
+      'user': {
+        'public': {'displayName': 'Samira'},
+      },
+    },
+  ];
+
+  @override
+  Future<List<Object?>> incomingRequests() async => [
+    {
+      'otherUserId': 'request-1',
+      'user': {
+        'public': {'displayName': 'Youssef'},
+      },
+    },
+  ];
+}
+
+class _SearchSocial extends _Social {
+  final queries = <String>[];
+  final requests = <String>[];
+
+  @override
+  Future<List<Object?>> searchUsers(String query) async {
+    queries.add(query);
+    return [
+      {
+        'id': 'listener-1',
+        'public': {'displayName': 'Alice', 'bio': 'Loves jazz'},
+      },
+    ];
+  }
+
+  @override
+  Future<void> requestFriend(String id) async => requests.add(id);
+}
+
+class _SectionNavigator implements MusicRoomSectionNavigator {
+  @override
+  void openSection(MusicRoomSection section) {}
+  @override
+  void openTab(int index) {}
+}
+
 class _Provider implements ProviderClient {
   _Provider({this.fail = false});
   final bool fail;
@@ -183,11 +274,14 @@ Future<AuthController> _authenticatedController({
   return controller;
 }
 
-Widget _app(Widget child) => MaterialApp(
-  debugShowCheckedModeBanner: false,
-  theme: MusicRoomTheme.light(),
-  home: child,
-);
+Widget _app(Widget child) {
+  AppColors.useLight = true;
+  return MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: MusicRoomTheme.light(),
+    home: child,
+  );
+}
 
 void main() {
   test('location problems have distinct, nonfatal guidance', () {
@@ -270,13 +364,107 @@ void main() {
     await tester.pumpWidget(_app(CommunityScreen(api: _Social())));
     await tester.pumpAndSettle();
 
-    expect(find.text('Demo Listener'), findsOneWidget);
+    expect(find.text('No new requests'), findsOneWidget);
     expect(find.text('No accepted friends yet'), findsOneWidget);
-    expect(find.text('Add artist preference'), findsOneWidget);
+    expect(find.text('Add a friend'), findsOneWidget);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('goldens/community.png'),
     );
+  });
+
+  testWidgets('friends and requests fit a narrow phone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app(CommunityScreen(api: _FriendsSocial())));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Youssef'), findsOneWidget);
+    expect(find.text('Accept'), findsOneWidget);
+    expect(find.text('Samira'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('add friend searches live inside the dialog', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final social = _SearchSocial();
+    await tester.pumpWidget(_app(CommunityScreen(api: social)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('user-search')), findsNothing);
+    await tester.tap(find.byKey(const Key('friends-add')));
+    await tester.pumpAndSettle();
+    expect(find.text('Search'), findsNothing);
+    await tester.enterText(
+      find.byKey(const Key('friend-search-input')),
+      'alice',
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+
+    expect(social.queries, ['alice']);
+    expect(find.text('Alice'), findsOneWidget);
+    expect(find.text('Loves jazz'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send friend request'));
+    await tester.pumpAndSettle();
+    expect(social.requests, ['listener-1']);
+    expect(find.byTooltip('Close search'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('profile saves inline details and staged music preferences', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = await _authenticatedController();
+    final services = AuthenticatedServices(controller, metadata: _Metadata());
+    addTearDown(services.dispose);
+    final social = _EditableSocial();
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: AccountTab(
+            auth: controller,
+            services: services,
+            navigator: _SectionNavigator(),
+            socialApi: social,
+            embedded: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    FilledButton saveButton() =>
+        tester.widget<FilledButton>(find.byKey(const Key('profile-save')));
+    expect(saveButton().onPressed, isNull);
+    await tester.enterText(
+      find.byKey(const Key('profile-display-name')),
+      'Alex Martin',
+    );
+    await tester.pump();
+    expect(saveButton().onPressed, isNotNull);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('profile-preference-input')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Genres'));
+    await tester.enterText(
+      find.byKey(const Key('profile-preference-input')),
+      'House',
+    );
+    await tester.tap(find.byKey(const Key('profile-add-preference')));
+    await tester.pump();
+    expect(find.text('House'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('profile-save')));
+    await tester.pumpAndSettle();
+
+    expect(social.savedFields, {'publicDisplayName': 'Alex Martin'});
+    expect(social.added, ['genre:House']);
+    expect(saveButton().onPressed, isNull);
   });
 
   testWidgets(
@@ -446,13 +634,20 @@ void main() {
       await tester.pumpWidget(
         MediaQuery(
           data: MediaQueryData(textScaler: TextScaler.linear(viewport.$3)),
-          child: MusicRoomApp(authController: controller),
+          child: MusicRoomApp(
+            authController: controller,
+            showWelcome: false,
+            metadata: _Metadata(),
+          ),
         ),
       );
       await tester.pump();
 
-      expect(find.byKey(const Key('home-track-vote')), findsOneWidget);
-      expect(find.text('Home'), findsOneWidget);
+      expect(find.byKey(const Key('home-dashboard')), findsOneWidget);
+      expect(find.text('Home'), findsWidgets);
+      expect(find.text('Events'), findsOneWidget);
+      expect(find.text('Playlists'), findsWidgets);
+      expect(find.text('Devices'), findsOneWidget);
       expect(tester.takeException(), isNull);
       if (viewport.$1 != 'wide web') {
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));

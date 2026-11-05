@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/authenticated_scaffold.dart';
 import '../../app/authenticated_shell.dart';
 import '../../config/api_config.dart';
+import '../../config/app_flags.dart';
 import '../../control/control_api.dart';
 import '../../control/control_realtime.dart';
 import '../../control/control_screen.dart';
@@ -14,6 +17,8 @@ import '../../providers/provider_api.dart';
 import '../../providers/provider_screen.dart';
 import '../../social/social_api.dart';
 import '../../social/social_screen.dart';
+import '../../ui/app_colors.dart';
+import '../../ui/music_room_ui.dart';
 import '../../vote_events/vote_events_api.dart';
 import '../../vote_events/vote_events_realtime.dart';
 import '../../vote_events/vote_events_screen.dart';
@@ -23,112 +28,293 @@ import '../data/client_metadata.dart';
 import '../data/session_api.dart';
 import '../data/session_storage.dart';
 import '../domain/auth_models.dart';
+import '../domain/auth_validation.dart';
 import 'sessions_screen.dart';
+import 'welcome_screen.dart';
 
-class AuthRoot extends ConsumerWidget {
-  const AuthRoot({super.key});
+class AuthRoot extends ConsumerStatefulWidget {
+  const AuthRoot({this.showWelcome = true, this.metadata, super.key});
+
+  final bool showWelcome;
+  final ClientMetadataProvider? metadata;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AuthRoot> createState() => _AuthRootState();
+}
+
+class _AuthRootState extends ConsumerState<AuthRoot> {
+  bool _welcomeDismissed = false;
+  bool _hasBeenAuthenticated = false;
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    if (auth.phase == AuthPhase.authenticated) _hasBeenAuthenticated = true;
     return switch (auth.phase) {
       AuthPhase.restoring => const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       ),
-      AuthPhase.signedOut => const WelcomeScreen(),
+      AuthPhase.signedOut =>
+        widget.showWelcome && !_welcomeDismissed && !_hasBeenAuthenticated
+            ? WelcomeScreen(
+                onSignIn: () => setState(() => _welcomeDismissed = true),
+              )
+            : const SignInScreen(),
       AuthPhase.verificationRequired => const VerificationScreen(),
       AuthPhase.authenticated => AuthenticatedShell(
         key: ValueKey('${auth.baseUrl}:${auth.user?.id}'),
+        metadata: widget.metadata,
       ),
     };
   }
 }
 
-class WelcomeScreen extends ConsumerWidget {
-  const WelcomeScreen({super.key});
+class SignInScreen extends ConsumerStatefulWidget {
+  const SignInScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SignInScreen> createState() => _SignInScreenState();
+}
+
+class _SignInScreenState extends ConsumerState<SignInScreen> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _email.addListener(_onChanged);
+    _password.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    _email.removeListener(_onChanged);
+    _password.removeListener(_onChanged);
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _canSubmit =>
+      AuthValidation.isValidEmail(_email.text) &&
+      AuthValidation.isValidPassword(_password.text);
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    await ref
+        .read(authControllerProvider)
+        .login(_email.text.trim(), _password.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    final textTheme = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: _appBar(
-        context,
-        actions: [
-          IconButton(
-            tooltip: 'Backend settings',
-            onPressed: () => _open(
-              context,
-              'backend_settings',
-              const BackendSettingsScreen(),
-            ),
-            icon: const Icon(Icons.settings_outlined),
-          ),
-        ],
-      ),
-      body: _PageBody(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      key: const Key('sign-in-screen'),
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Stack(
           children: [
-            Text(
-              'Listen together',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Create an account or sign in to continue.',
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 32),
-            FilledButton.icon(
-              key: const Key('register-button'),
-              onPressed: auth.busy
-                  ? null
-                  : () => _open(context, 'register', const RegisterScreen()),
-              icon: const Icon(Icons.person_add_alt_1),
-              label: const Text('Create account'),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const Key('login-button'),
-              onPressed: auth.busy
-                  ? null
-                  : () => _open(context, 'login', const LoginScreen()),
-              icon: const Icon(Icons.login),
-              label: const Text('Sign in'),
-            ),
-            const SizedBox(height: 24),
-            const Row(
-              children: [
-                Expanded(child: Divider()),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12),
-                  child: Text('or'),
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpacing.lg,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 520),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'Music Room',
+                                style: textTheme.headlineMedium?.copyWith(
+                                  fontSize: 34,
+                                  letterSpacing: -0.5,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              Text(
+                                'Pick the music together, wherever you are.',
+                                style: textTheme.bodyLarge?.copyWith(
+                                  color: AppColors.textMuted,
+                                  height: 1.4,
+                                ),
+                              ),
+                              const SizedBox(
+                                height: AppSpacing.xl + AppSpacing.sm,
+                              ),
+                              _EmailField(controller: _email),
+                              const SizedBox(height: AppSpacing.md),
+                              _PasswordField(
+                                controller: _password,
+                                label: 'Password',
+                              ),
+                              const SizedBox(height: AppSpacing.lg),
+                              FilledButton(
+                                key: const Key('login-submit'),
+                                onPressed: auth.busy || !_canSubmit
+                                    ? null
+                                    : _submit,
+                                child: const Text('Sign in'),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              TextButton(
+                                key: const Key('forgot-password-button'),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.accent,
+                                  minimumSize: Size.zero,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: AppSpacing.sm,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: auth.busy
+                                    ? null
+                                    : () => _open(
+                                        context,
+                                        'password_reset',
+                                        const PasswordResetScreen(),
+                                      ),
+                                child: const Text('Forgot your password?'),
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+                              const _OrDivider(),
+                              const SizedBox(height: AppSpacing.md),
+                              _GoogleAuthButton(
+                                buttonKey: const Key('google-sign-in-button'),
+                                onPressed: auth.busy
+                                    ? null
+                                    : () => auth.googleAuthenticate(
+                                        GoogleAuthIntent.signIn,
+                                      ),
+                              ),
+                              const SizedBox(height: AppSpacing.lg),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: AppSpacing.sm,
+                                children: [
+                                  Text(
+                                    'New here?',
+                                    style: textTheme.bodyMedium?.copyWith(
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    key: const Key('register-button'),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppColors.accent,
+                                      minimumSize: const Size(0, 40),
+                                      padding: EdgeInsets.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: auth.busy
+                                        ? null
+                                        : () => _open(
+                                            context,
+                                            'register',
+                                            const RegisterScreen(),
+                                          ),
+                                    child: const Text('Create an account'),
+                                  ),
+                                ],
+                              ),
+                              _Feedback(auth: auth),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                Expanded(child: Divider()),
-              ],
+              ),
             ),
-            const SizedBox(height: 24),
-            OutlinedButton.icon(
-              key: const Key('google-sign-in-button'),
-              onPressed: auth.busy
-                  ? null
-                  : () => auth.googleAuthenticate(GoogleAuthIntent.signIn),
-              icon: const Icon(Icons.account_circle_outlined),
-              label: const Text('Sign in with Google'),
-            ),
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: auth.busy
-                  ? null
-                  : () => auth.googleAuthenticate(GoogleAuthIntent.register),
-              child: const Text('Create account with Google'),
-            ),
-            _Feedback(auth: auth),
+            if (AppFlags.showDevTools)
+              Positioned(
+                top: 0,
+                right: 0,
+                child: SafeArea(
+                  child: IconButton(
+                    tooltip: 'Backend settings',
+                    onPressed: () => _open(
+                      context,
+                      'backend_settings',
+                      const BackendSettingsScreen(),
+                    ),
+                    icon: const Icon(Icons.settings_outlined),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
+}
+
+class _OrDivider extends StatelessWidget {
+  const _OrDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Expanded(child: Divider(height: 1, thickness: 1)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: Text(
+            'or',
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: AppColors.textMuted),
+          ),
+        ),
+        const Expanded(child: Divider(height: 1, thickness: 1)),
+      ],
+    );
+  }
+}
+
+class _GoogleAuthButton extends StatelessWidget {
+  const _GoogleAuthButton({required this.buttonKey, required this.onPressed});
+
+  final Key buttonKey;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    key: buttonKey,
+    style: FilledButton.styleFrom(
+      backgroundColor: AppColors.surface,
+      foregroundColor: AppColors.textPrimary,
+    ),
+    onPressed: onPressed,
+    icon: Image.asset(
+      'assets/google_g.png',
+      width: 20,
+      height: 20,
+      filterQuality: FilterQuality.high,
+      excludeFromSemantics: true,
+    ),
+    label: const Text('Continue with Google'),
+  );
 }
 
 class RegisterScreen extends ConsumerStatefulWidget {
@@ -143,16 +329,34 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _password = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _email.addListener(_onChanged);
+    _password.addListener(_onChanged);
+  }
+
+  @override
   void dispose() {
+    _email.removeListener(_onChanged);
+    _password.removeListener(_onChanged);
     _email.dispose();
     _password.dispose();
     super.dispose();
   }
 
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _canSubmit =>
+      AuthValidation.isValidEmail(_email.text) &&
+      AuthValidation.isValidPassword(_password.text);
+
   Future<void> _submit() async {
+    if (!_canSubmit) return;
     final succeeded = await ref
         .read(authControllerProvider)
-        .register(_email.text, _password.text);
+        .register(_email.text.trim(), _password.text);
     if (succeeded && mounted) Navigator.of(context).pop();
   }
 
@@ -166,77 +370,20 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         _EmailField(controller: _email),
         const SizedBox(height: 16),
         _PasswordField(controller: _password, label: 'Password'),
-        const SizedBox(height: 8),
-        Text(
-          'Use 12 to 128 characters.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
         const SizedBox(height: 24),
         FilledButton(
           key: const Key('register-submit'),
-          onPressed: auth.busy ? null : _submit,
+          onPressed: auth.busy || !_canSubmit ? null : _submit,
           child: const Text('Create account'),
         ),
-      ],
-    );
-  }
-}
-
-class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
-
-  @override
-  ConsumerState<LoginScreen> createState() => _LoginScreenState();
-}
-
-class _LoginScreenState extends ConsumerState<LoginScreen> {
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-
-  @override
-  void dispose() {
-    _email.dispose();
-    _password.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final controller = ref.read(authControllerProvider);
-    final succeeded = await controller.login(_email.text, _password.text);
-    if (mounted &&
-        (succeeded || controller.phase == AuthPhase.verificationRequired)) {
-      Navigator.of(context).pop();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final auth = ref.watch(authControllerProvider);
-    return _AuthFormScaffold(
-      title: 'Sign in',
-      auth: auth,
-      children: [
-        _EmailField(controller: _email),
-        const SizedBox(height: 16),
-        _PasswordField(controller: _password, label: 'Password'),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton(
-            onPressed: auth.busy
-                ? null
-                : () => _open(
-                    context,
-                    'password_reset',
-                    const PasswordResetScreen(),
-                  ),
-            child: const Text('Forgot password?'),
-          ),
-        ),
-        const SizedBox(height: 8),
-        FilledButton(
-          key: const Key('login-submit'),
-          onPressed: auth.busy ? null : _submit,
-          child: const Text('Sign in'),
+        const SizedBox(height: AppSpacing.md),
+        const _OrDivider(),
+        const SizedBox(height: AppSpacing.md),
+        _GoogleAuthButton(
+          buttonKey: const Key('google-register-button'),
+          onPressed: auth.busy
+              ? null
+              : () => auth.googleAuthenticate(GoogleAuthIntent.register),
         ),
       ],
     );
@@ -303,8 +450,13 @@ class _VerificationScreenState extends ConsumerState<VerificationScreen> {
                         .verifyEmail(_token.text),
               child: const Text('Verify email'),
             ),
-            TextButton(
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton(
               key: const Key('resend-verification'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.surface,
+                foregroundColor: AppColors.textPrimary,
+              ),
               onPressed: auth.busy
                   ? null
                   : ref.read(authControllerProvider).resendVerification,
@@ -337,12 +489,33 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
   bool _requested = false;
 
   @override
+  void initState() {
+    super.initState();
+    _email.addListener(_onChanged);
+    _token.addListener(_onChanged);
+    _password.addListener(_onChanged);
+  }
+
+  @override
   void dispose() {
+    _email.removeListener(_onChanged);
+    _token.removeListener(_onChanged);
+    _password.removeListener(_onChanged);
     _email.dispose();
     _token.dispose();
     _password.dispose();
     super.dispose();
   }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _canRequestReset => AuthValidation.isValidEmail(_email.text);
+
+  bool get _canCompleteReset =>
+      AuthValidation.isValidToken(_token.text) &&
+      AuthValidation.isValidPassword(_password.text);
 
   @override
   Widget build(BuildContext context) {
@@ -355,10 +528,12 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
         const SizedBox(height: 16),
         OutlinedButton(
           key: const Key('request-reset'),
-          onPressed: auth.busy
+          onPressed: auth.busy || !_canRequestReset
               ? null
               : () async {
-                  final ok = await auth.requestPasswordReset(_email.text);
+                  final ok = await auth.requestPasswordReset(
+                    _email.text.trim(),
+                  );
                   if (ok && mounted) setState(() => _requested = true);
                 },
           child: const Text('Send reset email'),
@@ -379,11 +554,11 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
           const SizedBox(height: 16),
           FilledButton(
             key: const Key('complete-reset'),
-            onPressed: auth.busy
+            onPressed: auth.busy || !_canCompleteReset
                 ? null
                 : () async {
                     final ok = await auth.resetPassword(
-                      _token.text,
+                      _token.text.trim(),
                       _password.text,
                     );
                     if (!context.mounted) return;
@@ -693,9 +868,16 @@ class AccountScreen extends ConsumerWidget {
 }
 
 class BackendSettingsScreen extends ConsumerStatefulWidget {
-  const BackendSettingsScreen({this.healthGateway, super.key});
+  const BackendSettingsScreen({
+    this.healthGateway,
+    this.navigator,
+    this.embedded = false,
+    super.key,
+  });
 
   final HealthGateway? healthGateway;
+  final MusicRoomSectionNavigator? navigator;
+  final bool embedded;
 
   @override
   ConsumerState<BackendSettingsScreen> createState() =>
@@ -795,44 +977,58 @@ class _BackendSettingsScreenState extends ConsumerState<BackendSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Backend settings')),
-      body: _PageBody(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Current backend',
-              style: Theme.of(context).textTheme.labelLarge,
+    final auth = ref.watch(authControllerProvider);
+    final body = _PageBody(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Current backend',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          Text(auth.baseUrl.toString()),
+          const SizedBox(height: 16),
+          TextField(
+            key: const Key('backend-url'),
+            controller: _url,
+            onChanged: (_) => setState(() => _checkedBaseUrl = null),
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'Backend URL',
+              prefixIcon: Icon(Icons.dns_outlined),
             ),
-            Text(ref.watch(authControllerProvider).baseUrl.toString()),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('backend-url'),
-              controller: _url,
-              onChanged: (_) => setState(() => _checkedBaseUrl = null),
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Backend URL',
-                prefixIcon: Icon(Icons.dns_outlined),
-              ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _checking ? null : _check,
-              icon: const Icon(Icons.wifi_tethering),
-              label: const Text('Check connection'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: _checking ? null : _apply,
-              child: const Text('Use this backend'),
-            ),
-            const SizedBox(height: 24),
-            Text(_health),
-          ],
-        ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _checking ? null : _check,
+            icon: const Icon(Icons.wifi_tethering),
+            label: const Text('Check connection'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _checking ? null : _apply,
+            child: const Text('Use this backend'),
+          ),
+          const SizedBox(height: 24),
+          Text(_health),
+        ],
       ),
+    );
+    if (widget.embedded) return body;
+    final navigator = widget.navigator;
+    if (navigator == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Backend settings')),
+        body: body,
+      );
+    }
+    return MusicRoomSectionScaffold(
+      title: 'Backend settings',
+      auth: auth,
+      section: MusicRoomSection.settings,
+      navigator: navigator,
+      embedded: widget.embedded,
+      body: body,
     );
   }
 }
@@ -900,10 +1096,7 @@ class _EmailField extends StatelessWidget {
       controller: controller,
       keyboardType: TextInputType.emailAddress,
       autofillHints: const [AutofillHints.email],
-      decoration: const InputDecoration(
-        labelText: 'Email',
-        prefixIcon: Icon(Icons.email_outlined),
-      ),
+      decoration: const InputDecoration(labelText: 'Email'),
     );
   }
 }
@@ -923,48 +1116,147 @@ class _PasswordField extends StatelessWidget {
       enableSuggestions: false,
       autocorrect: false,
       autofillHints: const [AutofillHints.password],
-      decoration: InputDecoration(
-        labelText: label,
-        prefixIcon: const Icon(Icons.lock_outline),
-      ),
+      decoration: InputDecoration(labelText: label),
     );
   }
 }
 
-class _Feedback extends StatelessWidget {
+class _Feedback extends ConsumerStatefulWidget {
   const _Feedback({required this.auth});
 
   final AuthController auth;
 
   @override
+  ConsumerState<_Feedback> createState() => _FeedbackState();
+}
+
+class _FeedbackState extends ConsumerState<_Feedback> {
+  String? _lastToast;
+
+  @override
   Widget build(BuildContext context) {
-    final text = auth.error ?? auth.message;
+    final auth = widget.auth;
     if (auth.busy) {
       return const Padding(
         padding: EdgeInsets.only(top: 20),
         child: Center(child: CircularProgressIndicator()),
       );
     }
-    if (text == null) return const SizedBox.shrink();
+    _maybeShowSuccessToast();
+    final error = auth.error;
+    if (error == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(top: 20),
-      child: Text(
-        text,
+      child: Card(
         key: const Key('auth-feedback'),
-        style: TextStyle(
-          color: auth.error == null
-              ? Theme.of(context).colorScheme.primary
-              : Theme.of(context).colorScheme.error,
+        color: scheme.errorContainer,
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Icon(
+                  Icons.error_outline,
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        error,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(color: scheme.onErrorContainer),
+                      ),
+                      if (auth.fieldErrors.isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        for (final fieldError in auth.fieldErrors)
+                          Padding(
+                            padding: const EdgeInsets.only(top: AppSpacing.xs),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('•'),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    fieldError.message,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: scheme.onErrorContainer,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Dismiss',
+                onPressed: ref.read(authControllerProvider).clearFeedback,
+                icon: Icon(
+                  Icons.close,
+                  size: 20,
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  void _maybeShowSuccessToast() {
+    final message = widget.auth.message;
+    if (message == null) {
+      _lastToast = null;
+      return;
+    }
+    if (widget.auth.error != null || message == _lastToast) return;
+    _lastToast = message;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final scheme = Theme.of(context).colorScheme;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Row(
+              children: [
+                Icon(Icons.check_circle_outline, color: scheme.onPrimary),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    message,
+                    style: TextStyle(color: scheme.onPrimary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+    });
   }
 }
 
 PreferredSizeWidget _appBar(BuildContext context, {List<Widget>? actions}) {
   return AppBar(
-    backgroundColor: const Color(0xFF202728),
-    foregroundColor: Colors.white,
     title: const Row(
       children: [
         Icon(Icons.library_music_outlined),

@@ -15,7 +15,7 @@ Keep credentials, tokens, device serials, and private payloads out of evidence.
   switching, exact-session revocation). See `MOBILE_VALIDATION.md`.
 - [ ] Same suites green in the hosted `android-live-integration` job on the final commit.
 - [ ] Run the physical Android smoke in `DEMO_GUIDE.md`: install/launch, login,
-  navigation, Track Vote, Playlist, Control, Community/Music, Sessions, connectivity,
+  navigation, Events, Playlists, Devices, Friends, Sessions, connectivity,
   just-in-time location permission, and sign-out. Record model, Android/app versions,
   endpoint type, and per-flow PASS/FAIL.
 - [ ] Fix observed defects, rerun affected checks, and update the UX evidence and
