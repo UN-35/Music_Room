@@ -18,6 +18,7 @@ import '../../providers/provider_screen.dart';
 import '../../social/social_api.dart';
 import '../../social/social_screen.dart';
 import '../../ui/app_colors.dart';
+import '../../ui/music_room_logo.dart';
 import '../../ui/music_room_ui.dart';
 import '../../vote_events/vote_events_api.dart';
 import '../../vote_events/vote_events_realtime.dart';
@@ -140,13 +141,21 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Text(
-                                'Music Room',
-                                style: textTheme.headlineMedium?.copyWith(
-                                  fontSize: 34,
-                                  letterSpacing: -0.5,
-                                  color: AppColors.textPrimary,
-                                ),
+                              Row(
+                                children: [
+                                  const MusicRoomLogo(),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      'Music Room',
+                                      style: textTheme.headlineMedium?.copyWith(
+                                        fontSize: 34,
+                                        letterSpacing: -0.5,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               const SizedBox(height: AppSpacing.sm),
                               Text(
@@ -199,7 +208,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                               const SizedBox(height: AppSpacing.md),
                               _GoogleAuthButton(
                                 buttonKey: const Key('google-sign-in-button'),
-                                onPressed: auth.busy
+                                onPressed:
+                                    auth.busy || !auth.googleSignInAvailable
                                     ? null
                                     : () => auth.googleAuthenticate(
                                         GoogleAuthIntent.signIn,
@@ -381,7 +391,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         const SizedBox(height: AppSpacing.md),
         _GoogleAuthButton(
           buttonKey: const Key('google-register-button'),
-          onPressed: auth.busy
+          onPressed: auth.busy || !auth.googleSignInAvailable
               ? null
               : () => auth.googleAuthenticate(GoogleAuthIntent.register),
         ),

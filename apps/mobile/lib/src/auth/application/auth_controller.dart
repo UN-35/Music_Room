@@ -33,6 +33,7 @@ class AuthController extends ChangeNotifier {
   Future<void>? _invalidating;
 
   Uri get baseUrl => _api.baseUrl;
+  bool get googleSignInAvailable => _google.isConfigured;
   String? get accessToken => _accessToken;
   int get sessionVersion => _sessionVersion;
 

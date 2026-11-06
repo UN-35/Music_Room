@@ -50,6 +50,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   final _profileKey = GlobalKey<AccountTabState>();
   final _homeKey = GlobalKey<HomeDashboardState>();
   final _eventsKey = GlobalKey<VoteEventsScreenState>();
+  final _playlistsKey = GlobalKey<PlaylistScreenState>();
   static final _instantTransitions = PageTransitionsTheme(
     builders: {
       for (final platform in TargetPlatform.values)
@@ -65,6 +66,8 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   int _index = 0;
   String _routeName = _tabsRoute;
   bool _eventCreateView = false;
+  bool _playlistCreateView = false;
+  bool _playlistDetailView = false;
   bool _eventDetailView = false;
 
   @override
@@ -121,6 +124,8 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   @override
   void openSection(MusicRoomSection section) {
     _homeKey.currentState?.dismissProfileReminder();
+    _playlistsKey.currentState?.closeCreateView();
+    _playlistsKey.currentState?.closeDetailView();
     _eventsKey.currentState?.closeCreateView();
     _eventsKey.currentState?.closeEventView();
     final navigator = _innerNavigatorKey.currentState;
@@ -131,6 +136,8 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
 
   @override
   void openTab(int index) {
+    _playlistsKey.currentState?.closeCreateView();
+    _playlistsKey.currentState?.closeDetailView();
     _eventsKey.currentState?.closeCreateView();
     _eventsKey.currentState?.closeEventView();
     _innerNavigatorKey.currentState?.popUntil((route) => route.isFirst);
@@ -193,7 +200,11 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
     _ => null,
   };
 
-  String get _title => _routeName == _tabsRoute && _eventCreateView
+  String get _title => _routeName == _tabsRoute && _playlistCreateView
+      ? 'New playlist'
+      : _routeName == _tabsRoute && _playlistDetailView
+      ? _playlistsKey.currentState?.selectedPlaylistTitle ?? 'Playlist'
+      : _routeName == _tabsRoute && _eventCreateView
       ? 'New event'
       : _routeName == _tabsRoute && _eventDetailView
       ? _eventsKey.currentState?.selectedEventTitle ?? 'Event'
@@ -316,6 +327,13 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                   showAppBar: false,
                 ),
                 2 => PlaylistScreen(
+                  key: _playlistsKey,
+                  onDetailViewChanged: (showing) {
+                    setState(() => _playlistDetailView = showing);
+                  },
+                  onCreateViewChanged: (creating) {
+                    setState(() => _playlistCreateView = creating);
+                  },
                   api: services.playlists,
                   currentUserId: services.auth.user!.id,
                   socialApi: services.social,
@@ -341,13 +359,21 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
     final atRoot =
-        _routeName == _tabsRoute && !_eventCreateView && !_eventDetailView;
+        _routeName == _tabsRoute &&
+        !_eventCreateView &&
+        !_eventDetailView &&
+        !_playlistCreateView &&
+        !_playlistDetailView;
     final isMainView = atRoot || _sectionRoutes.values.contains(_routeName);
     return PopScope(
       canPop: atRoot,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          if (_eventCreateView) {
+          if (_playlistCreateView) {
+            _playlistsKey.currentState?.closeCreateView();
+          } else if (_playlistDetailView) {
+            _playlistsKey.currentState?.closeDetailView();
+          } else if (_eventCreateView) {
             _eventsKey.currentState?.closeCreateView();
           } else if (_eventDetailView) {
             _eventsKey.currentState?.closeEventView();
@@ -364,7 +390,11 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
               ? null
               : BackButton(
                   onPressed: () {
-                    if (_eventCreateView) {
+                    if (_playlistCreateView) {
+                      _playlistsKey.currentState?.closeCreateView();
+                    } else if (_playlistDetailView) {
+                      _playlistsKey.currentState?.closeDetailView();
+                    } else if (_eventCreateView) {
                       _eventsKey.currentState?.closeCreateView();
                     } else if (_eventDetailView) {
                       _eventsKey.currentState?.closeEventView();
