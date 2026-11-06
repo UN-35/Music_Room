@@ -29,6 +29,7 @@ import {
 import {
   CreateVoteEventDto,
   UpdateVoteEventDto,
+  UpdateVoteEventDto,
   AdvanceResponseDto,
   AdvanceVoteEventDto,
   QueueResponseDto,
@@ -58,7 +59,7 @@ export class VoteEventsController {
   update(
     @Param("id", ParseUUIDPipe) id: string,
     @CurrentPrincipal() p: AuthPrincipal,
-    @Body() b: CreateVoteEventDto,
+    @Body() b: UpdateVoteEventDto,
     @ClientMetadataParameter() c: ClientMetadata,
   ): Promise<Record<string, unknown>> {
     return this.service.update(p.userId, id, b, c);
