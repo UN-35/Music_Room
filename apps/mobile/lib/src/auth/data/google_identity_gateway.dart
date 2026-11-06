@@ -3,6 +3,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import '../domain/auth_models.dart';
 
 abstract interface class GoogleIdentityGateway {
+  bool get isConfigured;
   Future<String> obtainIdToken();
   Future<void> signOut();
 }
@@ -17,8 +18,11 @@ class NativeGoogleIdentityGateway implements GoogleIdentityGateway {
   final String serverClientId;
   Future<void>? _initialization;
 
+  @override
+  bool get isConfigured => serverClientId.trim().isNotEmpty;
+
   Future<void> _initialize() {
-    if (serverClientId.isEmpty) {
+    if (!isConfigured) {
       throw const ApiFailure(
         code: 'GOOGLE_NOT_CONFIGURED',
         message: 'Google sign-in is not configured for this build.',
