@@ -185,30 +185,109 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> googleAuthenticate(GoogleAuthIntent intent) async {
+    return _authenticateGoogle(intent, _google.obtainIdToken);
+  }
+
+  Future<void> initializeGoogleSignIn() => _google.initialize();
+
+  Future<bool> googleAuthenticateWithToken(
+    GoogleAuthIntent intent,
+    String idToken,
+  ) => _authenticateGoogle(intent, () async => idToken);
+
+  Future<bool> _authenticateGoogle(
+    GoogleAuthIntent intent,
+    Future<String> Function() obtainToken,
+  ) async {
     final version = ++_sessionVersion;
     return _perform(() async {
-      final idToken = await _google.obtainIdToken();
+      final idToken = await obtainToken();
+      if (idToken.trim().isEmpty) {
+        throw const ApiFailure(
+          code: 'GOOGLE_TOKEN_MISSING',
+          message: 'Google did not return an identity token.',
+        );
+      }
       _requireSessionVersion(version);
       await _acceptTokens(await _api.google(idToken, intent), version);
     });
   }
 
   Future<bool> linkGoogle(String currentPassword) async {
+    return _linkGoogle(currentPassword, _google.obtainIdToken);
+  }
+
+  Future<bool> linkGoogleWithToken(String currentPassword, String idToken) =>
+      _linkGoogle(currentPassword, () async => idToken);
+
+  Future<bool> _linkGoogle(
+    String currentPassword,
+    Future<String> Function() obtainToken,
+  ) async {
     final accessToken = _accessToken;
+    final version = _sessionVersion;
     if (accessToken == null) return false;
     return _perform(() async {
-      final idToken = await _google.obtainIdToken();
-      user = await _api.linkGoogle(accessToken, idToken, currentPassword);
+      final idToken = await obtainToken();
+      _requireSessionVersion(version);
+      if (idToken.trim().isEmpty) {
+        throw const ApiFailure(
+          code: 'GOOGLE_TOKEN_MISSING',
+          message: 'Google did not return an identity token.',
+        );
+      }
+      final linkedUser = await _changeGoogleIdentity(
+        currentPassword,
+        version,
+        (token) => _api.linkGoogle(token, idToken, currentPassword),
+      );
+      _requireSessionVersion(version);
+      user = linkedUser;
     });
   }
 
   Future<bool> unlinkGoogle(String currentPassword) async {
-    final accessToken = _accessToken;
-    if (accessToken == null) return false;
+    if (_accessToken == null) return false;
+    final version = _sessionVersion;
     return _perform(() async {
-      user = await _api.unlinkGoogle(accessToken, currentPassword);
+      final updatedUser = await _changeGoogleIdentity(
+        currentPassword,
+        version,
+        (token) => _api.unlinkGoogle(token, currentPassword),
+      );
+      _requireSessionVersion(version);
+      user = updatedUser;
       await _google.signOut();
     });
+  }
+
+  Future<UserIdentity> _changeGoogleIdentity(
+    String currentPassword,
+    int version,
+    Future<UserIdentity> Function(String token) change,
+  ) async {
+    _requireSessionVersion(version);
+    final account = user!;
+    try {
+      return await change(_accessToken!);
+    } on ApiFailure catch (failure) {
+      if (failure.code != 'RECENT_AUTHENTICATION_REQUIRED') rethrow;
+    }
+
+    // Refresh tokens retain the original authentication time. A password
+    // sign-in is required to satisfy the server's recent-authentication check.
+    _requireSessionVersion(version);
+    final tokens = await _api.login(account.email, currentPassword);
+    _requireSessionVersion(version);
+    if (tokens.user.id != account.id) {
+      throw const ApiFailure(
+        code: 'ACCOUNT_MISMATCH',
+        message: 'Sign in again before changing linked accounts.',
+      );
+    }
+    await _acceptTokens(tokens, version);
+    _requireSessionVersion(version);
+    return change(tokens.accessToken);
   }
 
   Future<void> logout() async {

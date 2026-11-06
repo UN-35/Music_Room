@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +31,7 @@ import '../data/session_api.dart';
 import '../data/session_storage.dart';
 import '../domain/auth_models.dart';
 import '../domain/auth_validation.dart';
+import 'google_web_button.dart';
 import 'sessions_screen.dart';
 import 'welcome_screen.dart';
 
@@ -207,6 +209,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                               const _OrDivider(),
                               const SizedBox(height: AppSpacing.md),
                               _GoogleAuthButton(
+                                intent: GoogleAuthIntent.signIn,
                                 buttonKey: const Key('google-sign-in-button'),
                                 onPressed:
                                     auth.busy || !auth.googleSignInAvailable
@@ -303,28 +306,70 @@ class _OrDivider extends StatelessWidget {
 }
 
 class _GoogleAuthButton extends StatelessWidget {
-  const _GoogleAuthButton({required this.buttonKey, required this.onPressed});
+  const _GoogleAuthButton({
+    required this.buttonKey,
+    required this.onPressed,
+    required this.intent,
+  });
 
   final Key buttonKey;
   final VoidCallback? onPressed;
+  final GoogleAuthIntent intent;
 
   @override
-  Widget build(BuildContext context) => FilledButton.icon(
-    key: buttonKey,
-    style: FilledButton.styleFrom(
-      backgroundColor: AppColors.surface,
-      foregroundColor: AppColors.textPrimary,
-    ),
-    onPressed: onPressed,
-    icon: Image.asset(
-      'assets/google_g.png',
-      width: 20,
-      height: 20,
-      filterQuality: FilterQuality.high,
-      excludeFromSemantics: true,
-    ),
-    label: const Text('Continue with Google'),
-  );
+  Widget build(BuildContext context) {
+    return FilledButton.icon(
+      key: buttonKey,
+      style: FilledButton.styleFrom(
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.textPrimary,
+      ),
+      onPressed: onPressed == null
+          ? null
+          : kIsWeb
+          ? () => showDialog<void>(
+              context: context,
+              builder: (context) => Dialog(
+                backgroundColor: AppColors.surface,
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: SizedBox(
+                    width: 400,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(child: Text('Continue with Google')),
+                            IconButton(
+                              tooltip: 'Close',
+                              onPressed: () => Navigator.pop(context),
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 44,
+                          child: GoogleWebAuthButton(intent: intent),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : onPressed,
+      icon: Image.asset(
+        'assets/google_g.png',
+        width: 20,
+        height: 20,
+        filterQuality: FilterQuality.high,
+        excludeFromSemantics: true,
+      ),
+      label: const Text('Continue with Google'),
+    );
+  }
 }
 
 class RegisterScreen extends ConsumerStatefulWidget {
@@ -390,6 +435,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         const _OrDivider(),
         const SizedBox(height: AppSpacing.md),
         _GoogleAuthButton(
+          intent: GoogleAuthIntent.register,
           buttonKey: const Key('google-register-button'),
           onPressed: auth.busy || !auth.googleSignInAvailable
               ? null

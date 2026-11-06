@@ -44,6 +44,15 @@ class VoteEventsApi {
   });
   Future<Map<String, Object?>> event(String id) =>
       _json('GET', '/v1/vote-events/$id', {});
+  Future<Map<String, Object?>> updateEvent(
+    String id,
+    Map<String, Object?> body,
+  ) => _json('PATCH', '/v1/vote-events/$id', body);
+  Future<void> deleteEvent(String id) async {
+    final response = await _client.request('DELETE', '/v1/vote-events/$id');
+    _check(response);
+  }
+
   Future<Map<String, Object?>> queue(String id) =>
       _json('GET', '/v1/vote-events/$id/queue', {});
   Future<Map<String, Object?>> suggest(

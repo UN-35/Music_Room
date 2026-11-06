@@ -385,7 +385,7 @@ PlaybackProvider: listDevices, getState, executeCommand
 PlaylistExportProvider: createExport, applySnapshot
 ```
 
-`DemoProvider` is the mandatory default. It supplies a small original catalog, simulated
+`DemoProvider` is the credential-free default when `MUSIC_PROVIDER=demo`. It supplies a small original catalog, simulated
 playback devices, deterministic state transitions, controllable failures/latency, and
 no credentials. It makes all three services testable offline from external APIs. Any
 audio later committed for demos must be original or carry a compatible documented
@@ -397,8 +397,8 @@ title, known duration, and sorted normalized artist names must all match before 
 existing canonical track is reused. Mappings enforce unique `(provider,
 provider_track_id)` and are never domain identity.
 
-`ProviderRegistry` resolves the adapter from the connection's provider type. Only the
-DemoProvider is registered today; a disabled provider produces a stable
+`ProviderRegistry` resolves the adapter from the connection's provider type. The
+adapter selected by `MUSIC_PROVIDER` (`demo` or `spotify`) is registered; a disabled provider produces a stable
 `PROVIDER_UNSUPPORTED` response. Catalog responses expose only the canonical Music Room
 track UUID and metadata. Playback resolves that canonical UUID through the owning
 connection's provider mapping before invoking an adapter.
@@ -422,7 +422,8 @@ installation, and device writes use PostgreSQL `ON CONFLICT` upserts and re-read
 owner and delegated playback workflows use the durable control-command queue; provider
 execution is outside its database transactions.
 
-`SpotifyMusicProvider` is optional and isolated:
+`SpotifyProvider` is implemented as an optional, isolated Web API adapter. See
+[Spotify setup](SPOTIFY.md) for local OAuth configuration and device requirements.
 
 - Spotify OAuth is a music-provider connection, separate from Google login.
 - User refresh tokens are encrypted server-side; least-privilege scopes are requested.

@@ -13,6 +13,11 @@ interface AuditedRoute {
 export const AUDITED_MUTATION_ROUTES: readonly AuditedRoute[] = [
   {
     method: "POST",
+    path: /^\/v1\/providers\/spotify\/authorize$/,
+    action: AUDIT_ACTIONS.ProviderConnect,
+  },
+  {
+    method: "POST",
     path: /^\/v1\/auth\/register$/,
     action: AUDIT_ACTIONS.AuthRegister,
   },
@@ -161,6 +166,8 @@ export const AUDITED_MUTATION_ROUTES: readonly AuditedRoute[] = [
     path: /^\/v1\/vote-events$/,
     action: AUDIT_ACTIONS.VoteEventCreate,
   },
+  { method:"PATCH", path:/^\/v1\/vote-events\/[0-9a-f-]+$/, action:AUDIT_ACTIONS.VoteEventUpdate },
+  { method:"DELETE", path:/^\/v1\/vote-events\/[0-9a-f-]+$/, action:AUDIT_ACTIONS.VoteEventDelete },
   {
     method: "POST",
     path: /^\/v1\/vote-events\/[0-9a-f-]+\/invitations\/[0-9a-f-]+$/,

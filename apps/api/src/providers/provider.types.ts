@@ -70,7 +70,10 @@ export class ProviderError extends Error {
 export interface MusicProvider {
   readonly type: ProviderType;
   readonly capabilities: ProviderCapabilities;
-  searchTracks(query: string): Promise<ProviderTrack[]>;
+  searchTracks(
+    query: string,
+    context?: ProviderContext,
+  ): Promise<ProviderTrack[]>;
   resolveTrack(providerTrackId: string): Promise<ProviderTrack>;
   listPlaybackDevices(context: ProviderContext): Promise<ProviderDevice[]>;
   getPlaybackState(

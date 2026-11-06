@@ -72,6 +72,7 @@ export class CreateVoteEventDto {
   @IsPositive()
   maxAccuracyMeters?: number;
 }
+export class UpdateVoteEventDto extends CreateVoteEventDto {}
 export class SuggestTrackDto {
   @ApiProperty() @IsUUID() canonicalTrackId!: string;
   @ApiPropertyOptional({ type: LocationDto })

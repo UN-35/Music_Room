@@ -8,6 +8,8 @@ MOBILE_WEB_API_BASE_URL ?= http://localhost:3000
 MOBILE_WEB_PORT ?= 8080
 FLUTTER ?= flutter
 DART ?= dart
+GOOGLE_SERVER_CLIENT_ID ?= $(shell sed -n 's/^GOOGLE_WEB_CLIENT_ID=//p' .env 2>/dev/null)
+MOBILE_GOOGLE_DEFINE = $(if $(strip $(GOOGLE_SERVER_CLIENT_ID)),--dart-define=GOOGLE_SERVER_CLIENT_ID=$(GOOGLE_SERVER_CLIENT_ID))
 
 .PHONY: help setup bootstrap env install backend-install mobile-install \
 	infra-up infra-down infra-logs backend-dev backend-test backend-lint \
@@ -92,10 +94,10 @@ openapi-check: ## Fail when the committed OpenAPI contract is stale.
 	cd apps/api && npm run openapi:check
 
 mobile-run: ## Run Flutter in profile mode; override with MOBILE_MODE=debug if needed.
-	cd apps/mobile && $(FLUTTER) run --$(MOBILE_MODE) --dart-define=API_BASE_URL=$(MOBILE_API_BASE_URL)
+	cd apps/mobile && $(FLUTTER) run --$(MOBILE_MODE) --dart-define=API_BASE_URL=$(MOBILE_API_BASE_URL) $(MOBILE_GOOGLE_DEFINE)
 
 mobile-web-run: ## Serve Flutter web on port 8080 in profile mode without opening a browser.
-	cd apps/mobile && $(FLUTTER) run -d web-server --$(MOBILE_MODE) --web-hostname 127.0.0.1 --web-port $(MOBILE_WEB_PORT) --dart-define=API_BASE_URL=$(MOBILE_WEB_API_BASE_URL)
+	cd apps/mobile && $(FLUTTER) run -d web-server --$(MOBILE_MODE) --web-hostname 127.0.0.1 --web-port $(MOBILE_WEB_PORT) --dart-define=API_BASE_URL=$(MOBILE_WEB_API_BASE_URL) $(MOBILE_GOOGLE_DEFINE)
 
 mobile-analyze: ## Run strict Flutter static analysis.
 	cd apps/mobile && $(FLUTTER) analyze

@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app/authenticated_scaffold.dart';
 import '../auth/application/auth_controller.dart';
@@ -26,7 +29,14 @@ class MusicDevicesScreen extends StatefulWidget {
 
 class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
   late final ProviderClient api;
-  final query = TextEditingController(text: 'blue');
+  final query = TextEditingController();
+  String provider = 'demo';
+  bool configured = true;
+  bool connecting = false;
+  Timer? _connectionPoll;
+  bool _polling = false;
+  String get providerLabel =>
+      provider == 'spotify' ? 'Spotify' : 'DemoProvider';
   List<Object?> tracks = <Object?>[];
   List<Object?> devices = <Object?>[];
   List<Object?> installations = <Object?>[];
@@ -44,6 +54,7 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
 
   @override
   void dispose() {
+    _connectionPoll?.cancel();
     query.dispose();
     super.dispose();
   }
@@ -55,14 +66,20 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
         api.installations(),
         api.connections(),
         api.devices(),
+        api.configuration(),
       ]);
       if (!mounted) return;
       setState(() {
         installations = values[1] as List<Object?>;
         final connections = values[2] as List<Object?>;
-        connection = connections.isEmpty
-            ? null
-            : connections.first as Map<String, Object?>;
+        final configuration = values[4] as Map<String, Object?>;
+        provider = configuration['provider']! as String;
+        configured = configuration['configured'] == true;
+        final matching = connections
+            .cast<Map<String, Object?>>()
+            .where((item) => item['provider'] == provider)
+            .toList();
+        connection = matching.isEmpty ? null : matching.first;
         devices = values[3] as List<Object?>;
         selectedDevice ??= devices.isEmpty
             ? null
@@ -81,7 +98,36 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
   }
 
   Future<void> _connectAndSync() async {
+    if (connecting) return;
+    setState(() {
+      connecting = true;
+      error = null;
+    });
     try {
+      if (provider == 'spotify' && connection?['status'] != 'connected') {
+        final authorization = await api.authorizeSpotify();
+        if (!mounted) return;
+        final uri = Uri.parse(authorization['authorizationUrl']! as String);
+        if (uri.scheme != 'https' ||
+            uri.host != 'accounts.spotify.com' ||
+            !await launchUrl(
+              uri,
+              mode: LaunchMode.externalApplication,
+              webOnlyWindowName: '_blank',
+            )) {
+          throw const ApiFailure(
+            message:
+                'Could not open Spotify. Allow the browser tab and try again.',
+          );
+        }
+        if (!mounted) return;
+        _connectionPoll?.cancel();
+        _connectionPoll = Timer.periodic(
+          const Duration(seconds: 3),
+          (timer) => _checkSpotifyConnection(timer),
+        );
+        return;
+      }
       final connected =
           connection == null || connection!['status'] != 'connected'
           ? await api.connectDemo()
@@ -91,11 +137,60 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
         setState(() {
           connection = connected;
           devices = synced;
+          selectedDevice = devices.isEmpty
+              ? null
+              : (devices.first as Map<String, Object?>)['id'] as String?;
+          connecting = false;
         });
       }
     } on Object catch (value) {
-      if (mounted) setState(() => error = _message(value));
+      if (mounted) {
+        setState(() {
+          error = _message(value);
+          connecting = false;
+        });
+      }
     }
+  }
+
+  Future<void> _checkSpotifyConnection(Timer timer) async {
+    if (_polling || !mounted) return;
+    if (timer.tick > 200) {
+      _cancelConnection();
+      setState(() => error = 'Spotify connection expired. Please try again.');
+      return;
+    }
+    _polling = true;
+    try {
+      final connections = await api.connections();
+      if (!mounted || !timer.isActive) return;
+      final matching = connections.cast<Map<String, Object?>>().where(
+        (row) => row['provider'] == 'spotify' && row['status'] == 'connected',
+      );
+      if (matching.isNotEmpty) {
+        timer.cancel();
+        setState(() {
+          connection = matching.first;
+          connecting = false;
+        });
+        await _connectAndSync();
+      }
+    } on Object catch (value) {
+      timer.cancel();
+      if (mounted) {
+        setState(() {
+          error = _message(value);
+          connecting = false;
+        });
+      }
+    } finally {
+      _polling = false;
+    }
+  }
+
+  void _cancelConnection() {
+    _connectionPoll?.cancel();
+    setState(() => connecting = false);
   }
 
   Future<void> _disconnect() async {
@@ -192,7 +287,14 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
           ),
           Text('${installations.length} registered installation(s)'),
           const Divider(),
-          Text('DemoProvider', style: Theme.of(context).textTheme.titleMedium),
+          Text(providerLabel, style: Theme.of(context).textTheme.titleMedium),
+          if (!configured)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Spotify setup is not complete yet. Please try again later.',
+              ),
+            ),
           AppStatusChip(
             label: connection?['status'] == 'connected'
                 ? 'Connected'
@@ -203,10 +305,22 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
           ),
           const SizedBox(height: 8),
           FilledButton.icon(
-            onPressed: _connectAndSync,
+            onPressed: configured && !connecting ? _connectAndSync : null,
             icon: const Icon(Icons.sync),
-            label: const Text('Connect and sync devices'),
+            label: Text(
+              connecting
+                  ? 'Waiting for Spotify…'
+                  : provider == 'spotify' &&
+                        connection?['status'] != 'connected'
+                  ? 'Connect Spotify'
+                  : 'Connect and sync devices',
+            ),
           ),
+          if (connecting && provider == 'spotify')
+            TextButton(
+              onPressed: _cancelConnection,
+              child: const Text('Cancel'),
+            ),
           if (connection != null && connection!['status'] == 'connected')
             TextButton.icon(
               onPressed: _disconnect,
@@ -218,7 +332,7 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
             controller: query,
             onSubmitted: (_) => _search(),
             decoration: InputDecoration(
-              labelText: 'Search DemoProvider',
+              labelText: 'Search $providerLabel',
               suffixIcon: IconButton(
                 onPressed: _search,
                 icon: const Icon(Icons.search),
@@ -236,10 +350,12 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
               icon: Icons.speaker_group_outlined,
               title: 'No playback devices',
               message: connection?['status'] == 'connected'
-                  ? 'Sync DemoProvider to discover evaluator-safe devices.'
-                  : 'Connect DemoProvider before syncing playback devices.',
+                  ? provider == 'spotify'
+                        ? 'Open Spotify on your phone or computer, then sync your devices.'
+                        : 'Sync DemoProvider to discover simulated devices.'
+                  : 'Connect $providerLabel before syncing playback devices.',
               action: FilledButton.icon(
-                onPressed: _connectAndSync,
+                onPressed: configured && !connecting ? _connectAndSync : null,
                 icon: const Icon(Icons.sync),
                 label: const Text('Connect and sync'),
               ),
