@@ -52,6 +52,8 @@ class MemorySessionStorage implements SessionStorage {
 }
 
 class FakeGoogleIdentityGateway implements GoogleIdentityGateway {
+  @override
+  bool isConfigured = true;
   String token = 'verified-google-id-token';
   int signOutCount = 0;
 

@@ -25,17 +25,47 @@ class _Metadata implements ClientMetadataProvider {
 Future<AuthController> readyController({
   FakeAuthApi? api,
   MemorySessionStorage? storage,
+  FakeGoogleIdentityGateway? google,
 }) async {
   final controller = AuthController(
     api ?? FakeAuthApi(),
     storage ?? MemorySessionStorage(),
-    FakeGoogleIdentityGateway(),
+    google ?? FakeGoogleIdentityGateway(),
   );
   await controller.restore();
   return controller;
 }
 
 void main() {
+  for (final configured in [false, true]) {
+    testWidgets('Google buttons follow configuration: $configured', (
+      tester,
+    ) async {
+      final controller = await readyController(
+        google: FakeGoogleIdentityGateway()..isConfigured = configured,
+      );
+      await tester.pumpWidget(
+        MusicRoomApp(
+          authController: controller,
+          showWelcome: false,
+          metadata: _Metadata(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final signIn = tester.widget<FilledButton>(
+        find.byKey(const Key('google-sign-in-button')),
+      );
+      expect(signIn.onPressed != null, configured);
+      await tester.tap(find.byKey(const Key('register-button')));
+      await tester.pumpAndSettle();
+      final register = tester.widget<FilledButton>(
+        find.byKey(const Key('google-register-button')),
+      );
+      expect(register.onPressed != null, configured);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('first launch shows welcome before sign-in', (tester) async {
     final controller = await readyController();
     await tester.pumpWidget(
@@ -65,6 +95,10 @@ void main() {
     await tester.runAsync(() async {
       await precacheImage(
         const AssetImage('assets/google_g.png'),
+        tester.element(find.byType(MaterialApp)),
+      );
+      await precacheImage(
+        const AssetImage('assets/music_room_logo.png'),
         tester.element(find.byType(MaterialApp)),
       );
     });

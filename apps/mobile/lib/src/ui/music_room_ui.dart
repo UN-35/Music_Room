@@ -408,16 +408,34 @@ class AppErrorState extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline),
+          Icon(
+            Icons.error_outline,
+            color: Theme.of(context).colorScheme.onErrorContainer,
+          ),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                Text(message),
+                Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onErrorContainer,
+                  ),
+                ),
+                Text(
+                  message,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onErrorContainer,
+                  ),
+                ),
                 if (onRetry != null)
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context)
+                          .colorScheme
+                          .onErrorContainer,
+                    ),
                     onPressed: onRetry,
                     icon: const Icon(Icons.refresh),
                     label: const Text('Retry'),
@@ -437,11 +455,24 @@ class AppOfflineBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialBanner(
-    leading: const Icon(Icons.cloud_off_outlined),
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+    contentTextStyle: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+    leading: Icon(
+      Icons.cloud_off_outlined,
+      color: Theme.of(context).colorScheme.onSurface,
+    ),
     content: const Text(
       'Music Room cannot reach the backend. You can keep browsing cached screen content.',
     ),
-    actions: [TextButton(onPressed: onRetry, child: const Text('Retry'))],
+    actions: [
+      TextButton(
+        style: TextButton.styleFrom(
+          foregroundColor: Theme.of(context).colorScheme.onSurface,
+        ),
+        onPressed: onRetry,
+        child: const Text('Retry'),
+      ),
+    ],
   );
 }
 
@@ -476,6 +507,9 @@ class RealtimeStatusBanner extends StatelessWidget {
       ),
       RealtimeViewState.connected => (Icons.check, ''),
     };
+    final foreground = state == RealtimeViewState.accessLost
+        ? Theme.of(context).colorScheme.onErrorContainer
+        : Theme.of(context).colorScheme.onTertiaryContainer;
     return Semantics(
       liveRegion: true,
       child: Container(
@@ -489,9 +523,11 @@ class RealtimeStatusBanner extends StatelessWidget {
             : Theme.of(context).colorScheme.tertiaryContainer,
         child: Row(
           children: [
-            Icon(icon, size: 20),
+            Icon(icon, size: 20, color: foreground),
             const SizedBox(width: AppSpacing.sm),
-            Expanded(child: Text(text)),
+            Expanded(
+              child: Text(text, style: TextStyle(color: foreground)),
+            ),
           ],
         ),
       ),

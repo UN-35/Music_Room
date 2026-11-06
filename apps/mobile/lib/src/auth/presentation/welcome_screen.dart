@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../ui/app_colors.dart';
+import '../../ui/music_room_logo.dart';
 
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({required this.onSignIn, super.key});
@@ -196,11 +197,6 @@ class _HeroArtwork extends StatelessWidget {
           height: size * 0.59,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFFD9FF6C), AppColors.accent, Color(0xFF78AE22)],
-            ),
             boxShadow: [
               BoxShadow(
                 color: AppColors.accent.withValues(alpha: 0.22),
@@ -209,11 +205,7 @@ class _HeroArtwork extends StatelessWidget {
               ),
             ],
           ),
-          child: Icon(
-            Icons.graphic_eq_rounded,
-            size: size * 0.31,
-            color: AppColors.onAccent,
-          ),
+          child: MusicRoomLogo(size: size * 0.59),
         ),
         Positioned(
           left: size * 0.02,
