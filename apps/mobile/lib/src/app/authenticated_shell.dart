@@ -405,6 +405,22 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                 ),
           title: Text(_title),
           actions: [
+            if (_eventDetailView &&
+                _eventsKey.currentState?.isCurrentUserEventHost == true)
+              PopupMenuButton<String>(
+                color: AppColors.surface,
+                tooltip: 'Event options',
+                onSelected: (value) {
+                  if (value == 'edit')
+                    _eventsKey.currentState?.editSelectedEvent();
+                  if (value == 'delete')
+                    _eventsKey.currentState?.deleteSelectedEvent();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('Edit event')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete event')),
+                ],
+              ),
             Padding(
               padding: const EdgeInsets.only(right: AppSpacing.sm),
               child: MusicRoomAvatarButton(onPressed: _openDrawer),

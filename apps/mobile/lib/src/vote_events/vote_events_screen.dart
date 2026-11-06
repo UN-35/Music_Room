@@ -72,6 +72,10 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     return 'Event';
   }
 
+  bool get isCurrentUserEventHost => _hostUserId == widget.currentUserId;
+  Future<void> editSelectedEvent() => _editEvent();
+  Future<void> deleteSelectedEvent() => _deleteEvent();
+
   void _setState(VoidCallback update) {
     if (!mounted) return;
     setState(update);
@@ -89,7 +93,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
             title: Text(selectedEventTitle),
             leading: BackButton(onPressed: closeEventView),
             actions: [
-              if (_hostUserId == widget.currentUserId)
+              if (isCurrentUserEventHost)
                 PopupMenuButton<String>(
                   color: AppColors.surface,
                   tooltip: 'Event options',
