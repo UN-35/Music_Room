@@ -29,7 +29,6 @@ import {
 import {
   CreateVoteEventDto,
   UpdateVoteEventDto,
-  UpdateVoteEventDto,
   AdvanceResponseDto,
   AdvanceVoteEventDto,
   QueueResponseDto,

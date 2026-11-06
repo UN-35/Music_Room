@@ -24,7 +24,6 @@ import { lockUsers, shareLockUsers } from "../common/database/lock-users";
 import {
   CreateVoteEventDto,
   UpdateVoteEventDto,
-  UpdateVoteEventDto,
   LocationDto,
   SuggestTrackDto,
   VoteDto,
@@ -81,30 +80,13 @@ export class VoteEventsService {
         code: "EVENT_NOT_ACTIVE",
         message: "Ended events cannot be edited.",
       });
-    if (
-      input.votingPolicy === "location_and_time" &&
-      (input.centerLatitude === undefined ||
-        input.centerLongitude === undefined ||
-        input.radiusMeters === undefined ||
-        !input.startsAt ||
-        !input.endsAt)
-    )
+    if (input.votingPolicy === "location_and_time" &&
+      (event.centerLatitude === null || event.centerLongitude === null || event.radiusMeters === null || event.startsAt === null || event.endsAt === null))
       throw new BadRequestException({
         code: "LOCATION_POLICY_REQUIRED",
         message:
           "Location and time policy requires a center, radius, and time window.",
       });
-    if (
-      input.startsAt &&
-      input.endsAt &&
-      new Date(input.startsAt) >= new Date(input.endsAt)
-    )
-      throw new BadRequestException({
-        code: "INVALID_TIME_WINDOW",
-        message: "The event time window is invalid.",
-      });
-    if (input.playbackDeviceId)
-      await this.providers.assertOwnedDevice(userId, input.playbackDeviceId);
     Object.assign(event, {
       ...(input.title === undefined ? {} : { title: input.title.trim() }),
       ...(input.visibility === undefined
