@@ -55,15 +55,22 @@ export class VoteEventsController {
     return this.service.create(p.userId, b, c);
   }
   @Patch(":id")
-  update(@Param("id", ParseUUIDPipe) id: string, @CurrentPrincipal() p: AuthPrincipal,
-    @Body() b: CreateVoteEventDto, @ClientMetadataParameter() c: ClientMetadata): Promise<Record<string, unknown>> {
+  update(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentPrincipal() p: AuthPrincipal,
+    @Body() b: UpdateVoteEventDto,
+    @ClientMetadataParameter() c: ClientMetadata,
+  ): Promise<Record<string, unknown>> {
     return this.service.update(p.userId, id, b, c);
   }
   @Delete(":id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse()
-  remove(@Param("id", ParseUUIDPipe) id: string, @CurrentPrincipal() p: AuthPrincipal,
-    @ClientMetadataParameter() c: ClientMetadata): Promise<void> {
+  remove(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentPrincipal() p: AuthPrincipal,
+    @ClientMetadataParameter() c: ClientMetadata,
+  ): Promise<void> {
     return this.service.remove(p.userId, id, c);
   }
   @Get() @ApiOkResponse({ type: [VoteEventResponseDto] }) discover(

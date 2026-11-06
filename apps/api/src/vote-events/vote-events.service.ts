@@ -63,38 +63,84 @@ export class VoteEventsService {
     private readonly profiles: Repository<ProfileEntity>,
   ) {}
 
-  async update(userId: string, id: string, input: CreateVoteEventDto, client: ClientMetadata): Promise<Json> {
+  async update(
+    userId: string,
+    id: string,
+    input: UpdateVoteEventDto,
+    client: ClientMetadata,
+  ): Promise<Json> {
     const event = await this.eventOr404(id);
-    if (event.hostUserId !== userId) throw new ForbiddenException({code:"EVENT_HOST_REQUIRED",message:"Only the event host can edit this event."});
-    if (event.status !== "active") throw new ConflictException({code:"EVENT_NOT_ACTIVE",message:"Ended events cannot be edited."});
-    if (input.votingPolicy === "location_and_time" && (input.centerLatitude === undefined || input.centerLongitude === undefined || input.radiusMeters === undefined || !input.startsAt || !input.endsAt))
-      throw new BadRequestException({code:"LOCATION_POLICY_REQUIRED",message:"Location and time policy requires a center, radius, and time window."});
-    if (input.startsAt && input.endsAt && new Date(input.startsAt) >= new Date(input.endsAt))
-      throw new BadRequestException({code:"INVALID_TIME_WINDOW",message:"The event time window is invalid."});
-    if (input.playbackDeviceId) await this.providers.assertOwnedDevice(userId,input.playbackDeviceId);
-    Object.assign(event,{title:input.title.trim(),visibility:input.visibility,votingPolicy:input.votingPolicy,
-      playbackDeviceId:input.playbackDeviceId??null,centerLatitude:input.centerLatitude??null,
-      centerLongitude:input.centerLongitude??null,radiusMeters:input.radiusMeters??null,
-      startsAt:input.startsAt?new Date(input.startsAt):null,endsAt:input.endsAt?new Date(input.endsAt):null,
-      locationFreshnessSeconds:input.locationFreshnessSeconds??120,maxAccuracyMeters:input.maxAccuracyMeters??100});
+    if (event.hostUserId !== userId)
+      throw new ForbiddenException({
+        code: "EVENT_HOST_REQUIRED",
+        message: "Only the event host can edit this event.",
+      });
+    if (event.status !== "active")
+      throw new ConflictException({
+        code: "EVENT_NOT_ACTIVE",
+        message: "Ended events cannot be edited.",
+      });
+    if (input.votingPolicy === "location_and_time" &&
+      (event.centerLatitude === null || event.centerLongitude === null || event.radiusMeters === null || event.startsAt === null || event.endsAt === null))
+      throw new BadRequestException({
+        code: "LOCATION_POLICY_REQUIRED",
+        message:
+          "Location and time policy requires a center, radius, and time window.",
+      });
+    Object.assign(event, {
+      ...(input.title === undefined ? {} : { title: input.title.trim() }),
+      ...(input.visibility === undefined
+        ? {}
+        : { visibility: input.visibility }),
+      ...(input.votingPolicy === undefined
+        ? {}
+        : { votingPolicy: input.votingPolicy }),
+    });
     await this.events.save(event);
-    await this.audit.record({actorUserId:userId,action:AUDIT_ACTIONS.VoteEventUpdate,outcome:"success",client,metadata:{eventId:id}});
+    await this.audit.record({
+      actorUserId: userId,
+      action: AUDIT_ACTIONS.VoteEventUpdate,
+      outcome: "success",
+      client,
+      metadata: { eventId: id },
+    });
     return this.eventResponse(event);
   }
 
-  async remove(userId:string,id:string,client:ClientMetadata):Promise<void>{
-    const event=await this.eventOr404(id);
-    if(event.hostUserId!==userId) throw new ForbiddenException({code:"EVENT_HOST_REQUIRED",message:"Only the event host can delete this event."});
-    await this.dataSource.transaction(async manager=>{
-      const suggestions=await manager.getRepository(VoteSuggestionEntity).findBy({eventId:id});
-      const suggestionIds=suggestions.map(row=>row.id);
-      if(suggestionIds.length) await manager.getRepository(VoteEntity).delete(suggestionIds.map(suggestionId=>({suggestionId})));
-      await manager.getRepository(VoteAdvanceEntity).delete({eventId:id});
-      await manager.getRepository(VoteSuggestionEntity).delete({eventId:id});
-      await manager.getRepository(VoteEventInvitationEntity).delete({eventId:id});
-      await manager.getRepository(VoteEventEntity).delete({id});
+  async remove(
+    userId: string,
+    id: string,
+    client: ClientMetadata,
+  ): Promise<void> {
+    const event = await this.eventOr404(id);
+    if (event.hostUserId !== userId)
+      throw new ForbiddenException({
+        code: "EVENT_HOST_REQUIRED",
+        message: "Only the event host can delete this event.",
+      });
+    await this.dataSource.transaction(async (manager) => {
+      const suggestions = await manager
+        .getRepository(VoteSuggestionEntity)
+        .findBy({ eventId: id });
+      const suggestionIds = suggestions.map((row) => row.id);
+      if (suggestionIds.length)
+        await manager
+          .getRepository(VoteEntity)
+          .delete(suggestionIds.map((suggestionId) => ({ suggestionId })));
+      await manager.getRepository(VoteAdvanceEntity).delete({ eventId: id });
+      await manager.getRepository(VoteSuggestionEntity).delete({ eventId: id });
+      await manager
+        .getRepository(VoteEventInvitationEntity)
+        .delete({ eventId: id });
+      await manager.getRepository(VoteEventEntity).delete({ id });
     });
-    await this.audit.record({actorUserId:userId,action:AUDIT_ACTIONS.VoteEventDelete,outcome:"success",client,metadata:{eventId:id}});
+    await this.audit.record({
+      actorUserId: userId,
+      action: AUDIT_ACTIONS.VoteEventDelete,
+      outcome: "success",
+      client,
+      metadata: { eventId: id },
+    });
   }
 
   async create(

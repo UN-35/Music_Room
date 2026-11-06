@@ -72,6 +72,10 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     return 'Event';
   }
 
+  bool get isCurrentUserEventHost => _hostUserId == widget.currentUserId;
+  Future<void> editSelectedEvent() => _editEvent();
+  Future<void> deleteSelectedEvent() => _deleteEvent();
+
   void _setState(VoidCallback update) {
     if (!mounted) return;
     setState(update);
@@ -89,7 +93,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
             title: Text(selectedEventTitle),
             leading: BackButton(onPressed: closeEventView),
             actions: [
-              if (_hostUserId == widget.currentUserId)
+              if (isCurrentUserEventHost)
                 PopupMenuButton<String>(
                   color: AppColors.surface,
                   tooltip: 'Event options',
@@ -132,25 +136,79 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
 
   Future<void> _editEvent() async {
     final title = TextEditingController(text: selectedEventTitle);
-    final saved = await showDialog<bool>(
+    var visibility = _eventVisibility;
+    var policy = _eventPolicy;
+    final saved = await showModalBottomSheet<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Edit event'),
-        content: TextField(
-          controller: title,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Event name'),
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, update) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              20 + MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Edit event',
+                        style: Theme.of(context).textTheme.titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close editor',
+                      onPressed: () => Navigator.pop(sheetContext, false),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: title,
+                  onChanged: (_) => update(() {}),
+                  decoration: const InputDecoration(labelText: 'Event name'),
+                ),
+                const SizedBox(height: 20),
+                _sectionLabel('VISIBILITY'),
+                _editOptions(
+                  update,
+                  {'public': 'Public', 'private': 'Private'},
+                  visibility,
+                  (v) => visibility = v,
+                ),
+                const SizedBox(height: 18),
+                _sectionLabel('WHO CAN VOTE'),
+                _editOptions(
+                  update,
+                  {
+                    'everyone': 'Everyone',
+                    'invited_only': 'Invited',
+                    if (policy == 'location_and_time')
+                      'location_and_time': 'Place & time',
+                  },
+                  policy,
+                  (v) => policy = v,
+                ),
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: title.text.trim().isEmpty
+                      ? null
+                      : () => Navigator.pop(sheetContext, true),
+                  child: const Text('Save changes'),
+                ),
+              ],
+            ),
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
     if (saved != true || title.text.trim().isEmpty) {
@@ -160,7 +218,11 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     try {
       final updated = await widget.api.updateEvent(_eventId!, {
         'title': title.text.trim(),
+        'visibility': visibility,
+        'votingPolicy': policy,
       });
+      _eventVisibility = visibility;
+      _eventPolicy = policy;
       _setState(
         () => _events = _events
             .map(
@@ -178,6 +240,34 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
       title.dispose();
     }
   }
+
+  Widget _editOptions(
+    StateSetter update,
+    Map<String, String> options,
+    String selected,
+    ValueChanged<String> onSelected,
+  ) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: options.entries
+        .map(
+          (entry) => ChoiceChip(
+            label: Text(entry.value),
+            selected: selected == entry.key,
+            onSelected: (_) => update(() => onSelected(entry.key)),
+            selectedColor: AppColors.accent,
+            labelStyle: TextStyle(
+              color: selected == entry.key
+                  ? AppColors.onAccent
+                  : AppColors.textMuted,
+              fontWeight: FontWeight.w700,
+            ),
+            backgroundColor: AppColors.surfaceHighlight,
+            side: BorderSide.none,
+          ),
+        )
+        .toList(),
+  );
 
   Future<void> _deleteEvent() async {
     final confirmed = await showDialog<bool>(
@@ -202,7 +292,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     if (confirmed != true) return;
     try {
       await widget.api.deleteEvent(_eventId!);
-      widget.realtime?.disconnect();
+      widget.realtime?.dispose();
       _setState(() {
         _events = _events
             .where(
@@ -817,19 +907,38 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        Row(
           children: [
-            _eventTag(
-              _eventVisibility == 'private' ? 'Private' : 'Public',
-              Icons.public_rounded,
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _eventTag(
+                    _eventVisibility == 'private' ? 'Private' : 'Public',
+                    Icons.public_rounded,
+                  ),
+                  _eventTag(switch (_eventPolicy) {
+                    'invited_only' => 'Invited listeners',
+                    'location_and_time' => 'Place & time',
+                    _ => 'Everyone can vote',
+                  }, Icons.how_to_vote_rounded),
+                ],
+              ),
             ),
-            _eventTag(switch (_eventPolicy) {
-              'invited_only' => 'Invited listeners',
-              'location_and_time' => 'Place & time',
-              _ => 'Everyone can vote',
-            }, Icons.how_to_vote_rounded),
+            if (isCurrentUserEventHost)
+              PopupMenuButton<String>(
+                color: AppColors.surface,
+                tooltip: 'Event options',
+                onSelected: (value) {
+                  if (value == 'edit') _editEvent();
+                  if (value == 'delete') _deleteEvent();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('Edit event')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete event')),
+                ],
+              ),
           ],
         ),
       ],
