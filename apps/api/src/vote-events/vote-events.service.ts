@@ -24,6 +24,7 @@ import { lockUsers, shareLockUsers } from "../common/database/lock-users";
 import {
   CreateVoteEventDto,
   UpdateVoteEventDto,
+  UpdateVoteEventDto,
   LocationDto,
   SuggestTrackDto,
   VoteDto,
@@ -66,7 +67,7 @@ export class VoteEventsService {
   async update(
     userId: string,
     id: string,
-    input: CreateVoteEventDto,
+    input: UpdateVoteEventDto,
     client: ClientMetadata,
   ): Promise<Json> {
     const event = await this.eventOr404(id);
@@ -105,17 +106,13 @@ export class VoteEventsService {
     if (input.playbackDeviceId)
       await this.providers.assertOwnedDevice(userId, input.playbackDeviceId);
     Object.assign(event, {
-      title: input.title.trim(),
-      visibility: input.visibility,
-      votingPolicy: input.votingPolicy,
-      playbackDeviceId: input.playbackDeviceId ?? null,
-      centerLatitude: input.centerLatitude ?? null,
-      centerLongitude: input.centerLongitude ?? null,
-      radiusMeters: input.radiusMeters ?? null,
-      startsAt: input.startsAt ? new Date(input.startsAt) : null,
-      endsAt: input.endsAt ? new Date(input.endsAt) : null,
-      locationFreshnessSeconds: input.locationFreshnessSeconds ?? 120,
-      maxAccuracyMeters: input.maxAccuracyMeters ?? 100,
+      ...(input.title === undefined ? {} : { title: input.title.trim() }),
+      ...(input.visibility === undefined
+        ? {}
+        : { visibility: input.visibility }),
+      ...(input.votingPolicy === undefined
+        ? {}
+        : { votingPolicy: input.votingPolicy }),
     });
     await this.events.save(event);
     await this.audit.record({
