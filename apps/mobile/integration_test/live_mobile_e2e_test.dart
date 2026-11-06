@@ -104,8 +104,15 @@ Future<void> _pumpUntilCondition(
 }
 
 Future<void> _signIn(WidgetTester tester, String email, String password) async {
-  await _pumpUntil(tester, find.byKey(const Key('welcome-sign-in')));
-  await tester.tap(find.byKey(const Key('welcome-sign-in')));
+  await _pumpUntilCondition(
+    tester,
+    () =>
+        find.byKey(const Key('welcome-sign-in')).evaluate().isNotEmpty ||
+        find.byKey(const Key('email-field')).evaluate().isNotEmpty,
+  );
+  if (find.byKey(const Key('welcome-sign-in')).evaluate().isNotEmpty) {
+    await tester.tap(find.byKey(const Key('welcome-sign-in')));
+  }
   await _pumpUntil(tester, find.byKey(const Key('email-field')));
   await tester.enterText(find.byKey(const Key('email-field')), email);
   await tester.enterText(find.byKey(const Key('password-field')), password);
@@ -152,7 +159,6 @@ void main() {
 
       await application.main();
       await tester.pump();
-      await _pumpUntil(tester, find.byKey(const Key('sign-in-screen')));
 
       // Real UI authentication and Home navigation.
       await _signIn(tester, _ownerEmail, _ownerPassword);
@@ -165,17 +171,16 @@ void main() {
       await _openBottomTab(tester, const Key('nav-events'));
       await _scrollTo(tester, ownEvent);
       await _tapVisible(tester, ownEvent);
-      await _scrollTo(tester, find.text('DemoProvider search'));
+      await _tapVisible(tester, find.byKey(const Key('event-suggest-track')));
+      await _pumpUntil(tester, find.byKey(const Key('event-search-input')));
       await tester.enterText(
-        find.widgetWithText(TextField, 'DemoProvider search'),
+        find.byKey(const Key('event-search-input')),
         'blue',
       );
-      // Submit from the keyboard, as a user would; the on-screen keyboard can
-      // unmount the Search button in a long lazily built list.
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pump();
-      await _scrollTo(tester, find.text('Blue Hour'));
-      await _tapVisible(tester, find.byTooltip('Suggest this track'));
+      await _pumpUntil(tester, find.text('Blue Hour'));
+      await _tapVisible(tester, find.widgetWithText(OutlinedButton, 'Suggest'));
+      await _pumpUntil(tester, find.text('Suggested'));
+      await _tapVisible(tester, find.byTooltip('Close'));
       await _scrollTo(tester, find.textContaining('0 votes'));
       await _tapVisible(tester, find.byTooltip('Vote for this suggestion'));
       await _scrollTo(tester, find.textContaining('1 votes'));
@@ -192,25 +197,35 @@ void main() {
       await _pumpUntil(tester, ownPlaylist);
       await _tapVisible(tester, ownPlaylist);
       await _scrollTo(tester, find.text('Blue Hour'));
-      final search = find.widgetWithText(TextField, 'Search catalog');
-      await _scrollTo(tester, search);
-      await tester.enterText(search, 'static');
-      await tester.tap(
-        find.descendant(of: search, matching: find.byIcon(Icons.search)),
+      await _tapVisible(tester, find.byKey(const Key('playlist-add-track')));
+      final search = find.widgetWithText(
+        TextField,
+        'Search songs, artists, or albums',
       );
-      await tester.pump();
+      await _pumpUntil(tester, search);
+      await tester.enterText(search, 'static');
+      await _pumpUntil(tester, find.text('Static Gardens'));
+      await _tapVisible(tester, find.text('Static Gardens'));
+      await _pumpUntilCondition(
+        tester,
+        () => find.byType(BottomSheet).evaluate().isEmpty,
+      );
       await _scrollTo(tester, find.text('Static Gardens'));
-      await _tapVisible(tester, find.byTooltip('Add track to playlist'));
-      await _scrollTo(tester, find.textContaining('Revision 2'), delta: 260);
-      final moveEarlier = find.byTooltip('Move track earlier');
-      await _pumpUntil(tester, moveEarlier);
-      await tester.ensureVisible(moveEarlier.last);
-      await tester.tap(moveEarlier.last);
-      await tester.pump();
-      await _scrollTo(tester, find.textContaining('Revision 3'), delta: 260);
-      await _tapVisible(tester, find.text('All playlists'));
+      await _tapVisible(tester, find.byTooltip('Track options').last);
+      await _tapVisible(tester, find.text('Move earlier'));
+      await _pumpUntilCondition(
+        tester,
+        () =>
+            tester.getTopLeft(find.text('Static Gardens')).dy <
+            tester.getTopLeft(find.text('Blue Hour')).dy,
+      );
+      await _tapVisible(tester, find.byTooltip('Back'));
       await _tapVisible(tester, ownPlaylist);
-      await _scrollTo(tester, find.textContaining('Revision 3'));
+      await _scrollTo(tester, find.text('Static Gardens'));
+      expect(
+        tester.getTopLeft(find.text('Static Gardens')).dy,
+        lessThan(tester.getTopLeft(find.text('Blue Hour')).dy),
+      );
       await _returnHome(tester);
 
       // Owner sees the real DemoProvider device and prepared grant.

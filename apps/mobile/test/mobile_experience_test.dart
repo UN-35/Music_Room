@@ -315,11 +315,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(location.requests, 0);
 
-    await tester.tap(find.text('Everyone'));
+    await tester.tap(find.byKey(const Key('create-event-open')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Location and time').last);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Event name'),
+      'Nearby music',
+    );
+    await tester.tap(find.text('Place & time'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Create public event'));
+    await tester.tap(find.byKey(const Key('create-event-submit')));
     await tester.pumpAndSettle();
 
     expect(find.text('Use your location?'), findsOneWidget);
@@ -344,11 +348,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Everyone'));
+    await tester.tap(find.byKey(const Key('create-event-open')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Location and time').last);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Event name'),
+      'Nearby music',
+    );
+    await tester.tap(find.text('Place & time'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Create public event'));
+    await tester.tap(find.byKey(const Key('create-event-submit')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();

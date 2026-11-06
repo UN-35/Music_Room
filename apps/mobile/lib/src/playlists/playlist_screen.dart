@@ -690,29 +690,27 @@ class PlaylistScreenState extends State<PlaylistScreen> {
     );
   }
 
-  Widget _metadataPill(String label, {bool accent = false}) =>
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: AppColors.divider),
+  Widget _metadataPill(String label, {bool accent = false}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(24),
+      border: Border.all(color: AppColors.divider),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: accent ? AppColors.accent : AppColors.textMuted,
+            fontWeight: FontWeight.w700,
+            fontSize: 12,
+          ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                color: accent ? AppColors.accent : AppColors.textMuted,
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
-              ),
-            ),
-
-          ],
-        ),
-      );
+      ],
+    ),
+  );
 
   Widget _policyBadge({required bool visibility}) {
     final value = _selected![visibility ? 'visibility' : 'editPolicy'];

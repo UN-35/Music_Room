@@ -84,6 +84,12 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
   }
 
   Widget _eventDetailContents(BuildContext context) => Scaffold(
+    appBar: widget.showAppBar
+        ? AppBar(
+            title: Text(selectedEventTitle),
+            leading: BackButton(onPressed: closeEventView),
+          )
+        : null,
     backgroundColor: AppColors.background,
     body: Center(
       child: ConstrainedBox(
@@ -442,6 +448,15 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
   @override
   Widget build(BuildContext context) {
     if (_eventDetailView) return _eventDetailContents(context);
+    if (_creatingEvent && widget.showAppBar) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('New event'),
+          leading: BackButton(onPressed: closeCreateView),
+        ),
+        body: createEventPage(),
+      );
+    }
     return Scaffold(
       appBar: widget.showAppBar
           ? AppBar(
