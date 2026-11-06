@@ -206,7 +206,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     if (confirmed != true) return;
     try {
       await widget.api.deleteEvent(_eventId!);
-      widget.realtime?.disconnect();
+      widget.realtime?.dispose();
       _setState(() {
         _events = _events
             .where(
