@@ -8,14 +8,18 @@ MOBILE_WEB_API_BASE_URL ?= http://localhost:3000
 MOBILE_WEB_PORT ?= 8080
 FLUTTER ?= flutter
 DART ?= dart
-GOOGLE_SERVER_CLIENT_ID ?= $(shell sed -n 's/^GOOGLE_WEB_CLIENT_ID=//p' .env 2>/dev/null)
+GOOGLE_SERVER_CLIENT_ID ?= $(shell sed -n 's/^GOOGLE_SERVER_CLIENT_ID=//p' .env 2>/dev/null | head -n 1)
+ifeq ($(strip $(GOOGLE_SERVER_CLIENT_ID)),)
+GOOGLE_SERVER_CLIENT_ID := $(shell sed -n 's/^GOOGLE_WEB_CLIENT_ID=//p' .env 2>/dev/null | head -n 1)
+endif
 MOBILE_GOOGLE_DEFINE = $(if $(strip $(GOOGLE_SERVER_CLIENT_ID)),--dart-define=GOOGLE_SERVER_CLIENT_ID=$(GOOGLE_SERVER_CLIENT_ID))
+MOBILE_DEVICE ?= R83L402GRVM
 
 .PHONY: help setup bootstrap env install backend-install mobile-install \
 	infra-up infra-down infra-logs backend-dev backend-test backend-lint \
 	backend-typecheck backend-format-check backend-build backend-check \
 	migration-run migration-revert migration-show migration-generate \
-	openapi-generate openapi-check mobile-run mobile-web-run mobile-analyze mobile-test \
+	openapi-generate openapi-check mobile-run mobile-phone-run mobile-web-run mobile-analyze mobile-test \
 	mobile-format-check mobile-check mobile-linux-check vote-load vote-load-setup \
 	playlist-load playlist-load-setup \
 	control-load control-load-setup \
@@ -95,6 +99,10 @@ openapi-check: ## Fail when the committed OpenAPI contract is stale.
 
 mobile-run: ## Run Flutter in profile mode; override with MOBILE_MODE=debug if needed.
 	cd apps/mobile && $(FLUTTER) run --$(MOBILE_MODE) --dart-define=API_BASE_URL=$(MOBILE_API_BASE_URL) $(MOBILE_GOOGLE_DEFINE)
+
+mobile-phone-run: ## Run a non-debug release build on the connected phone using the local API.
+	adb -s $(MOBILE_DEVICE) reverse tcp:3000 tcp:3000
+	cd apps/mobile && ORG_GRADLE_PROJECT_musicRoomLocalRelease=true $(FLUTTER) run --release -d $(MOBILE_DEVICE) --dart-define=API_BASE_URL=http://127.0.0.1:3000 $(MOBILE_GOOGLE_DEFINE)
 
 mobile-web-run: ## Serve Flutter web on port 8080 in profile mode without opening a browser.
 	cd apps/mobile && $(FLUTTER) run -d web-server --$(MOBILE_MODE) --web-hostname 127.0.0.1 --web-port $(MOBILE_WEB_PORT) --dart-define=API_BASE_URL=$(MOBILE_WEB_API_BASE_URL) $(MOBILE_GOOGLE_DEFINE)

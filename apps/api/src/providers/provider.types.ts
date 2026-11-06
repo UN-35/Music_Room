@@ -54,6 +54,7 @@ export type ProviderFailureCode =
   | "rate_limited"
   | "timeout"
   | "unsupported"
+  | "playback_forbidden"
   | "device_unavailable";
 
 export class ProviderError extends Error {

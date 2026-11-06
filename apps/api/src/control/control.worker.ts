@@ -511,6 +511,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
   private failureCode(error: unknown): string {
     if (!(error instanceof ProviderError)) return "unavailable";
     if (error.code === "authentication_required") return "auth_expired";
+    if (error.code === "playback_forbidden") return "spotify_playback_forbidden";
     if (error.code === "unsupported") return "unsupported_command";
     return error.code;
   }

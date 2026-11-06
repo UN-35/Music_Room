@@ -306,8 +306,8 @@ export class SpotifyAccountsService {
       }
       if (response.status === 403)
         throw new ProviderError(
-          "unsupported",
-          "Spotify denied access. Check Premium, app test-user access, and granted permissions.",
+          "playback_forbidden",
+          "Spotify denied playback. Spotify Web API playback requires Premium; also check that this Spotify account is authorized for the developer app.",
         );
       if (response.status === 404 && url.includes("/me/player"))
         throw new ProviderError(

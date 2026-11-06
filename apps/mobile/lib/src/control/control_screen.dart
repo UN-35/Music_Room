@@ -183,19 +183,22 @@ class _ControlScreenState extends State<ControlScreen> {
             role == 'owner' ? 'No owned devices.' : 'No active shared devices.',
           ),
         for (final device in rows)
-          Card(
-            child: ListTile(
-              key: Key('control-device-${device['id']}'),
-              selected: selectedDeviceId == device['id'],
-              leading: Icon(role == 'owner' ? Icons.speaker : Icons.people),
-              title: Text(
-                device['displayName'] as String? ?? 'Playback device',
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Card(
+              child: ListTile(
+                key: Key('control-device-${device['id']}'),
+                selected: selectedDeviceId == device['id'],
+                leading: Icon(role == 'owner' ? Icons.speaker : Icons.people),
+                title: Text(
+                  device['displayName'] as String? ?? 'Playback device',
+                ),
+                subtitle: Text(
+                  '${device['playbackStatus'] ?? 'stopped'} · ${device['provider'] ?? 'provider'}${role == 'grantee' ? ' · owner ${device['ownerUserId']}' : ''}',
+                ),
+                onTap: () =>
+                    setState(() => selectedDeviceId = device['id'] as String?),
               ),
-              subtitle: Text(
-                '${device['playbackStatus'] ?? 'stopped'} · ${device['provider'] ?? 'provider'}${role == 'grantee' ? ' · owner ${device['ownerUserId']}' : ''}',
-              ),
-              onTap: () =>
-                  setState(() => selectedDeviceId = device['id'] as String?),
             ),
           ),
       ],
@@ -225,16 +228,29 @@ class _ControlScreenState extends State<ControlScreen> {
         ),
         if (role == 'grantee') Text('Granted: ${permissions.join(', ')}'),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _commandButton(device, 'play', Icons.play_circle_outline),
-            _commandButton(device, 'pause', Icons.pause_circle_outline),
-            _commandButton(device, 'resume', Icons.play_arrow),
-            _commandButton(device, 'stop', Icons.stop_circle_outlined),
-            _commandButton(device, 'next', Icons.skip_next),
-          ],
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _commandButton(device, 'pause', Icons.pause_rounded),
+              const SizedBox(width: 20),
+              _commandButton(
+                device,
+                device['playbackStatus'] == 'paused' ? 'resume' : 'play',
+                device['playbackStatus'] == 'paused'
+                    ? Icons.play_arrow_rounded
+                    : Icons.play_arrow_rounded,
+                prominent: true,
+              ),
+              const SizedBox(width: 20),
+              _commandButton(device, 'next', Icons.skip_next_rounded),
+            ],
+          ),
         ),
         if (role == 'owner') ...[
           const Divider(height: 32),
@@ -270,15 +286,30 @@ class _ControlScreenState extends State<ControlScreen> {
   Widget _commandButton(
     Map<String, Object?> device,
     String permission,
-    IconData icon,
-  ) {
+    IconData icon, {
+    bool prominent = false,
+  }) {
     final permissions = (device['permissions'] as List<Object?>? ?? const [])
         .whereType<String>();
     final allowed = permissions.contains(permission);
-    return ActionChip(
+    return IconButton.filledTonal(
       key: Key('control-$permission-${device['id']}'),
-      avatar: Icon(icon),
-      label: Text(permission),
+      tooltip: switch (permission) {
+        'play' => 'Choose and play a track',
+        'pause' => 'Pause playback',
+        'resume' => 'Resume playback',
+        'next' => 'Skip to next track',
+        _ => permission,
+      },
+      icon: Icon(icon),
+      iconSize: prominent ? 32 : 24,
+      style: prominent
+          ? IconButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+              foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+              fixedSize: const Size(64, 64),
+            )
+          : null,
       onPressed: !allowed
           ? null
           : () => permission == 'play'
@@ -492,52 +523,16 @@ class _ControlScreenState extends State<ControlScreen> {
   }
 
   Future<void> _chooseTrack(Map<String, Object?> device) async {
-    final query = TextEditingController(text: 'blue');
-    List<Map<String, Object?>> results = <Map<String, Object?>>[];
-    final trackId = await showDialog<String>(
+    final trackId = await showModalBottomSheet<String>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Choose a canonical track'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  key: const Key('control-track-query'),
-                  controller: query,
-                  decoration: InputDecoration(
-                    labelText: 'Catalog search',
-                    suffixIcon: IconButton(
-                      key: const Key('control-track-search'),
-                      onPressed: () async {
-                        final found = await widget.api.searchTracks(query.text);
-                        setDialogState(() => results = found);
-                      },
-                      icon: const Icon(Icons.search),
-                    ),
-                  ),
-                ),
-                for (final track in results)
-                  ListTile(
-                    key: Key('control-track-${track['id']}'),
-                    title: Text(track['title'] as String? ?? 'Track'),
-                    subtitle: Text(
-                      (track['artists'] as List<Object?>? ?? const []).join(
-                        ', ',
-                      ),
-                    ),
-                    onTap: () =>
-                        Navigator.pop(dialogContext, track['id'] as String?),
-                  ),
-              ],
-            ),
-          ),
-        ),
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (context) => _TrackSearchSheet(
+        api: widget.api,
+        deviceName: device['displayName'] as String? ?? 'your device',
       ),
     );
-    query.dispose();
     if (trackId != null) await _submit(device, 'play', trackId: trackId);
   }
 
@@ -615,6 +610,183 @@ class _ControlScreenState extends State<ControlScreen> {
       'Control access changed. Refreshing this device and grant.',
     _ => providerFailureMessage(code),
   };
+}
+
+class _TrackSearchSheet extends StatefulWidget {
+  const _TrackSearchSheet({required this.api, required this.deviceName});
+
+  final ControlClient api;
+  final String deviceName;
+
+  @override
+  State<_TrackSearchSheet> createState() => _TrackSearchSheetState();
+}
+
+class _TrackSearchSheetState extends State<_TrackSearchSheet> {
+  final _query = TextEditingController();
+  Timer? _debounce;
+  List<Map<String, Object?>> _tracks = const [];
+  bool _searching = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
+    final query = value.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _tracks = const [];
+        _searching = false;
+        _error = null;
+      });
+      return;
+    }
+    setState(() {
+      _searching = true;
+      _error = null;
+    });
+    _debounce = Timer(const Duration(milliseconds: 300), () => _search(query));
+  }
+
+  Future<void> _search(String query) async {
+    try {
+      final results = await widget.api.searchTracks(query);
+      if (!mounted || _query.text.trim() != query) return;
+      setState(() {
+        _tracks = results;
+        _searching = false;
+      });
+    } on Object catch (value) {
+      if (!mounted || _query.text.trim() != query) return;
+      setState(() {
+        _searching = false;
+        _error = value is ApiFailure
+            ? providerFailureMessage(value.code)
+            : 'Search is unavailable. Try again.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final availableHeight = MediaQuery.sizeOf(context).height - keyboard;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 12,
+        bottom: MediaQuery.viewInsetsOf(context).bottom + 20,
+      ),
+      child: SizedBox(
+        height: (availableHeight * 0.82).clamp(280.0, 640.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: colors.outlineVariant,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Play on ${widget.deviceName}',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Search for a song or artist',
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const Key('control-track-query'),
+              controller: _query,
+              autofocus: true,
+              onChanged: _onQueryChanged,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'What do you want to play?',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _query.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          _query.clear();
+                          _onQueryChanged('');
+                        },
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                filled: true,
+                fillColor: colors.surfaceContainerHighest,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (_searching) const LinearProgressIndicator(),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(_error!, style: TextStyle(color: colors.error)),
+              ),
+            Expanded(
+              child: _tracks.isEmpty && !_searching && _error == null
+                  ? Center(
+                      child: Text(
+                        _query.text.isEmpty
+                            ? 'Start typing to find music'
+                            : 'No tracks found',
+                        style: TextStyle(color: colors.onSurfaceVariant),
+                      ),
+                    )
+                  : ListView.builder(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      itemCount: _tracks.length,
+                      itemBuilder: (context, index) {
+                        final track = _tracks[index];
+                        final artists =
+                            (track['artists'] as List<Object?>? ?? const [])
+                                .whereType<String>()
+                                .join(', ');
+                        return ListTile(
+                          key: Key('control-track-${track['id']}'),
+                          leading: CircleAvatar(
+                            backgroundColor: colors.primaryContainer,
+                            foregroundColor: colors.onPrimaryContainer,
+                            child: const Icon(Icons.music_note_rounded),
+                          ),
+                          title: Text(track['title'] as String? ?? 'Track'),
+                          subtitle: Text(artists),
+                          trailing: const Icon(Icons.play_circle_outline),
+                          onTap: () =>
+                              Navigator.pop(context, track['id'] as String?),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _RetryCommand {
