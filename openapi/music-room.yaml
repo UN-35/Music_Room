@@ -1015,7 +1015,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CreateVoteEventDto"
+              $ref: "#/components/schemas/UpdateVoteEventDto"
       responses:
         "200":
           description: ""
@@ -2392,6 +2392,24 @@ components:
         - visibility
         - votingPolicy
         - status
+    UpdateVoteEventDto:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        visibility:
+          type: string
+          enum:
+            - public
+            - private
+        votingPolicy:
+          type: string
+          enum:
+            - everyone
+            - invited_only
+            - location_and_time
     InvitationResponseDto:
       type: object
       properties:
@@ -2416,6 +2434,8 @@ components:
           type: string
         voteCount:
           type: number
+        hasVoted:
+          type: boolean
         status:
           type: string
         createdAt:
@@ -2810,6 +2830,15 @@ components:
           type: string
         isAvailable:
           type: boolean
+        canPlay:
+          type: boolean
+        lastSyncError:
+          type: object
+          nullable: true
+        lastSyncedAt:
+          type: object
+          nullable: true
+          format: date-time
         playbackStatus:
           type: string
           enum:
@@ -2836,6 +2865,12 @@ components:
               - resume
               - stop
               - next
+              - previous
+              - shuffle
+              - repeat
+              - volume
+              - seek
+              - queue
         grantId:
           type: string
       required:
@@ -2847,6 +2882,7 @@ components:
         - providerDeviceId
         - deviceType
         - isAvailable
+        - canPlay
         - playbackStatus
         - canonicalTrackId
         - positionMs
@@ -2946,6 +2982,10 @@ components:
         trackId:
           type: string
           format: uuid
+        value:
+          type: number
+          minimum: 0
+          maximum: 2147483647
       required:
         - clientMutationId
         - type

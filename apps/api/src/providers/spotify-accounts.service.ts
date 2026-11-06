@@ -304,10 +304,15 @@ export class SpotifyAccountsService {
           "Spotify could not exchange the authorization code. Start a new connection and try again.",
         );
       }
-      if (response.status === 403)
+      if (response.status === 403 && url.includes("/me/player/"))
         throw new ProviderError(
           "playback_forbidden",
           "Spotify denied playback. Spotify Web API playback requires Premium; also check that this Spotify account is authorized for the developer app.",
+        );
+      if (response.status === 403)
+        throw new ProviderError(
+          "unsupported",
+          "Spotify denied this request. Check the account's access to the developer app and the permissions granted during connection.",
         );
       if (response.status === 404 && url.includes("/me/player"))
         throw new ProviderError(

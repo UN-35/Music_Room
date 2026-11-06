@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_room/src/app.dart';
-import 'package:music_room/src/app/home_dashboard.dart';
-import 'package:music_room/src/app/music_room_bottom_bar.dart';
 import 'package:music_room/src/auth/application/auth_controller.dart';
 import 'package:music_room/src/auth/data/client_metadata.dart';
 import 'package:music_room/src/auth/domain/auth_models.dart';
+import 'package:music_room/src/config/app_flags.dart';
 import 'package:music_room/src/ui/app_colors.dart';
-import 'package:music_room/src/ui/music_room_ui.dart';
 
 import 'support/auth_fakes.dart';
 
@@ -37,6 +36,7 @@ Future<AuthController> readyController({
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   for (final configured in [false, true]) {
     testWidgets('Google buttons follow configuration: $configured', (
       tester,
@@ -152,76 +152,6 @@ void main() {
     expect(submitButton().onPressed, isNotNull);
   });
 
-  testWidgets('empty Home visual baseline', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(412, 915));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: MusicRoomTheme.dark(),
-        home: Scaffold(
-          appBar: AppBar(title: const Text('Home')),
-          body: HomeDashboard(
-            loadMetrics: () async => const HomeMetrics(
-              events: 0,
-              playlists: 0,
-              friends: 0,
-              devices: 0,
-            ),
-            onCreateEvent: () {},
-            onSetPreferences: () {},
-          ),
-          bottomNavigationBar: MusicRoomBottomBar(
-            selectedIndex: 0,
-            onSelected: (_) {},
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await expectLater(
-      find.byType(MaterialApp),
-      matchesGoldenFile('goldens/home.png'),
-    );
-  });
-
-  testWidgets('Home shows KPIs and empty state actions', (tester) async {
-    var created = false;
-    var preferences = false;
-    Future<void> show(HomeMetrics metrics) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: MusicRoomTheme.dark(),
-          home: Scaffold(
-            body: HomeDashboard(
-              key: ValueKey(metrics.events),
-              loadMetrics: () async => metrics,
-              onCreateEvent: () => created = true,
-              onSetPreferences: () => preferences = true,
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-    }
-
-    await show(
-      const HomeMetrics(events: 0, playlists: 0, friends: 0, devices: 0),
-    );
-    expect(find.byKey(const Key('home-create-event')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('home-create-event')));
-    await tester.tap(find.byKey(const Key('home-set-preferences')));
-    expect(created, isTrue);
-    expect(preferences, isTrue);
-
-    await show(
-      const HomeMetrics(events: 2, playlists: 1, friends: 3, devices: 1),
-    );
-    expect(find.text('Available events'), findsOneWidget);
-    expect(find.text('My playlists'), findsOneWidget);
-    expect(find.byKey(const Key('home-create-event')), findsNothing);
-  });
-
   testWidgets('profile drawer opens settings destinations', (tester) async {
     final controller = await readyController();
     await controller.login('listener@example.com', 'safe-password');
@@ -243,27 +173,14 @@ void main() {
     expect(find.byKey(const Key('settings-sessions')), findsOneWidget);
     expect(find.byType(BackButton), findsNothing);
     expect(find.byKey(const Key('settings-music-devices')), findsOneWidget);
-    expect(find.byKey(const Key('settings-backend')), findsOneWidget);
-    expect(find.byKey(const Key('settings-notifications')), findsOneWidget);
+    expect(
+      find.byKey(const Key('settings-backend')),
+      AppFlags.showDevTools ? findsOneWidget : findsNothing,
+    );
+    expect(find.byKey(const Key('settings-notifications')), findsNothing);
     expect(find.byKey(const Key('settings-appearance')), findsOneWidget);
-    expect(
-      tester
-          .widget<SwitchListTile>(
-            find.byKey(const Key('settings-notifications')),
-          )
-          .value,
-      isTrue,
-    );
-    await tester.tap(find.byKey(const Key('settings-notifications')));
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<SwitchListTile>(
-            find.byKey(const Key('settings-notifications')),
-          )
-          .value,
-      isFalse,
-    );
+    expect(find.text('Sessions'), findsOneWidget);
+    expect(find.text('Provider'), findsOneWidget);
     expect(
       Theme.of(tester.element(find.byKey(const Key('settings-appearance'))))
           .brightness,
@@ -367,7 +284,7 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('settings-sessions')), findsNothing);
       await tester.pump();
-      expect(find.text('Sessions & devices'), findsWidgets);
+      expect(find.text('Sessions'), findsWidgets);
       expect(find.byType(BackButton), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('nav-home')));
@@ -450,10 +367,9 @@ void main() {
       await pumpTransition();
       expect(drawerColor('drawer-settings'), AppColors.surfaceHighlight);
 
-      await tester.tap(find.byKey(const Key('drawer-subscription')));
+      expect(find.byKey(const Key('drawer-subscription')), findsNothing);
+      await tester.tapAt(const Offset(400, 100));
       await pumpTransition();
-      expect(find.byType(BackButton), findsNothing);
-      expect(find.text('Subscription'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('nav-home')));
       await pumpTransition();
@@ -559,7 +475,7 @@ void main() {
 
       expect(find.byKey(const Key('home-dashboard')), findsOneWidget);
       expect(find.text('Home'), findsWidgets);
-      expect(find.byType(Scrollable), findsNothing);
+      expect(find.byKey(const Key('control-screen')), findsOneWidget);
       expect(find.byKey(const Key('nav-playlists')), findsOneWidget);
       expect(find.byKey(const Key('nav-devices')), findsOneWidget);
       expect(find.text('Home'), findsWidgets);
@@ -573,7 +489,7 @@ void main() {
       expect(find.text('listener@example.com'), findsOneWidget);
       expect(find.byKey(const Key('drawer-profile')), findsOneWidget);
       expect(find.byKey(const Key('drawer-friends')), findsOneWidget);
-      expect(find.byKey(const Key('drawer-subscription')), findsOneWidget);
+      expect(find.byKey(const Key('drawer-subscription')), findsNothing);
       expect(find.byKey(const Key('drawer-settings')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('drawer-logout-button')));

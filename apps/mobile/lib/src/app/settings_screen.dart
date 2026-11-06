@@ -43,17 +43,6 @@ class MusicRoomSettingsScreen extends StatelessWidget {
             child: Column(
               children: [
                 SwitchListTile(
-                  key: const Key('settings-notifications'),
-                  secondary: const Icon(Icons.notifications_outlined),
-                  title: const Text('Notifications'),
-                  value: settings.notificationsEnabled,
-                  onChanged: (value) => _savePreference(
-                    context,
-                    settings.setNotificationsEnabled(value),
-                  ),
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
                   key: const Key('settings-appearance'),
                   secondary: const Icon(Icons.brightness_6_outlined),
                   title: const Text('Appearance'),
@@ -91,7 +80,7 @@ class MusicRoomSettingsScreen extends StatelessWidget {
                 ListTile(
                   key: const Key('settings-sessions'),
                   leading: const Icon(Icons.security_outlined),
-                  title: const Text('Sessions & devices'),
+                  title: const Text('Sessions'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                     InstantMaterialPageRoute<void>(
@@ -110,7 +99,7 @@ class MusicRoomSettingsScreen extends StatelessWidget {
                 ListTile(
                   key: const Key('settings-music-devices'),
                   leading: const Icon(Icons.headphones_outlined),
-                  title: const Text('Music and devices'),
+                  title: const Text('Provider'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                     InstantMaterialPageRoute<void>(
@@ -299,7 +288,7 @@ class _FaqContent extends StatelessWidget {
             Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: Text(
-                'Open Sessions & devices in Settings to review and revoke sessions.',
+                'Open Sessions in Settings to review and revoke sessions.',
               ),
             ),
           ],

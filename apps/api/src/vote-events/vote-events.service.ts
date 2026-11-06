@@ -80,8 +80,14 @@ export class VoteEventsService {
         code: "EVENT_NOT_ACTIVE",
         message: "Ended events cannot be edited.",
       });
-    if (input.votingPolicy === "location_and_time" &&
-      (event.centerLatitude === null || event.centerLongitude === null || event.radiusMeters === null || event.startsAt === null || event.endsAt === null))
+    if (
+      input.votingPolicy === "location_and_time" &&
+      (event.centerLatitude === null ||
+        event.centerLongitude === null ||
+        event.radiusMeters === null ||
+        event.startsAt === null ||
+        event.endsAt === null)
+    )
       throw new BadRequestException({
         code: "LOCATION_POLICY_REQUIRED",
         message:
@@ -468,8 +474,15 @@ export class VoteEventsService {
     const latestAdvance = await this.dataSource
       .getRepository(VoteAdvanceEntity)
       .findOne({ where: { eventId }, order: { createdAt: "DESC" } });
+    const userVotes = await this.votes.findBy({ eventId, userId });
+    const votedIds = new Set(userVotes.map((vote) => vote.suggestionId));
     return {
-      suggestions: await this.ranked(this.dataSource.manager, eventId),
+      suggestions: (await this.ranked(this.dataSource.manager, eventId)).map(
+        (suggestion) => ({
+          ...suggestion,
+          hasVoted: votedIds.has(suggestion.id as string),
+        }),
+      ),
       playbackStatus: latestAdvance?.playbackStatus,
       playbackError: latestAdvance?.playbackError,
       advanceId: latestAdvance?.id,

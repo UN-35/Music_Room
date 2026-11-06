@@ -221,6 +221,10 @@ describe("Track Vote PostgreSQL integration", () => {
       .send({ canonicalTrackId: trackId })
       .expect(201);
     const suggestionId = (JSON.parse(suggestion.text) as { id: string }).id;
+    const beforeVote = await voteEvents.queue(host.id, eventId);
+    expect(beforeVote.suggestions).toEqual([
+      expect.objectContaining({ id: suggestionId, hasVoted: false }),
+    ]);
     await withHeaders(
       request(server).post(
         `/v1/vote-events/${eventId}/suggestions/${suggestionId}/votes`,
@@ -237,6 +241,13 @@ describe("Track Vote PostgreSQL integration", () => {
       .set("authorization", `Bearer ${host.accessToken}`)
       .send({})
       .expect(200);
+    expect((await voteEvents.queue(host.id, eventId)).suggestions).toEqual([
+      expect.objectContaining({ id: suggestionId, hasVoted: true }),
+    ]);
+    const guest = await user();
+    expect((await voteEvents.queue(guest.id, eventId)).suggestions).toEqual([
+      expect.objectContaining({ id: suggestionId, hasVoted: false }),
+    ]);
     expect(await db.getRepository(VoteEntity).countBy({ suggestionId })).toBe(
       1,
     );

@@ -7,17 +7,16 @@ import '../auth/presentation/auth_screens.dart';
 import '../auth/presentation/sessions_screen.dart';
 import '../control/control_realtime.dart';
 import '../control/control_screen.dart';
+import '../control/selected_device_controller.dart';
 import '../playlists/playlist_realtime.dart';
 import '../playlists/playlist_screen.dart';
 import '../providers/provider_screen.dart';
 import '../social/social_screen.dart';
 import '../telemetry/telemetry_providers.dart';
 import '../ui/music_room_ui.dart';
-import '../ui/app_colors.dart';
 import '../vote_events/vote_events_realtime.dart';
 import '../vote_events/vote_events_screen.dart';
 import 'account_tab.dart';
-import 'authenticated_chrome.dart';
 import 'authenticated_scaffold.dart';
 import 'authenticated_services.dart';
 import 'home_dashboard.dart';
@@ -42,9 +41,9 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   static const _sectionRoutes = {
     MusicRoomSection.profile: 'profile',
     MusicRoomSection.friends: 'friends',
-    MusicRoomSection.subscription: 'subscription',
     MusicRoomSection.settings: 'settings',
   };
+  late final SelectedDeviceController _selectedDevice;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _innerNavigatorKey = GlobalKey<NavigatorState>();
   final _friendsKey = GlobalKey<CommunityScreenState>();
@@ -63,6 +62,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   late final VoteEventsRealtime _voteRealtime;
   late final PlaylistRealtime _playlistRealtime;
   late final ControlRealtime _controlRealtime;
+  late final ControlRealtime _homeControlRealtime;
   late final _ShellRouteObserver _routeObserver;
   int _index = 0;
   String _routeName = _tabsRoute;
@@ -78,14 +78,20 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
       ref.read(authControllerProvider),
       metadata: widget.metadata,
     );
+    _selectedDevice = SelectedDeviceController(
+      baseUrl: services.baseUrl,
+      userId: services.auth.user!.id,
+    );
     _voteRealtime = services.voteRealtime();
     _playlistRealtime = services.playlistRealtime();
     _controlRealtime = services.controlRealtime();
+    _homeControlRealtime = services.controlRealtime();
     _routeObserver = _ShellRouteObserver(_handleRouteChanged);
   }
 
   @override
   void dispose() {
+    _selectedDevice.dispose();
     services.dispose();
     super.dispose();
   }
@@ -100,7 +106,6 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
 
   void _selectTab(int value) {
     if (value != 0) _homeKey.currentState?.dismissProfileReminder();
-    if (value == 0) _homeKey.currentState?.reload();
     if (value != _index) {
       ref.read(telemetryReporterProvider)?.screenView(_tabNames[value]);
     }
@@ -150,13 +155,6 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
     services.auth.logout();
   }
 
-  void _openPreferences() {
-    openSection(MusicRoomSection.profile);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _profileKey.currentState?.openPreferences();
-    });
-  }
-
   void _openProfile() => openSection(MusicRoomSection.profile);
 
   Future<List<String>> _missingProfileFields() async {
@@ -175,25 +173,9 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
     return missing;
   }
 
-  Future<HomeMetrics> _loadHomeMetrics() async {
-    final results = await Future.wait<Object>([
-      services.voteEvents.events(),
-      services.playlists.mine(),
-      services.social.friends(),
-      services.providers.devices(),
-    ]);
-    return HomeMetrics(
-      events: (results[0] as List<Object?>).length,
-      playlists: (results[1] as List<Map<String, Object?>>).length,
-      friends: (results[2] as List<Object?>).length,
-      devices: (results[3] as List<Object?>).length,
-    );
-  }
-
   MusicRoomSection? get _selectedSection => switch (_routeName) {
     'profile' => MusicRoomSection.profile,
     'friends' => MusicRoomSection.friends,
-    'subscription' => MusicRoomSection.subscription,
     'settings' ||
     'sessions' ||
     'music_devices' ||
@@ -212,10 +194,9 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
       : switch (_routeName) {
           'profile' => 'Profile',
           'friends' => 'Friends',
-          'subscription' => 'Subscription',
           'settings' => 'Settings',
-          'sessions' => 'Sessions & devices',
-          'music_devices' => 'Music and devices',
+          'sessions' => 'Sessions',
+          'music_devices' => 'Provider',
           'backend_settings' => 'Backend settings',
           'change_password' => 'Change password',
           'faq' => 'FAQ',
@@ -242,14 +223,6 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
           key: _friendsKey,
           api: services.social,
           title: 'Friends',
-          auth: services.auth,
-          navigator: this,
-          embedded: true,
-        ),
-      ),
-      'subscription' => InstantMaterialPageRoute<void>(
-        settings: settings,
-        builder: (_) => MusicRoomSubscriptionScreen(
           auth: services.auth,
           navigator: this,
           embedded: true,
@@ -305,9 +278,16 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
               child: switch (index) {
                 0 => HomeDashboard(
                   key: _homeKey,
-                  loadMetrics: _loadHomeMetrics,
-                  onCreateEvent: () => _selectTab(1),
-                  onSetPreferences: _openPreferences,
+                  playbackControls: ControlScreen(
+                    api: services.control,
+                    selectedDevice: _selectedDevice,
+                    restoreSelection: _selectedDevice.ready,
+                    currentUserId: services.auth.user!.id,
+                    loadFriends: () async => [],
+                    realtime: _homeControlRealtime,
+                    showAppBar: false,
+                    playbackOnly: true,
+                  ),
                   loadMissingProfileFields: _missingProfileFields,
                   onCompleteProfile: _openProfile,
                   isActive: () => _index == 0 && _routeName == _tabsRoute,
@@ -318,6 +298,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                   currentUserId: services.auth.user!.id,
                   realtime: _voteRealtime,
                   providerApi: services.providers,
+                  playlistApi: services.playlists,
                   socialApi: services.social,
                   onCreateViewChanged: (creating) {
                     setState(() => _eventCreateView = creating);
@@ -343,6 +324,8 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                 ),
                 _ => ControlScreen(
                   api: services.control,
+                  selectedDevice: _selectedDevice,
+                  restoreSelection: _selectedDevice.ready,
                   currentUserId: services.auth.user!.id,
                   loadFriends: () async => (await services.social.friends())
                       .whereType<Map<String, Object?>>()

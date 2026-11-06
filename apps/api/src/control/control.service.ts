@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, EntityManager, IsNull, Repository } from "typeorm";
@@ -17,6 +18,7 @@ import {
   ProviderConnectionEntity,
 } from "../providers/entities/provider.entity";
 import { ProviderTrackMappingEntity } from "../providers/entities/catalog.entity";
+import { ProvidersService } from "../providers/providers.service";
 import { ProviderRegistry } from "../providers/provider.registry";
 import { ProviderError, type MusicProvider } from "../providers/provider.types";
 import { BlockEntity } from "../social/entities/block.entity";
@@ -48,6 +50,7 @@ export class ControlService {
     private readonly dataSource: DataSource,
     private readonly audit: AuditService,
     private readonly registry: ProviderRegistry,
+    private readonly providers: ProvidersService,
     private readonly clock: ControlClock,
     private readonly worker: ControlCommandWorker,
     @InjectRepository(DeviceControlGrantEntity)
@@ -132,6 +135,50 @@ export class ControlService {
         );
     }
     return result;
+  }
+
+  async currentPlayback(userId: string, deviceId: string): Promise<Response> {
+    const device = (await this.listControllableDevices(userId)).find(
+      (row) => row.id === deviceId,
+    );
+    if (!device) throw this.deviceNotFound();
+    const connection = await this.dataSource
+      .getRepository(ProviderConnectionEntity)
+      .findOneBy({
+        id: device.providerConnectionId as string,
+        status: "connected",
+      });
+    if (!connection) throw this.deviceNotFound();
+    try {
+      const provider = this.registry.get(connection.provider);
+      const context = this.registry.context(connection);
+      const state = await provider.getPlaybackState(
+        context,
+        device.providerDeviceId as string,
+      );
+      let track: Response | null = null;
+      if (state.providerTrackId) {
+        const metadata =
+          state.track ??
+          (await provider.resolveTrack(state.providerTrackId, context));
+        track = await this.providers.resolveCanonical(provider.type, metadata);
+      }
+      return {
+        ...device,
+        playbackStatus: state.status,
+        canonicalTrackId: track?.id ?? null,
+        positionMs: state.positionMs,
+        isAvailable: state.status !== "stopped" || device.isAvailable,
+        track,
+      };
+    } catch (error) {
+      if (!(error instanceof ProviderError)) throw error;
+      throw new ServiceUnavailableException({
+        code: "CONTROL_PLAYBACK_UNAVAILABLE",
+        message:
+          "Could not read current playback from the music provider. Try again.",
+      });
+    }
   }
 
   async createGrant(
@@ -417,6 +464,7 @@ export class ControlService {
           connection,
           input.type,
           input.trackId,
+          input.value,
         );
         await manager
           .getRepository(ControlDeviceQueueEntity)
@@ -530,6 +578,7 @@ export class ControlService {
     connection: ProviderConnectionEntity,
     type: ControlCommandType,
     trackId?: string,
+    value?: number,
   ): Promise<void> {
     let provider: MusicProvider;
     try {
@@ -541,8 +590,17 @@ export class ControlService {
         message: error.message,
       });
     }
-    const supported =
-      type === "play"
+    const advancedSpotifyCommand = [
+      "previous",
+      "shuffle",
+      "repeat",
+      "volume",
+      "seek",
+      "queue",
+    ].includes(type);
+    const supported = advancedSpotifyCommand
+      ? provider.type === "spotify"
+      : type === "play"
         ? provider.capabilities.playback
         : type === "pause"
           ? provider.capabilities.pause
@@ -556,7 +614,7 @@ export class ControlService {
         code: "CONTROL_COMMAND_UNSUPPORTED",
         message: "This provider does not support the requested command.",
       });
-    if (type === "play") {
+    if (type === "play" || type === "queue") {
       if (!trackId)
         throw new BadRequestException({
           code: "CONTROL_TRACK_REQUIRED",
@@ -575,9 +633,32 @@ export class ControlService {
     } else if (trackId) {
       throw new BadRequestException({
         code: "CONTROL_TRACK_NOT_ALLOWED",
-        message: "trackId is only valid for play commands.",
+        message: "trackId is only valid for play or queue commands.",
       });
     }
+    if (
+      ["shuffle", "repeat", "volume", "seek"].includes(type) &&
+      value === undefined
+    )
+      throw new BadRequestException({
+        code: "CONTROL_VALUE_REQUIRED",
+        message: "A value is required for this playback command.",
+      });
+    if (type === "shuffle" && value !== 0 && value !== 1)
+      throw new BadRequestException({
+        code: "CONTROL_VALUE_INVALID",
+        message: "Shuffle value must be 0 or 1.",
+      });
+    if (type === "repeat" && ![0, 1, 2].includes(value ?? -1))
+      throw new BadRequestException({
+        code: "CONTROL_VALUE_INVALID",
+        message: "Repeat value must be 0, 1, or 2.",
+      });
+    if (type === "volume" && (value! < 0 || value! > 100))
+      throw new BadRequestException({
+        code: "CONTROL_VALUE_INVALID",
+        message: "Volume must be between 0 and 100.",
+      });
   }
 
   private async grantCurrentlyAuthorized(
@@ -687,7 +768,10 @@ export class ControlService {
   private commandPayload(
     input: SubmitControlCommandDto,
   ): Record<string, unknown> {
-    return input.trackId ? { trackId: input.trackId } : {};
+    return {
+      ...(input.trackId ? { trackId: input.trackId } : {}),
+      ...(input.value !== undefined ? { value: input.value } : {}),
+    };
   }
 
   private grantResponse(
@@ -749,6 +833,9 @@ export class ControlService {
       providerDeviceId: device.providerDeviceId,
       deviceType: device.deviceType,
       isAvailable: device.isAvailable,
+      canPlay: device.canPlay,
+      lastSyncError: device.lastSyncError,
+      lastSyncedAt: device.lastSyncedAt?.toISOString() ?? null,
       playbackStatus: device.playbackStatus,
       canonicalTrackId: device.canonicalTrackId,
       positionMs: device.positionMs,

@@ -31,6 +31,7 @@ import {
 } from "../common/request/client-metadata";
 import {
   ControllableDeviceResponseDto,
+  CurrentPlaybackResponseDto,
   ControlCommandResponseDto,
   ControlGrantResponseDto,
   ControlHistoryQueryDto,
@@ -53,6 +54,18 @@ export class ControlController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<Record<string, unknown>[]> {
     return this.control.listControllableDevices(principal.userId);
+  }
+
+  @Get("devices/:id/playback")
+  @ApiOperation({
+    summary: "Read live playback for an owned or delegated device",
+  })
+  @ApiOkResponse({ type: CurrentPlaybackResponseDto })
+  playback(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id", ParseUUIDPipe) id: string,
+  ): Promise<Record<string, unknown>> {
+    return this.control.currentPlayback(principal.userId, id);
   }
 
   @Post("grants")

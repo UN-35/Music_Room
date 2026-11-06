@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -297,6 +298,7 @@ Widget _app(Widget child) {
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   test('location problems have distinct, nonfatal guidance', () {
     expect(
       locationAccessMessage(LocationAccessProblem.servicesDisabled),
@@ -517,14 +519,14 @@ void main() {
       expect(find.textContaining('setup is not complete'), findsOneWidget);
       final button = find.ancestor(
         of: find.text('Connect Spotify'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(OutlinedButton),
       );
-      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
       expect(find.textContaining('DemoProvider'), findsNothing);
     },
   );
 
-  testWidgets('music explains disconnected provider and empty devices', (
+  testWidgets('provider settings only show the provider connection', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(412, 915));
@@ -533,8 +535,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Not connected'), findsOneWidget);
-    expect(find.text('No playback devices'), findsOneWidget);
-    expect(find.textContaining('Connect DemoProvider'), findsOneWidget);
+    expect(find.text('Playback devices'), findsNothing);
+    expect(find.text('This app'), findsNothing);
+    expect(find.text('Connect provider'), findsOneWidget);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('goldens/music_devices.png'),

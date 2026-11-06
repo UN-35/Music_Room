@@ -4,6 +4,12 @@ export const CONTROL_PERMISSIONS = [
   "resume",
   "stop",
   "next",
+  "previous",
+  "shuffle",
+  "repeat",
+  "volume",
+  "seek",
+  "queue",
 ] as const;
 
 export type ControlPermission = (typeof CONTROL_PERMISSIONS)[number];

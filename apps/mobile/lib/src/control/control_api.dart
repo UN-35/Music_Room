@@ -6,10 +6,23 @@ import '../auth/data/authenticated_http_client.dart';
 import '../auth/data/client_metadata.dart';
 import '../auth/domain/auth_models.dart';
 
-const controlPermissions = <String>['play', 'pause', 'resume', 'stop', 'next'];
+const controlPermissions = <String>[
+  'play',
+  'pause',
+  'resume',
+  'next',
+  'previous',
+  'shuffle',
+  'repeat',
+  'volume',
+  'seek',
+  'queue',
+];
 
 abstract interface class ControlClient {
   Future<List<Map<String, Object?>>> devices();
+  Future<Map<String, Object?>> track(String id);
+  Future<Map<String, Object?>> playback(String deviceId);
   Future<List<Map<String, Object?>>> issuedGrants();
   Future<List<Map<String, Object?>>> sharedGrants();
   Future<List<Map<String, Object?>>> history({String? deviceId});
@@ -32,6 +45,7 @@ abstract interface class ControlClient {
     required String clientMutationId,
     String? grantId,
     String? trackId,
+    int? value,
   });
 }
 
@@ -58,6 +72,17 @@ class ControlApi implements ControlClient {
 
   @override
   Future<List<Map<String, Object?>>> devices() => _list('/v1/control/devices');
+
+  @override
+  Future<Map<String, Object?>> track(String id) =>
+      _json('GET', '/v1/catalog/tracks/${Uri.encodeComponent(id)}', {});
+
+  @override
+  Future<Map<String, Object?>> playback(String deviceId) => _json(
+    'GET',
+    '/v1/control/devices/${Uri.encodeComponent(deviceId)}/playback',
+    {},
+  );
 
   @override
   Future<List<Map<String, Object?>>> issuedGrants() =>
@@ -115,11 +140,13 @@ class ControlApi implements ControlClient {
     required String clientMutationId,
     String? grantId,
     String? trackId,
+    int? value,
   }) => _json('POST', '/v1/control/devices/$deviceId/commands', {
     'clientMutationId': clientMutationId,
     'type': type,
     'grantId': grantId,
     'trackId': trackId,
+    'value': value,
   });
 
   Future<List<Map<String, Object?>>> _list(String path) async {
