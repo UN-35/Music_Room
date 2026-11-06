@@ -204,9 +204,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Create public event'));
+    await tester.tap(find.byKey(const Key('create-event-open')));
     await tester.pumpAndSettle();
-    expect(find.text('Event: public / everyone'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Event name'),
+      'Public music room',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('create-event-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Your listening events'), findsOneWidget);
+    expect(find.text('New event'), findsNothing);
   });
 
   testWidgets('B: Playlist opens the same stable ordered item state', (

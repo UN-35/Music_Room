@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../auth/domain/auth_models.dart';
 import '../social/social_api.dart';
+import '../ui/app_colors.dart';
 import '../ui/music_room_ui.dart';
 import 'playlist_api.dart';
 import 'playlist_realtime.dart';
@@ -13,6 +16,8 @@ class PlaylistScreen extends StatefulWidget {
     this.socialApi,
     this.realtime,
     this.showAppBar = true,
+    this.onCreateViewChanged,
+    this.onDetailViewChanged,
     super.key,
   });
 
@@ -21,22 +26,32 @@ class PlaylistScreen extends StatefulWidget {
   final SocialClient? socialApi;
   final PlaylistRealtime? realtime;
   final bool showAppBar;
+  final ValueChanged<bool>? onCreateViewChanged;
+  final ValueChanged<bool>? onDetailViewChanged;
 
   @override
-  State<PlaylistScreen> createState() => _PlaylistScreenState();
+  State<PlaylistScreen> createState() => PlaylistScreenState();
 }
 
-class _PlaylistScreenState extends State<PlaylistScreen> {
+class PlaylistScreenState extends State<PlaylistScreen> {
   List<Map<String, Object?>> _mine = <Map<String, Object?>>[];
   List<Map<String, Object?>> _discover = <Map<String, Object?>>[];
   List<Map<String, Object?>> _invitations = <Map<String, Object?>>[];
-  List<Object?> _tracks = <Object?>[];
+
   Map<String, Object?>? _selected;
   String? _openingId;
   String? _error;
   String? _conflict;
   bool _loading = true;
-  final _search = TextEditingController();
+  bool _creating = false;
+  bool _saving = false;
+  final _pendingTrackIds = <String>{};
+  String? _createError;
+  final _title = TextEditingController();
+  final _description = TextEditingController();
+  String _visibility = 'public';
+  String _editPolicy = 'everyone';
+
   RealtimeViewState? _realtimeState;
   Future<Map<String, Object?>> Function(int revision)? _retryMutation;
 
@@ -52,7 +67,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   @override
   void dispose() {
     widget.realtime?.dispose();
-    _search.dispose();
+
+    _title.dispose();
+    _description.dispose();
     super.dispose();
   }
 
@@ -92,7 +109,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
         _conflict = null;
         _error = null;
       });
+      widget.onDetailViewChanged?.call(true);
       await _loadInvitations();
+      if (!mounted || _openingId != id) return;
       widget.realtime?.connect(id, (payload) async {
         if (payload?['playlistId'] != null && payload?['playlistId'] != id) {
           return;
@@ -117,6 +136,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       final fresh = await widget.api.get(id);
       if (mounted && _selected?['id'] == id) {
         setState(() => _selected = fresh);
+        widget.onDetailViewChanged?.call(true);
       }
     } on ApiFailure catch (error) {
       if (mounted && _selected?['id'] == id) {
@@ -125,6 +145,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
           _selected = null;
           _error = error.message;
         });
+        widget.onDetailViewChanged?.call(false);
       }
       if (error.code == 'PLAYLIST_NOT_FOUND') {
         if (mounted) {
@@ -148,91 +169,171 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     } catch (_) {}
   }
 
-  Future<void> _create() async {
-    final title = TextEditingController();
-    final description = TextEditingController();
-    var visibility = 'public';
-    var policy = 'everyone';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) {
-          return AlertDialog(
-            title: const Text('Create playlist'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: title,
-                    decoration: const InputDecoration(labelText: 'Title'),
-                  ),
-                  TextField(
-                    controller: description,
-                    decoration: const InputDecoration(labelText: 'Description'),
-                  ),
-                  DropdownButtonFormField<String>(
-                    initialValue: visibility,
-                    items: const [
-                      DropdownMenuItem(value: 'public', child: Text('Public')),
-                      DropdownMenuItem(
-                        value: 'private',
-                        child: Text('Private'),
-                      ),
-                    ],
-                    onChanged: (value) =>
-                        setDialog(() => visibility = value ?? visibility),
-                  ),
-                  DropdownButtonFormField<String>(
-                    initialValue: policy,
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'everyone',
-                        child: Text('Everyone can edit'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'invited_only',
-                        child: Text('Invitees can edit'),
-                      ),
-                    ],
-                    onChanged: (value) =>
-                        setDialog(() => policy = value ?? policy),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Create'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    final newTitle = title.text.trim();
-    final newDescription = description.text.trim();
-    title.dispose();
-    description.dispose();
-    if (ok != true || newTitle.isEmpty) return;
+  void _create() {
+    setState(() {
+      _creating = true;
+      _createError = null;
+    });
+    widget.onCreateViewChanged?.call(true);
+  }
+
+  void closeCreateView() {
+    if (!_creating) return;
+    setState(() => _creating = false);
+    widget.onCreateViewChanged?.call(false);
+  }
+
+  Future<void> _submitPlaylist() async {
+    if (_saving || _title.text.trim().isEmpty) return;
+    setState(() {
+      _saving = true;
+      _createError = null;
+    });
     try {
       final created = await widget.api.create(
-        newTitle,
-        description: newDescription,
-        visibility: visibility,
-        editPolicy: policy,
+        _title.text.trim(),
+        description: _description.text.trim(),
+        visibility: _visibility,
+        editPolicy: _editPolicy,
       );
+      if (!mounted) return;
+      _title.clear();
+      _description.clear();
+      _visibility = 'public';
+      _editPolicy = 'everyone';
+      closeCreateView();
       await _loadLists();
       await _open(created);
     } catch (error) {
-      if (mounted) setState(() => _error = _message(error));
+      if (mounted) setState(() => _createError = _message(error));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
+
+  Widget _creationPage() => Scaffold(
+    appBar: widget.showAppBar
+        ? AppBar(
+            title: const Text('New playlist'),
+            leading: BackButton(onPressed: closeCreateView),
+          )
+        : null,
+    body: Column(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_createError != null)
+                        AppErrorState(message: _createError!),
+                      TextField(
+                        key: const Key('playlist-name'),
+                        controller: _title,
+                        enabled: !_saving,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'Playlist name',
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      TextField(
+                        controller: _description,
+                        enabled: !_saving,
+                        minLines: 3,
+                        maxLines: 5,
+                        decoration: const InputDecoration(
+                          labelText: 'Description',
+                          alignLabelWithHint: true,
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      _creationLabel('VISIBILITY'),
+                      _creationOptions(
+                        options: const {
+                          'public': 'Public',
+                          'private': 'Private',
+                        },
+                        selected: _visibility,
+                        onSelected: (value) =>
+                            setState(() => _visibility = value),
+                      ),
+                      const SizedBox(height: 22),
+                      _creationLabel('WHO CAN EDIT'),
+                      _creationOptions(
+                        options: const {
+                          'everyone': 'Everyone',
+                          'invited_only': 'Invited',
+                        },
+                        selected: _editPolicy,
+                        onSelected: (value) =>
+                            setState(() => _editPolicy = value),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              border: Border(top: BorderSide(color: AppColors.divider)),
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    key: const Key('create-playlist-submit'),
+                    onPressed: _saving || _title.text.trim().isEmpty
+                        ? null
+                        : _submitPlaylist,
+                    child: Text(_saving ? 'Creating…' : 'Create playlist'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _creationLabel(String label) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      label,
+      style: TextStyle(
+        color: AppColors.textMuted,
+        fontSize: 12,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 1.2,
+      ),
+    ),
+  );
+
+  Widget _creationOptions({
+    required Map<String, String> options,
+    required String selected,
+    required ValueChanged<String> onSelected,
+  }) => _PlaylistChoices(
+    options: options,
+    selected: selected,
+    onSelected: onSelected,
+    enabled: !_saving,
+  );
 
   Future<void> _mutate(
     Future<Map<String, Object?>> Function(int revision) action,
@@ -270,97 +371,85 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     }
   }
 
-  Future<void> _searchTracks() async {
-    if (_search.text.trim().isEmpty) return;
+  String get selectedPlaylistTitle =>
+      _selected?['title'] as String? ?? 'Playlist';
+
+  void closeDetailView() {
+    if (_selected == null) return;
+    widget.realtime?.dispose();
+    setState(() {
+      _openingId = null;
+      _selected = null;
+      _invitations = [];
+      _conflict = null;
+      _error = null;
+      _realtimeState = null;
+    });
+    widget.onDetailViewChanged?.call(false);
+  }
+
+  Future<void> _addTrack() async {
+    final selected = _selected;
+    if (selected == null || selected['canEdit'] != true) return;
+    final track = await _showPlaylistSheet<Map<String, Object?>>(
+      context: context,
+      builder: (_) => _PlaylistSearchSheet(
+        title: 'Add a track',
+        placeholder: 'Search songs, artists, or albums',
+        search: widget.api.searchTracks,
+        listeners: false,
+        excludedIds: _trackIds(selected).union(_pendingTrackIds),
+      ),
+    );
+    if (!mounted || track == null || _selected?['id'] != selected['id']) return;
+    final id = track['id'] as String;
+    if (_trackIds(_selected!).contains(id) || _pendingTrackIds.contains(id)) {
+      return;
+    }
+    setState(() => _pendingTrackIds.add(id));
     try {
-      final results = await widget.api.searchTracks(_search.text.trim());
-      if (mounted) setState(() => _tracks = results);
-    } catch (error) {
-      if (mounted) setState(() => _error = _message(error));
+      await _mutate((revision) {
+        if (_trackIds(_selected ?? selected).contains(id)) {
+          throw const ApiFailure(
+            message: 'This track is already in the playlist.',
+          );
+        }
+        return widget.api.addItem(
+          selected['id'] as String,
+          id,
+          baseRevision: revision,
+        );
+      });
+    } finally {
+      if (mounted) setState(() => _pendingTrackIds.remove(id));
     }
   }
+
+  Set<String> _trackIds(Map<String, Object?> playlist) =>
+      (playlist['items'] as List? ?? [])
+          .whereType<Map<String, Object?>>()
+          .map((item) => item['canonicalTrackId'])
+          .whereType<String>()
+          .toSet();
 
   Future<void> _edit() async {
     final selected = _selected;
     if (selected == null || selected['ownerUserId'] != widget.currentUserId) {
       return;
     }
-    final title = TextEditingController(text: selected['title'] as String?);
-    final description = TextEditingController(
-      text: selected['description'] as String? ?? '',
-    );
-    var visibility = selected['visibility'] as String? ?? 'public';
-    var policy = selected['editPolicy'] as String? ?? 'everyone';
-    final save = await showDialog<bool>(
+    final edits = await _showPlaylistSheet<_PlaylistEdits>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: const Text('Edit playlist'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: title,
-                  decoration: const InputDecoration(labelText: 'Title'),
-                ),
-                TextField(
-                  controller: description,
-                  decoration: const InputDecoration(labelText: 'Description'),
-                ),
-                DropdownButtonFormField<String>(
-                  initialValue: visibility,
-                  items: const [
-                    DropdownMenuItem(value: 'public', child: Text('Public')),
-                    DropdownMenuItem(value: 'private', child: Text('Private')),
-                  ],
-                  onChanged: (value) =>
-                      setDialog(() => visibility = value ?? visibility),
-                ),
-                DropdownButtonFormField<String>(
-                  initialValue: policy,
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'everyone',
-                      child: Text('Everyone can edit'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'invited_only',
-                      child: Text('Invitees can edit'),
-                    ),
-                  ],
-                  onChanged: (value) =>
-                      setDialog(() => policy = value ?? policy),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _PlaylistEditSheet(playlist: selected),
     );
-    final newTitle = title.text.trim();
-    final newDescription = description.text.trim();
-    title.dispose();
-    description.dispose();
-    if (save != true || newTitle.isEmpty) return;
+    if (!mounted || edits == null || _selected?['id'] != selected['id']) return;
     await _mutate(
       (revision) => widget.api.update(
         selected['id'] as String,
         baseRevision: revision,
-        title: newTitle,
-        description: newDescription,
-        visibility: visibility,
-        editPolicy: policy,
+        title: edits.title,
+        description: edits.description,
+        visibility: edits.visibility,
+        editPolicy: edits.editPolicy,
       ),
     );
   }
@@ -395,9 +484,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
         setState(() {
           _selected = null;
           _invitations = <Map<String, Object?>>[];
-          _tracks = <Object?>[];
         });
       }
+      widget.onDetailViewChanged?.call(false);
       await _loadLists();
     } on ApiFailure catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -408,75 +497,26 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     final api = widget.socialApi;
     final selected = _selected;
     if (api == null || selected == null) return;
-    final query = TextEditingController();
-    List<Object?> results = <Object?>[];
-    String? searchError;
-    final userId = await showDialog<String>(
+    final user = await _showPlaylistSheet<Map<String, Object?>>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: const Text('Invite a collaborator'),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: query,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Name or bio'),
-                ),
-                if (searchError != null) Text(searchError!),
-                ...results.whereType<Map<String, Object?>>().map((user) {
-                  final profile =
-                      user['public'] as Map<String, Object?>? ??
-                      <String, Object?>{};
-                  return ListTile(
-                    title: Text(
-                      profile['displayName'] as String? ?? 'Music listener',
-                    ),
-                    subtitle: Text(profile['bio'] as String? ?? ''),
-                    trailing: IconButton(
-                      tooltip: 'Invite',
-                      icon: const Icon(Icons.person_add_outlined),
-                      onPressed: () =>
-                          Navigator.pop(dialogContext, user['id'] as String),
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Close'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (query.text.trim().length < 2) return;
-                try {
-                  final found = await api.searchUsers(query.text.trim());
-                  setDialog(() {
-                    results = found;
-                    searchError = null;
-                  });
-                } on Object catch (error) {
-                  setDialog(() => searchError = _message(error));
-                }
-              },
-              child: const Text('Search'),
-            ),
-          ],
-        ),
+      builder: (_) => _PlaylistSearchSheet(
+        title: 'Invite a listener',
+        placeholder: 'Search by name or bio',
+        search: api.searchUsers,
+        listeners: true,
+        excludedIds: {
+          widget.currentUserId,
+          ..._invitations
+              .map((row) => row['invitedUserId'])
+              .whereType<String>(),
+        },
       ),
     );
-    query.dispose();
-    if (userId == null) return;
+    if (!mounted || user == null || _selected?['id'] != selected['id']) return;
     await _mutate(
       (revision) => widget.api.invite(
         selected['id'] as String,
-        userId,
+        user['id'] as String,
         baseRevision: revision,
       ),
     );
@@ -484,67 +524,42 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final items = (_selected?['items'] as List<dynamic>? ?? const <dynamic>[])
+    if (_creating) return _creationPage();
+    final selected = _selected;
+    final items = (selected?['items'] as List? ?? [])
         .whereType<Map<String, dynamic>>()
         .toList();
     return Scaffold(
       appBar: widget.showAppBar
           ? AppBar(
-              title: const Text('Playlists'),
-              actions: [
-                IconButton(
-                  onPressed: _create,
-                  icon: const Icon(Icons.add),
-                  tooltip: 'Create playlist',
-                ),
-              ],
+              title: Text(
+                selected == null ? 'Playlists' : selectedPlaylistTitle,
+              ),
+              leading: selected == null
+                  ? null
+                  : BackButton(onPressed: closeDetailView),
             )
           : null,
-      floatingActionButton: widget.showAppBar
-          ? null
-          : FloatingActionButton(
+      floatingActionButton: selected == null
+          ? FloatingActionButton(
+              key: const Key('create-playlist-open'),
+              backgroundColor: AppColors.accent,
+              foregroundColor: AppColors.onAccent,
               onPressed: _create,
               tooltip: 'Create playlist',
               child: const Icon(Icons.add),
-            ),
-      body: _loading
-          ? const Center(child: AppLoadingState(label: 'Loading playlists…'))
-          : _error != null && _selected == null
-          ? Center(
-              child: AppErrorState(message: _error!, onRetry: _loadLists),
             )
-          : Column(
-              children: [
-                if (_realtimeState != null)
-                  RealtimeStatusBanner(state: _realtimeState!),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      if (constraints.maxWidth < 720) {
-                        return _selected == null
-                            ? _playlistList()
-                            : _editor(items, showBack: true);
-                      }
-                      return Row(
-                        children: [
-                          SizedBox(width: 300, child: _playlistList()),
-                          const VerticalDivider(width: 1),
-                          Expanded(
-                            child: _selected == null
-                                ? const Center(
-                                    child: Text(
-                                      'Select a playlist or create one.',
-                                    ),
-                                  )
-                                : _editor(items),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
+          : null,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: _loading
+              ? const AppLoadingState(label: 'Loading playlists…')
+              : selected == null
+              ? _playlistList()
+              : _editor(items),
+        ),
+      ),
     );
   }
 
@@ -557,99 +572,270 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       onRefresh: _loadLists,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
         children: [
-          const ListTile(title: Text('My playlists')),
+          if (_error != null)
+            AppErrorState(message: _error!, onRetry: _loadLists),
+          if (_realtimeState == RealtimeViewState.accessLost)
+            AppErrorState(message: 'Your access to that playlist has changed.'),
+          _listHeading('MY PLAYLISTS'),
           if (_mine.isEmpty)
-            const ListTile(subtitle: Text('You have no playlists yet.')),
-          ..._mine.map(
-            (playlist) => ListTile(
-              key: Key('playlist-mine-${playlist['id']}'),
-              title: Text('${playlist['title']}'),
-              subtitle: Text('${playlist['visibility']}'),
-              selected: playlist['id'] == _selected?['id'],
-              onTap: () => _open(playlist),
+            _emptyState(
+              icon: Icons.library_music_outlined,
+              title: 'Your next mix starts here',
+              message: 'Tap + to collect your favorites and make room for new discoveries.',
             ),
-          ),
-          const Divider(),
-          const ListTile(title: Text('Discover')),
+          ..._mine.map((playlist) => _playlistTile(playlist, mine: true)),
+          _listHeading('DISCOVER'),
           if (discovery.isEmpty)
-            const ListTile(subtitle: Text('No public playlists found.')),
-          ...discovery.map((playlist) {
-            final overlap = playlist['tasteOverlap'] as Map<Object?, Object?>?;
-            final score = overlap?['score'];
-            return ListTile(
-              title: Text('${playlist['title']}'),
-              subtitle: score is num ? Text('$score% taste match') : null,
-              selected: playlist['id'] == _selected?['id'],
-              onTap: () => _open(playlist),
-            );
-          }),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Text(
+                'New mixes will find their way here. Check back soon.',
+                style: TextStyle(color: AppColors.textMuted),
+              ),
+            ),
+          ...discovery.map((playlist) => _playlistTile(playlist, mine: false)),
         ],
       ),
     );
   }
 
-  Widget _editor(List<Map<String, dynamic>> items, {bool showBack = false}) {
+  Widget _listHeading(String label) => Padding(
+    padding: const EdgeInsets.only(top: 20, bottom: 12),
+    child: Text(
+      label,
+      style: TextStyle(
+        color: AppColors.textMuted,
+        fontWeight: FontWeight.w800,
+        fontSize: 12,
+        letterSpacing: 1.3,
+      ),
+    ),
+  );
+
+  Widget _playlistTile(Map<String, Object?> playlist, {required bool mine}) {
+    final count = (playlist['items'] as List? ?? []).length;
+    final isPublic = playlist['visibility'] == 'public';
+    final overlap = playlist['tasteOverlap'] as Map?;
+    final score = overlap?['score'];
+    final detail = mine
+        ? (playlist['editPolicy'] == 'everyone'
+              ? 'everyone can edit'
+              : 'invited editors')
+        : (score is num ? '$score% taste match' : 'discover a new mix');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          key: Key('playlist-${mine ? 'mine' : 'discover'}-${playlist['id']}'),
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => _open(playlist),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceHighlight,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(
+                    Icons.library_music_rounded,
+                    color: AppColors.accent,
+                    size: 27,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${playlist['title']}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '$count ${count == 1 ? 'track' : 'tracks'} · $detail',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _metadataPill(
+                  isPublic ? 'Public' : 'Private',
+                  accent: isPublic,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _metadataPill(String label, {bool accent = false}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(24),
+      border: Border.all(color: AppColors.divider),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: accent ? AppColors.accent : AppColors.textMuted,
+            fontWeight: FontWeight.w700,
+            fontSize: 12,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _policyBadge({required bool visibility}) {
+    final value = _selected![visibility ? 'visibility' : 'editPolicy'];
+    final label = visibility
+        ? (value == 'public' ? 'Public' : 'Private')
+        : (value == 'everyone' ? 'Everyone can edit' : 'Invited can edit');
+    return _metadataPill(label, accent: !visibility || value == 'public');
+  }
+
+  Widget _editor(List<Map<String, dynamic>> items) {
     final selected = _selected!;
     final owner = selected['ownerUserId'] == widget.currentUserId;
     final canEdit = selected['canEdit'] == true;
+    final description = selected['description'] as String? ?? '';
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
       children: [
-        if (showBack)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () {
-                widget.realtime?.dispose();
-                setState(() {
-                  _openingId = null;
-                  _selected = null;
-                });
-              },
-              icon: const Icon(Icons.arrow_back),
-              label: const Text('All playlists'),
-            ),
-          ),
         Row(
           children: [
             Expanded(
-              child: Text(
-                '${selected['title']}',
-                style: Theme.of(context).textTheme.headlineSmall,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _policyBadge(visibility: true),
+                  _policyBadge(visibility: false),
+                ],
               ),
             ),
             if (owner)
-              IconButton(
-                tooltip: 'Edit playlist',
-                onPressed: _edit,
-                icon: const Icon(Icons.edit_outlined),
-              ),
-            if (owner)
-              IconButton(
-                tooltip: 'Delete playlist',
-                onPressed: _delete,
-                icon: const Icon(Icons.delete_outline),
+              PopupMenuButton<String>(
+                color: AppColors.surface,
+                surfaceTintColor: Colors.transparent,
+                tooltip: 'Playlist options',
+                onSelected: (value) => value == 'edit' ? _edit() : _delete(),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('Edit details')),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text('Delete playlist'),
+                  ),
+                ],
               ),
           ],
         ),
-        if (selected['description'] != null) Text('${selected['description']}'),
-        Text(
-          'Revision ${selected['currentRevision']}  |  ${selected['visibility']}  |  ${selected['editPolicy']}',
-        ),
-        if (!canEdit)
-          const Padding(
-            padding: EdgeInsets.only(top: 8),
-            child: Text('View only'),
-          ),
-        if (_error != null)
+        if (description.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.only(top: 16),
             child: Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+              description,
+              style: TextStyle(color: AppColors.textMuted, height: 1.5),
             ),
           ),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            if (owner && _invitations.isNotEmpty) ...[
+              SizedBox(
+                width: 28.0 + (_invitations.length.clamp(1, 3) - 1) * 20,
+                height: 30,
+                child: Stack(
+                  children: [
+                    for (var i = 0; i < _invitations.length.clamp(1, 3); i++)
+                      Positioned(
+                        left: i * 20.0,
+                        child: CircleAvatar(
+                          radius: 15,
+                          backgroundColor: [
+                            AppColors.accent,
+                            const Color(0xFF8ED2FF),
+                            const Color(0xFFFFB5A7),
+                          ][i],
+                          child: Text(
+                            _initial(_inviteeName(_invitations[i])),
+                            style: const TextStyle(
+                              color: Colors.black87,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Text(
+                '${items.length} ${items.length == 1 ? 'track' : 'tracks'}${owner && _invitations.isNotEmpty ? ' · ${_invitations.length} invited' : ''}${!canEdit ? ' · View only' : ''}',
+                style: TextStyle(color: AppColors.textMuted),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            if (canEdit)
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('playlist-add-track'),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: AppColors.surface,
+                  ),
+                  onPressed: _pendingTrackIds.isEmpty ? _addTrack : null,
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Add track'),
+                ),
+              ),
+            if (owner && widget.socialApi != null) ...[
+              if (canEdit) const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: AppColors.surface,
+                  ),
+                  onPressed: _inviteUser,
+                  icon: const Icon(Icons.person_add_outlined),
+                  label: const Text('Invite'),
+                ),
+              ),
+            ],
+          ],
+        ),
+        if (_error != null) AppErrorState(message: _error!),
         if (_conflict != null)
           AppErrorState(
             title: 'Playlist updated elsewhere',
@@ -658,110 +844,48 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 ? null
                 : () => _mutate(_retryMutation!),
           ),
-        const SizedBox(height: 12),
-        if (canEdit) ...[
-          TextField(
-            controller: _search,
-            decoration: InputDecoration(
-              labelText: 'Search catalog',
-              suffixIcon: IconButton(
-                onPressed: _searchTracks,
-                icon: const Icon(Icons.search),
-              ),
-            ),
+        const SizedBox(height: 20),
+        if (items.isEmpty)
+          _emptyState(
+            icon: Icons.queue_music_rounded,
+            title: 'Every mix starts with one song',
+            message: canEdit
+                ? 'Add a track to give this playlist its first spark.'
+                : 'This playlist is waiting for its first track.',
           ),
-          ..._tracks.whereType<Map<String, dynamic>>().map(
-            (track) => ListTile(
-              title: Text('${track['title']}'),
-              subtitle: Text('${track['artists'] ?? ''}'),
-              trailing: IconButton(
-                tooltip: 'Add track to playlist',
-                icon: const Icon(Icons.add),
-                onPressed: () => _mutate(
-                  (revision) => widget.api.addItem(
-                    selected['id'] as String,
-                    track['id'] as String,
-                    baseRevision: revision,
-                  ),
+        if (canEdit && items.isNotEmpty)
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            itemCount: items.length,
+            onReorderItem: (oldIndex, newIndex) {
+              if (newIndex != oldIndex) {
+                _moveTrack(items[oldIndex], newIndex);
+              }
+            },
+            itemBuilder: (_, index) =>
+                _trackRow(items[index], index, items.length, canEdit: true),
+          )
+        else
+          for (var index = 0; index < items.length; index++)
+            _trackRow(items[index], index, items.length, canEdit: false),
+        if (owner && _invitations.isNotEmpty) ...[
+          _listHeading('INVITED LISTENERS'),
+          for (final invite in _invitations)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: CircleAvatar(
+                backgroundColor: AppColors.surfaceHighlight,
+                child: Text(
+                  _initial(_inviteeName(invite)),
+                  style: TextStyle(color: AppColors.accent),
                 ),
               ),
-            ),
-          ),
-        ],
-        const Divider(),
-        if (items.isEmpty) const Text('No tracks yet.'),
-        ...items.asMap().entries.map((entry) {
-          final index = entry.key;
-          final item = entry.value;
-          return ListTile(
-            title: Text('${item['title'] ?? item['canonicalTrackId']}'),
-            subtitle: Text('${item['artists'] ?? ''}'),
-            trailing: Wrap(
-              children: [
-                IconButton(
-                  tooltip: 'Move track earlier',
-                  onPressed: !canEdit || index == 0
-                      ? null
-                      : () => _mutate(
-                          (r) => widget.api.moveItem(
-                            selected['id'] as String,
-                            item['id'] as String,
-                            index - 1,
-                            baseRevision: r,
-                          ),
-                        ),
-                  icon: const Icon(Icons.arrow_upward),
-                ),
-                IconButton(
-                  tooltip: 'Move track later',
-                  onPressed: !canEdit || index == items.length - 1
-                      ? null
-                      : () => _mutate(
-                          (r) => widget.api.moveItem(
-                            selected['id'] as String,
-                            item['id'] as String,
-                            index + 1,
-                            baseRevision: r,
-                          ),
-                        ),
-                  icon: const Icon(Icons.arrow_downward),
-                ),
-                IconButton(
-                  tooltip: 'Remove track',
-                  onPressed: canEdit
-                      ? () => _mutate(
-                          (r) => widget.api.removeItem(
-                            selected['id'] as String,
-                            item['id'] as String,
-                            baseRevision: r,
-                          ),
-                        )
-                      : null,
-                  icon: const Icon(Icons.delete_outline),
-                ),
-              ],
-            ),
-          );
-        }),
-        if (owner && widget.socialApi != null) ...[
-          const Divider(),
-          Row(
-            children: [
-              const Expanded(child: Text('Invitations')),
-              TextButton.icon(
-                onPressed: _inviteUser,
-                icon: const Icon(Icons.person_add_outlined),
-                label: const Text('Invite'),
-              ),
-            ],
-          ),
-          ..._invitations.map(
-            (invite) => ListTile(
               title: Text(_inviteeName(invite)),
-              subtitle: Text('${invite['invitedUserId']}'),
               trailing: IconButton(
                 tooltip: 'Remove invitation',
-                icon: const Icon(Icons.remove_circle_outline),
+                icon: const Icon(Icons.close_rounded),
                 onPressed: () => _mutate(
                   (revision) => widget.api.removeInvitation(
                     selected['id'] as String,
@@ -771,11 +895,151 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 ),
               ),
             ),
-          ),
         ],
       ],
     );
   }
+
+  void _moveTrack(Map<String, dynamic> item, int position) {
+    final id = _selected?['id'] as String?;
+    if (id == null) return;
+    _mutate(
+      (revision) => widget.api.moveItem(
+        id,
+        item['id'] as String,
+        position,
+        baseRevision: revision,
+      ),
+    );
+  }
+
+  Widget _trackRow(
+    Map<String, dynamic> item,
+    int index,
+    int count, {
+    required bool canEdit,
+  }) => Container(
+    key: ValueKey('playlist-track-${item['id']}'),
+    margin: const EdgeInsets.only(bottom: 10),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      child: Row(
+        children: [
+          if (canEdit) ...[
+            ReorderableDragStartListener(
+              index: index,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 4,
+                  vertical: 12,
+                ),
+                child: Icon(
+                  Icons.drag_handle_rounded,
+                  size: 18,
+                  color: AppColors.textMuted,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          SizedBox(
+            width: 42,
+            height: 42,
+            child: Icon(
+              Icons.music_note_rounded,
+              color: AppColors.accent,
+              size: 28,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${item['title'] ?? item['canonicalTrackId']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _artistNames(item['artists']),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AppColors.textMuted),
+                ),
+              ],
+            ),
+          ),
+          if (canEdit)
+            PopupMenuButton<String>(
+              color: AppColors.surface,
+              surfaceTintColor: Colors.transparent,
+              tooltip: 'Track options',
+              onSelected: (value) {
+                if (value == 'up') _moveTrack(item, index - 1);
+                if (value == 'down') _moveTrack(item, index + 1);
+                if (value == 'remove') {
+                  _mutate(
+                    (revision) => widget.api.removeItem(
+                      _selected!['id'] as String,
+                      item['id'] as String,
+                      baseRevision: revision,
+                    ),
+                  );
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'up',
+                  enabled: index > 0,
+                  child: const Text('Move earlier'),
+                ),
+                PopupMenuItem(
+                  value: 'down',
+                  enabled: index < count - 1,
+                  child: const Text('Move later'),
+                ),
+                const PopupMenuItem(
+                  value: 'remove',
+                  child: Text('Remove track'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _emptyState({
+    required IconData icon,
+    required String title,
+    required String message,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+    child: Column(
+      children: [
+        Icon(icon, color: AppColors.accent, size: 42),
+        const SizedBox(height: 14),
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.textMuted, height: 1.5),
+        ),
+      ],
+    ),
+  );
 
   String _inviteeName(Map<String, Object?> invitation) {
     final user = invitation['user'] as Map<Object?, Object?>?;
@@ -788,4 +1052,445 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
 
   String _message(Object value) =>
       value is ApiFailure ? value.message : safeFailureMessage(value);
+}
+
+String _artistNames(Object? artists) =>
+    artists is List ? artists.join(', ') : artists?.toString() ?? '';
+
+String _initial(String name) =>
+    name.isEmpty ? '?' : name.characters.first.toUpperCase();
+
+class _PlaylistSearchSheet extends StatefulWidget {
+  const _PlaylistSearchSheet({
+    required this.title,
+    required this.placeholder,
+    required this.search,
+    required this.listeners,
+    this.excludedIds = const {},
+  });
+  final String title;
+  final String placeholder;
+  final Future<List<Object?>> Function(String query) search;
+  final bool listeners;
+  final Set<String> excludedIds;
+
+  @override
+  State<_PlaylistSearchSheet> createState() => _PlaylistSearchSheetState();
+}
+
+class _PlaylistSearchSheetState extends State<_PlaylistSearchSheet> {
+  final _query = TextEditingController();
+  Timer? _debounce;
+  int _version = 0;
+  bool _loading = false;
+  bool _selecting = false;
+  List<Object?> _results = [];
+  String? _error;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _changed(String value) {
+    _debounce?.cancel();
+    final query = value.trim();
+    final version = ++_version;
+    setState(() {
+      _loading = query.length >= 2;
+      _error = null;
+      _results = [];
+    });
+    if (query.length < 2) return;
+    _debounce = Timer(
+      const Duration(milliseconds: 300),
+      () => _search(query, version),
+    );
+  }
+
+  Future<void> _search(String query, int version) async {
+    try {
+      final results = await widget.search(query);
+      if (!mounted || version != _version) return;
+      setState(() {
+        _results = results
+            .where(
+              (value) =>
+                  value is Map && !widget.excludedIds.contains(value['id']),
+            )
+            .toList();
+        _loading = false;
+      });
+    } on Object catch (error) {
+      if (!mounted || version != _version) return;
+      setState(() {
+        _error = error is ApiFailure
+            ? error.message
+            : safeFailureMessage(error);
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(20),
+    child: Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                widget.title,
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Close search',
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close_rounded),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _query,
+          autofocus: true,
+          onChanged: _changed,
+          decoration: InputDecoration(
+            hintText: widget.placeholder,
+            prefixIcon: const Icon(Icons.search_rounded),
+            suffixIcon: _query.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear search',
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () {
+                      _query.clear();
+                      _changed('');
+                    },
+                  ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(child: _body()),
+      ],
+    ),
+  );
+
+  Widget _body() {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(child: Text(_error!, textAlign: TextAlign.center));
+    }
+    if (_query.text.trim().length < 2) {
+      return Center(
+        child: Text(
+          widget.listeners
+              ? 'Find someone to build this mix with.'
+              : 'Find the next song for your mix.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.textMuted),
+        ),
+      );
+    }
+    if (_results.isEmpty) {
+      return Center(
+        child: Text(
+          'No matches found.',
+          style: TextStyle(color: AppColors.textMuted),
+        ),
+      );
+    }
+    return ListView.separated(
+      itemCount: _results.length,
+      separatorBuilder: (_, _) => Divider(height: 1, color: AppColors.divider),
+      itemBuilder: (context, index) {
+        final row = Map<String, Object?>.from(_results[index] as Map);
+        final public = row['public'] as Map? ?? {};
+        final title =
+            (widget.listeners ? public['displayName'] : row['title'])
+                ?.toString() ??
+            (widget.listeners ? 'Music listener' : 'Unknown track');
+        final subtitle = widget.listeners
+            ? public['bio']?.toString() ?? ''
+            : _artistNames(row['artists']);
+        void choose() {
+          if (_selecting || widget.excludedIds.contains(row['id'])) return;
+          _selecting = true;
+          Navigator.pop(context, row);
+        }
+
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: CircleAvatar(
+            backgroundColor: AppColors.surfaceHighlight,
+            child: Icon(
+              widget.listeners ? Icons.person_rounded : Icons.album_rounded,
+              color: AppColors.accent,
+            ),
+          ),
+          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          onTap: row['id'] is String ? choose : null,
+        );
+      },
+    );
+  }
+}
+
+Future<T?> _showPlaylistSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+}) => showModalBottomSheet<T>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  showDragHandle: false,
+  backgroundColor: AppColors.surface,
+  constraints: const BoxConstraints(maxWidth: 760),
+  builder: (context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final available =
+        MediaQuery.sizeOf(context).height -
+        keyboard -
+        MediaQuery.paddingOf(context).top -
+        36;
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: SizedBox(
+        height: (available * 0.9).clamp(160.0, 760.0),
+        child: builder(context),
+      ),
+    );
+  },
+);
+
+class _PlaylistChoices extends StatelessWidget {
+  const _PlaylistChoices({
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+    this.enabled = true,
+  });
+  final Map<String, String> options;
+  final String selected;
+  final ValueChanged<String> onSelected;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(4),
+    decoration: BoxDecoration(
+      color: AppColors.surfaceHighlight,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Row(
+      children: [
+        for (final option in options.entries)
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Semantics(
+                checked: selected == option.key,
+                inMutuallyExclusiveGroup: true,
+                child: Material(
+                  color: selected == option.key
+                      ? AppColors.accent
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    onTap: enabled ? () => onSelected(option.key) : null,
+                    borderRadius: BorderRadius.circular(12),
+                    child: SizedBox(
+                      height: 40,
+                      child: Center(
+                        child: Text(
+                          option.value,
+                          style: TextStyle(
+                            color: selected == option.key
+                                ? AppColors.onAccent
+                                : AppColors.textMuted,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class _PlaylistEdits {
+  const _PlaylistEdits(
+    this.title,
+    this.description,
+    this.visibility,
+    this.editPolicy,
+  );
+  final String title;
+  final String description;
+  final String visibility;
+  final String editPolicy;
+}
+
+class _PlaylistEditSheet extends StatefulWidget {
+  const _PlaylistEditSheet({required this.playlist});
+  final Map<String, Object?> playlist;
+
+  @override
+  State<_PlaylistEditSheet> createState() => _PlaylistEditSheetState();
+}
+
+class _PlaylistEditSheetState extends State<_PlaylistEditSheet> {
+  late final TextEditingController _title;
+  late final TextEditingController _description;
+  late String _visibility;
+  late String _editPolicy;
+
+  @override
+  void initState() {
+    super.initState();
+    _title = TextEditingController(
+      text: widget.playlist['title'] as String? ?? '',
+    );
+    _description = TextEditingController(
+      text: widget.playlist['description'] as String? ?? '',
+    );
+    _visibility = widget.playlist['visibility'] as String? ?? 'public';
+    _editPolicy = widget.playlist['editPolicy'] as String? ?? 'everyone';
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  bool get _changed =>
+      _title.text.trim() != widget.playlist['title'] ||
+      _description.text.trim() != (widget.playlist['description'] ?? '') ||
+      _visibility != widget.playlist['visibility'] ||
+      _editPolicy != widget.playlist['editPolicy'];
+
+  Widget _label(String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      value,
+      style: TextStyle(
+        color: AppColors.textMuted,
+        fontSize: 12,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 1.2,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Edit playlist',
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Close editor',
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close_rounded),
+            ),
+          ],
+        ),
+      ),
+      Expanded(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _title,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Playlist name'),
+              ),
+              const SizedBox(height: 24),
+              TextField(
+                controller: _description,
+                onChanged: (_) => setState(() {}),
+                minLines: 3,
+                maxLines: 5,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  alignLabelWithHint: true,
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                ),
+              ),
+              const SizedBox(height: 24),
+              _label('VISIBILITY'),
+              _PlaylistChoices(
+                options: const {'public': 'Public', 'private': 'Private'},
+                selected: _visibility,
+                onSelected: (value) => setState(() => _visibility = value),
+              ),
+              const SizedBox(height: 22),
+              _label('WHO CAN EDIT'),
+              _PlaylistChoices(
+                options: const {
+                  'everyone': 'Everyone',
+                  'invited_only': 'Invited',
+                },
+                selected: _editPolicy,
+                onSelected: (value) => setState(() => _editPolicy = value),
+              ),
+            ],
+          ),
+        ),
+      ),
+      SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: AppColors.divider)),
+          ),
+          child: SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: !_changed || _title.text.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(
+                      context,
+                      _PlaylistEdits(
+                        _title.text.trim(),
+                        _description.text.trim(),
+                        _visibility,
+                        _editPolicy,
+                      ),
+                    ),
+              child: const Text('Save changes'),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
 }
