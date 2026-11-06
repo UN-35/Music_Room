@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../auth/domain/auth_models.dart';
+import '../playlists/playlist_api.dart';
 import '../providers/provider_api.dart';
 import '../social/social_api.dart';
 import '../ui/app_colors.dart';
@@ -18,6 +19,7 @@ class VoteEventsScreen extends StatefulWidget {
     this.locationProvider,
     this.realtime,
     this.providerApi,
+    this.playlistApi,
     this.socialApi,
     this.onCreateViewChanged,
     this.onEventViewChanged,
@@ -28,6 +30,7 @@ class VoteEventsScreen extends StatefulWidget {
   final String currentUserId;
   final CurrentLocationProvider? locationProvider;
   final VoteEventsRealtime? realtime;
+  final PlaylistApi? playlistApi;
   final ProviderClient? providerApi;
   final SocialClient? socialApi;
   final ValueChanged<bool>? onCreateViewChanged;
@@ -58,6 +61,9 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
   String? _advanceId;
   List<Object?> _devices = <Object?>[];
   String? _selectedDeviceId;
+  List<Map<String, Object?>> _playlists = [];
+  String? _selectedPlaylistId;
+  bool _startingPlaylist = false;
   List<Object?> _invitations = <Object?>[];
   bool _locationRationaleShown = false;
   LocationAccessProblem? _locationProblem;
@@ -385,6 +391,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     };
     _loadEvents();
     _loadDevices();
+    _loadPlaylists();
   }
 
   @override
@@ -396,6 +403,98 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     _ends.dispose();
     widget.realtime?.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadPlaylists() async {
+    final api = widget.playlistApi;
+    if (api == null) return;
+    try {
+      final playlists = await api.mine();
+      if (mounted) _updateCreateForm(() => _playlists = playlists);
+    } catch (error) {
+      if (mounted) _setState(() => _error = _message(error));
+    }
+  }
+
+  bool get _hasTracks {
+    if (_queue.isEmpty) return false;
+    final queue = _queue.first as Map<String, Object?>;
+    return (queue['suggestions'] as List? ?? []).isNotEmpty;
+  }
+
+  Future<void> _startWithPlaylist() async {
+    await _loadPlaylists();
+    if (!mounted) return;
+    final playlistId = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: AppColors.surface,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          children: [
+            Text(
+              'Start with playlist',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            if (_playlists.isEmpty)
+              const Text(
+                'No playlists yet. Create a playlist in Playlists to get started.',
+              ),
+            for (final playlist in _playlists)
+              ListTile(
+                leading: const Icon(Icons.queue_music_rounded),
+                title: Text('${playlist['title']}'),
+                onTap: () => Navigator.pop(context, playlist['id'] as String),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (playlistId != null) await _seedPlaylist(playlistId);
+  }
+
+  Future<void> _seedPlaylist(String playlistId) async {
+    if (_startingPlaylist || _eventId == null || widget.playlistApi == null) {
+      return;
+    }
+    _setState(() => _startingPlaylist = true);
+    try {
+      final playlist = await widget.playlistApi!.get(playlistId);
+      final items = (playlist['items'] as List? ?? [])
+          .whereType<Map<String, Object?>>()
+          .toList();
+      if (items.isEmpty) {
+        throw const ApiFailure(
+          message: 'This playlist is empty. Add tracks to it first.',
+        );
+      }
+      final location = _eventPolicy == 'location_and_time'
+          ? await _locationForAction()
+          : null;
+      if (_eventPolicy == 'location_and_time' && location == null) return;
+      final existing = _queue.isEmpty
+          ? <Object?>[]
+          : ((_queue.first as Map<String, Object?>)['suggestions'] as List? ??
+                []);
+      final trackIds = existing
+          .whereType<Map<String, Object?>>()
+          .map((item) => item['canonicalTrackId'])
+          .toSet();
+      for (final item in items) {
+        final trackId = item['canonicalTrackId'] as String;
+        if (trackIds.add(trackId)) {
+          await widget.api.suggest(_eventId!, trackId, location: location);
+        }
+      }
+    } catch (error) {
+      if (mounted) _setState(() => _error = _message(error));
+    } finally {
+      await _refreshQueue();
+      if (mounted) _setState(() => _startingPlaylist = false);
+    }
   }
 
   Future<void> _loadDevices() async {
@@ -445,14 +544,22 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
         playbackDeviceId: _selectedDeviceId,
       );
       _eventId = event['id'] as String?;
+      _queue = [];
       _hostUserId = event['hostUserId'] as String?;
       _eventPolicy = event['votingPolicy'] as String? ?? _policy;
       _eventVisibility = event['visibility'] as String? ?? _visibility;
-      if (mounted) closeCreateView();
+      if (mounted) {
+        closeCreateView();
+        _setState(() => _eventDetailView = true);
+        widget.onEventViewChanged?.call(true);
+      }
       widget.realtime?.connect(_eventId!, _refreshQueue);
       await _loadEvents();
       await _refreshQueue();
       await _loadInvitations();
+      if (_selectedPlaylistId != null) {
+        await _seedPlaylist(_selectedPlaylistId!);
+      }
     } catch (error) {
       if (mounted) _updateCreateForm(() => _error = _message(error));
     }
@@ -820,6 +927,10 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
             ],
           ),
         ],
+        if (widget.playlistApi != null) ...[
+          const SizedBox(height: 28),
+          _startWithPlaylistField(),
+        ],
         if (widget.providerApi != null) ...[
           const SizedBox(height: 28),
           _playbackDeviceField(),
@@ -902,6 +1013,74 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     },
   );
 
+  Widget _startWithPlaylistField() => LayoutBuilder(
+    builder: (context, constraints) {
+      final availableDevices = _playlists;
+      final selectedDevice = availableDevices.where(
+        (device) => device['id'] == _selectedPlaylistId,
+      );
+      final selectedName = selectedDevice.isEmpty
+          ? 'Empty queue'
+          : '${selectedDevice.first['title'] ?? 'Playlist'}';
+
+      return MenuAnchor(
+        alignmentOffset: const Offset(0, 48),
+        style: MenuStyle(
+          alignment: AlignmentDirectional.topStart,
+          backgroundColor: WidgetStatePropertyAll(AppColors.surface),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadii.control),
+            ),
+          ),
+        ),
+        menuChildren: [
+          SizedBox(
+            width: constraints.maxWidth,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MenuItemButton(
+                  onPressed: () =>
+                      _updateCreateForm(() => _selectedPlaylistId = null),
+                  child: const Text('Empty queue'),
+                ),
+                for (final device in availableDevices)
+                  MenuItemButton(
+                    onPressed: () => _updateCreateForm(
+                      () => _selectedPlaylistId = device['id'] as String?,
+                    ),
+                    child: Text('${device['title'] ?? 'Playlist'}'),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        builder: (context, menuController, _) => InkWell(
+          onTap: () => menuController.isOpen
+              ? menuController.close()
+              : menuController.open(),
+          borderRadius: BorderRadius.circular(AppRadii.control),
+          child: InputDecorator(
+            decoration: const InputDecoration(
+              labelText: 'Start with',
+              prefixIcon: Icon(Icons.queue_music_rounded),
+            ),
+            isEmpty: false,
+            child: Row(
+              children: [
+                Expanded(child: Text(selectedName)),
+                const Icon(Icons.arrow_drop_down_rounded),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
   Widget _eventOverview(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 8, bottom: 8),
     child: Column(
@@ -969,13 +1148,25 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionLabel('SUGGEST A TRACK'),
+        _sectionLabel(_hasTracks ? 'SUGGEST A TRACK' : 'START WITH PLAYLIST'),
         OutlinedButton.icon(
-          key: const Key('event-suggest-track'),
+          key: Key(_hasTracks ? 'event-suggest-track' : 'event-start-playlist'),
           style: _eventActionButtonStyle,
-          onPressed: () => _openEventSearch(_EventSearchKind.tracks),
-          icon: const Icon(Icons.search_rounded),
-          label: const Text('Suggest a track'),
+          onPressed: _startingPlaylist
+              ? null
+              : _hasTracks
+              ? () => _openEventSearch(_EventSearchKind.tracks)
+              : _startWithPlaylist,
+          icon: Icon(
+            _hasTracks ? Icons.search_rounded : Icons.queue_music_rounded,
+          ),
+          label: Text(
+            _startingPlaylist
+                ? 'Adding tracks…'
+                : _hasTracks
+                ? 'Suggest a track'
+                : 'Start with playlist',
+          ),
         ),
       ],
     ),
@@ -1228,9 +1419,16 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
             overflow: TextOverflow.ellipsis,
           ),
           trailing: IconButton.filledTonal(
-            tooltip: 'Vote for this suggestion',
+            tooltip: item['hasVoted'] == true
+                ? 'Voted'
+                : 'Vote for this suggestion',
             onPressed: () => _vote('${item['id']}'),
-            icon: const Icon(Icons.thumb_up_alt_outlined),
+            icon: Icon(
+              Icons.keyboard_arrow_up_rounded,
+              color: item['hasVoted'] == true
+                  ? AppColors.accent
+                  : AppColors.textMuted,
+            ),
           ),
         );
       }),

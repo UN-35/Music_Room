@@ -28,6 +28,7 @@ import {
   PlaybackDeviceEntity,
   ProviderConnectionEntity,
 } from "../../src/providers/entities/provider.entity";
+import { ProviderRegistry } from "../../src/providers/provider.registry";
 import { DemoProvider } from "../../src/providers/demo.provider";
 import { BlockEntity } from "../../src/social/entities/block.entity";
 import { FriendshipEntity } from "../../src/social/entities/friendship.entity";
@@ -242,6 +243,71 @@ describe("delegated device control with PostgreSQL", () => {
     const error = await errorOf(operation);
     expect(error.getResponse()).toMatchObject({ code });
   }
+
+  it("reads live playback started outside Music Room and enforces device access", async () => {
+    const owner = await user();
+    const guest = await user();
+    const stranger = await user();
+    await friend(owner, guest);
+    const selected = await device(owner);
+    const other = await device(owner, "demo-device-headphones");
+    const connection = await dataSource
+      .getRepository(ProviderConnectionEntity)
+      .findOneByOrFail({ id: selected.connectionId });
+    const context = app.get(ProviderRegistry).context(connection);
+    const providerTrack = (await provider.searchTracks("static"))[0]!;
+    // Start playback directly in the provider, leaving the stored device snapshot stopped.
+    await provider.playTrack(
+      context,
+      selected.providerDeviceId,
+      providerTrack.providerTrackId,
+    );
+    const playback = await service.currentPlayback(owner, selected.id);
+    expect(playback).toMatchObject({
+      playbackStatus: "playing",
+      track: {
+        title: providerTrack.title,
+        artists: providerTrack.artists,
+        durationMs: providerTrack.durationMs,
+      },
+    });
+    expect(playback.canonicalTrackId).toBeTruthy();
+    expect(
+      (
+        await dataSource
+          .getRepository(PlaybackDeviceEntity)
+          .findOneByOrFail({ id: selected.id })
+      ).playbackStatus,
+    ).toBe("stopped");
+    expect(await service.currentPlayback(owner, other.id)).toMatchObject({
+      playbackStatus: "stopped",
+      canonicalTrackId: null,
+      track: null,
+    });
+    await expectCode(
+      service.currentPlayback(stranger, selected.id),
+      "CONTROL_DEVICE_NOT_FOUND",
+    );
+    const allowed = await grant(owner, guest, selected.id, ["pause"]);
+    expect(await service.currentPlayback(guest, selected.id)).toMatchObject({
+      playbackStatus: "playing",
+      canonicalTrackId: playback.canonicalTrackId,
+    });
+    await provider.pause(context, selected.providerDeviceId);
+    expect(await service.currentPlayback(owner, selected.id)).toMatchObject({
+      playbackStatus: "paused",
+    });
+    await service.revokeGrant(owner, allowed.id, client);
+    await expectCode(
+      service.currentPlayback(guest, selected.id),
+      "CONTROL_DEVICE_NOT_FOUND",
+    );
+    provider.setFailure("unavailable");
+    await expectCode(
+      service.currentPlayback(owner, selected.id),
+      "CONTROL_PLAYBACK_UNAVAILABLE",
+    );
+  });
 
   it("enforces the complete owner, friendship, device, permission, expiry, revocation, removal, and block matrix", async () => {
     const owner = await user();

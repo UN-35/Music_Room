@@ -32,6 +32,17 @@ class _ControlFixture implements ControlClient {
   final List<String> submitted = [];
 
   @override
+  Future<Map<String, Object?>> track(String id) async => {
+    'id': id,
+    'title': 'Demo track',
+    'artists': ['Demo Artist'],
+  };
+
+  @override
+  Future<Map<String, Object?>> playback(String deviceId) async =>
+      (await devices()).firstWhere((row) => row['id'] == deviceId);
+
+  @override
   Future<List<Map<String, Object?>>> devices() async => [
     {
       'id': 'demo-device',
@@ -41,6 +52,7 @@ class _ControlFixture implements ControlClient {
       'displayName': 'Demo living room',
       'deviceType': 'speaker',
       'isAvailable': true,
+      'canPlay': true,
       'playbackStatus': 'paused',
       'role': 'owner',
       'permissions': const ['play', 'pause', 'resume', 'stop', 'next'],
@@ -62,6 +74,7 @@ class _ControlFixture implements ControlClient {
     required String clientMutationId,
     String? grantId,
     String? trackId,
+    int? value,
   }) async {
     submitted.add(type);
     return {
@@ -241,13 +254,14 @@ void main() {
           api: api,
           currentUserId: testUser.id,
           loadFriends: () async => [],
+          playbackOnly: true,
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('control-pause-demo-device')));
+    await tester.tap(find.byKey(const Key('control-resume-demo-device')));
     await tester.pumpAndSettle();
-    expect(api.submitted, ['pause']);
+    expect(api.submitted, ['resume']);
   });
 
   testWidgets('D: session invalidation returns the app to sign-in', (

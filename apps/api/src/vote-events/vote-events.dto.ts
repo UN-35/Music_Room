@@ -118,6 +118,7 @@ export class SuggestionResponseDto {
   @ApiProperty() canonicalTrackId!: string;
   @ApiProperty() suggesterUserId!: string;
   @ApiProperty() voteCount!: number;
+  @ApiPropertyOptional() hasVoted?: boolean;
   @ApiProperty() status!: string;
   @ApiProperty() createdAt!: string;
 }

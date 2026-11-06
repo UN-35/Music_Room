@@ -1,3 +1,4 @@
+import { TrackResponseDto } from "../providers/provider.dto";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   ArrayNotEmpty,
@@ -6,7 +7,10 @@ import {
   IsIn,
   IsISO8601,
   IsOptional,
+  IsInt,
   IsUUID,
+  Max,
+  Min,
   ValidateIf,
 } from "class-validator";
 
@@ -56,6 +60,12 @@ export class SubmitControlCommandDto {
   @IsOptional()
   @IsUUID()
   trackId?: string;
+  @ApiPropertyOptional({ minimum: 0, maximum: 2147483647 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(2147483647)
+  value?: number;
 }
 
 export class ControlHistoryQueryDto {
@@ -90,6 +100,10 @@ export class ControllableDeviceResponseDto {
   @ApiProperty() providerDeviceId!: string;
   @ApiProperty() deviceType!: string;
   @ApiProperty() isAvailable!: boolean;
+  @ApiProperty() canPlay!: boolean;
+  @ApiPropertyOptional({ nullable: true }) lastSyncError!: string | null;
+  @ApiPropertyOptional({ nullable: true, format: "date-time" })
+  lastSyncedAt!: string | null;
   @ApiProperty({ enum: ["stopped", "playing", "paused"] })
   playbackStatus!: string;
   @ApiProperty({ type: String, nullable: true })
@@ -99,6 +113,11 @@ export class ControllableDeviceResponseDto {
   @ApiProperty({ enum: CONTROL_PERMISSIONS, isArray: true })
   permissions!: string[];
   @ApiPropertyOptional() grantId?: string;
+}
+
+export class CurrentPlaybackResponseDto extends ControllableDeviceResponseDto {
+  @ApiProperty({ type: () => TrackResponseDto, nullable: true })
+  track!: TrackResponseDto | null;
 }
 
 export class ControlCommandResponseDto {

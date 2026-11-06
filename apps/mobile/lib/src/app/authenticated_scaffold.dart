@@ -7,7 +7,7 @@ import '../ui/app_colors.dart';
 import '../ui/music_room_ui.dart';
 import 'music_room_bottom_bar.dart';
 
-enum MusicRoomSection { profile, friends, subscription, settings }
+enum MusicRoomSection { profile, friends, settings }
 
 abstract interface class MusicRoomSectionNavigator {
   void openSection(MusicRoomSection section);
@@ -208,14 +208,6 @@ class MusicRoomProfileDrawer extends StatelessWidget {
                 label: 'Friends',
                 selected: selected == MusicRoomSection.friends,
                 onTap: () => onSelect(MusicRoomSection.friends),
-              ),
-              const SizedBox(height: AppSpacing.xs + 2),
-              _DrawerDestination(
-                key: const Key('drawer-subscription'),
-                icon: Icons.workspace_premium_outlined,
-                label: 'Subscription',
-                selected: selected == MusicRoomSection.subscription,
-                onTap: () => onSelect(MusicRoomSection.subscription),
               ),
               const SizedBox(height: AppSpacing.xs + 2),
               _DrawerDestination(

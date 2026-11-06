@@ -83,8 +83,64 @@ void main() {
       'type': 'play',
       'grantId': 'grant-id',
       'trackId': 'canonical-track-id',
+      'value': null,
     });
     expect(command.body, isNot(contains('providerTrackId')));
+  });
+
+  test('loads now-playing metadata from the canonical track route', () async {
+    final api = ControlApi(
+      Uri.parse('https://music-room.test'),
+      _Metadata(),
+      accessToken: () => 'access',
+      refreshSession: () => throw const ApiFailure(message: 'unexpected'),
+      invalidateSession: () async {},
+      client: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/v1/catalog/tracks/current-track');
+        return http.Response(
+          jsonEncode({
+            'id': 'current-track',
+            'title': 'Blue Hour',
+            'artists': ['Demo Artist'],
+            'durationMs': 210000,
+          }),
+          200,
+        );
+      }),
+    );
+    final track = await api.track('current-track');
+    expect(track['title'], 'Blue Hour');
+    expect(track['artists'], ['Demo Artist']);
+    expect(track['durationMs'], 210000);
+  });
+
+  test('reads live playback for the selected device', () async {
+    final api = ControlApi(
+      Uri.parse('https://music-room.test'),
+      _Metadata(),
+      accessToken: () => 'access',
+      refreshSession: () => throw const ApiFailure(message: 'unexpected'),
+      invalidateSession: () async {},
+      client: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(
+          request.url.path,
+          '/v1/control/devices/selected-device/playback',
+        );
+        return http.Response(
+          jsonEncode({
+            'id': 'selected-device',
+            'playbackStatus': 'playing',
+            'track': {'id': 'live-track', 'title': 'Live song'},
+          }),
+          200,
+        );
+      }),
+    );
+    final playback = await api.playback('selected-device');
+    expect(playback['playbackStatus'], 'playing');
+    expect((playback['track'] as Map)['title'], 'Live song');
   });
 
   test(

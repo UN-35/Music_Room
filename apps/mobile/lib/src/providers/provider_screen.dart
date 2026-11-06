@@ -30,7 +30,6 @@ class MusicDevicesScreen extends StatefulWidget {
 
 class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
   late final ProviderClient api;
-  final query = TextEditingController();
   String provider = 'demo';
   bool configured = true;
   bool connecting = false;
@@ -38,11 +37,7 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
   bool _polling = false;
   String get providerLabel =>
       provider == 'spotify' ? 'Spotify' : 'DemoProvider';
-  List<Object?> tracks = <Object?>[];
-  List<Object?> devices = <Object?>[];
-  List<Object?> installations = <Object?>[];
   Map<String, Object?>? connection;
-  String? selectedDevice;
   String? error;
   bool loading = true;
 
@@ -56,24 +51,19 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
   @override
   void dispose() {
     _connectionPoll?.cancel();
-    query.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     try {
       final values = await Future.wait([
-        api.installation(),
-        api.installations(),
         api.connections(),
-        api.devices(),
         api.configuration(),
       ]);
       if (!mounted) return;
       setState(() {
-        installations = values[1] as List<Object?>;
-        final connections = values[2] as List<Object?>;
-        final configuration = values[4] as Map<String, Object?>;
+        final connections = values[0] as List<Object?>;
+        final configuration = values[1] as Map<String, Object?>;
         provider = configuration['provider']! as String;
         configured = configuration['configured'] == true;
         final matching = connections
@@ -81,10 +71,6 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
             .where((item) => item['provider'] == provider)
             .toList();
         connection = matching.isEmpty ? null : matching.first;
-        devices = values[3] as List<Object?>;
-        selectedDevice ??= devices.isEmpty
-            ? null
-            : (devices.first as Map<String, Object?>)['id'] as String?;
         loading = false;
         error = null;
       });
@@ -135,14 +121,10 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
           connection == null || connection!['status'] != 'connected'
           ? await api.connectDemo()
           : connection!;
-      final synced = await api.syncDevices(connected['id']! as String);
+      await api.syncDevices(connected['id']! as String);
       if (mounted) {
         setState(() {
           connection = connected;
-          devices = synced;
-          selectedDevice = devices.isEmpty
-              ? null
-              : (devices.first as Map<String, Object?>)['id'] as String?;
           connecting = false;
         });
       }
@@ -204,40 +186,7 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
       if (mounted) {
         setState(() {
           connection = {...current, 'status': 'disconnected'};
-          devices = devices.map((item) {
-            final device = item as Map<String, Object?>;
-            return {...device, 'isAvailable': false};
-          }).toList();
         });
-      }
-    } on Object catch (value) {
-      if (mounted) setState(() => error = _message(value));
-    }
-  }
-
-  Future<void> _search() async {
-    try {
-      final found = await api.searchTracks(query.text.trim());
-      if (mounted) setState(() => tracks = found);
-    } on Object catch (value) {
-      if (mounted) setState(() => error = _message(value));
-    }
-  }
-
-  Future<void> _command(
-    String deviceId,
-    String action, [
-    String? trackId,
-  ]) async {
-    try {
-      final updated = await api.command(deviceId, action, trackId: trackId);
-      if (mounted) {
-        setState(
-          () => devices = devices.map((item) {
-            final row = item as Map<String, Object?>;
-            return row['id'] == updated['id'] ? updated : row;
-          }).toList(),
-        );
       }
     } on Object catch (value) {
       if (mounted) setState(() => error = _message(value));
@@ -258,12 +207,12 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
     final navigator = widget.navigator;
     if (auth == null || navigator == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Music and devices')),
+        appBar: AppBar(title: const Text('Provider')),
         body: body,
       );
     }
     return MusicRoomSectionScaffold(
-      title: 'Music and devices',
+      title: 'Provider',
       auth: auth,
       section: MusicRoomSection.settings,
       navigator: navigator,
@@ -276,7 +225,7 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
   Widget build(BuildContext context) {
     if (loading) {
       return _scaffold(
-        const Center(child: AppLoadingState(label: 'Loading music devices…')),
+        const Center(child: AppLoadingState(label: 'Loading provider…')),
       );
     }
     return _scaffold(
@@ -307,92 +256,6 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
               icon: const Icon(Icons.link_off),
               label: const Text('Disconnect provider'),
             ),
-          const SizedBox(height: 20),
-          AppSectionHeader(
-            'Find music',
-            subtitle: 'Search the catalog and play a preview on a device.',
-          ),
-          TextField(
-            controller: query,
-            onSubmitted: (_) => _search(),
-            decoration: InputDecoration(
-              hintText: 'Search songs, artists, or albums',
-              prefixIcon: const Icon(Icons.search_rounded),
-              suffixIcon: IconButton(
-                tooltip: 'Search',
-                onPressed: _search,
-                icon: const Icon(Icons.arrow_forward_rounded),
-              ),
-            ),
-          ),
-          if (tracks.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Card(
-              child: Column(
-                children: [
-                  for (var index = 0; index < tracks.length; index++) ...[
-                    if (index > 0) const Divider(height: 1, indent: 16),
-                    _trackTile(tracks[index] as Map<String, Object?>),
-                  ],
-                ],
-              ),
-            ),
-          ],
-          AppSectionHeader(
-            'Playback devices',
-            subtitle: connection?['status'] == 'connected'
-                ? 'Choose where the room should play music.'
-                : 'Connect your account to discover available devices.',
-          ),
-          if (devices.isEmpty)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 24,
-                ),
-                child: AppEmptyState(
-                  icon: Icons.speaker_group_outlined,
-                  title: 'No devices yet',
-                  message: connection?['status'] == 'connected'
-                      ? provider == 'spotify'
-                            ? 'Open Spotify on your phone or computer, then sync to find your devices.'
-                            : 'Sync DemoProvider to discover simulated devices.'
-                      : 'Connect $providerLabel to find devices ready to play.',
-                  action: connection?['status'] == 'connected'
-                      ? OutlinedButton.icon(
-                          onPressed: configured && !connecting
-                              ? _connectAndSync
-                              : null,
-                          icon: const Icon(Icons.sync_rounded),
-                          label: const Text('Sync devices'),
-                        )
-                      : null,
-                ),
-              ),
-            ),
-          RadioGroup<String>(
-            groupValue: selectedDevice,
-            onChanged: (value) => setState(() => selectedDevice = value),
-            child: Column(
-              children: [
-                for (final item in devices) ...[
-                  const SizedBox(height: 8),
-                  Card(child: _deviceTile(item as Map<String, Object?>)),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.devices_other_rounded),
-              title: const Text('This app'),
-              subtitle: Text(
-                '${installations.length} registered ${installations.length == 1 ? 'installation' : 'installations'}',
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -404,10 +267,10 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
     final label = connecting
         ? 'Waiting for Spotify…'
         : connected
-        ? 'Sync devices'
+        ? 'Refresh connection'
         : isSpotify
         ? 'Connect Spotify'
-        : 'Connect and sync devices';
+        : 'Connect provider';
 
     return Card(
       child: Padding(
@@ -464,7 +327,7 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
             const SizedBox(height: 14),
             Text(
               connected
-                  ? 'Your account is linked. Sync to see the devices currently available in Spotify.'
+                  ? 'Your account is linked. Open Devices to choose where music plays.'
                   : 'Link your account to search tracks and use your playback devices in Music Room.',
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: AppColors.textMuted),
@@ -506,42 +369,6 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
       ),
     );
   }
-
-  Widget _trackTile(Map<String, Object?> track) => ListTile(
-    title: Text(track['title']! as String),
-    subtitle: Text((track['artists']! as List<Object?>).join(', ')),
-    trailing: IconButton(
-      tooltip: 'Play on selected device',
-      icon: const Icon(Icons.play_arrow),
-      onPressed: selectedDevice == null
-          ? null
-          : () => _command(selectedDevice!, 'play', track['id']! as String),
-    ),
-  );
-
-  Widget _deviceTile(Map<String, Object?> device) => RadioListTile<String>(
-    value: device['id']! as String,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-    title: Text(device['displayName']! as String),
-    subtitle: Text(
-      '${device['deviceType']} · ${device['playbackStatus'] ?? 'stopped'}',
-    ),
-    secondary: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          tooltip: 'Pause this device',
-          icon: const Icon(Icons.pause),
-          onPressed: () => _command(device['id']! as String, 'pause'),
-        ),
-        IconButton(
-          tooltip: 'Resume this device',
-          icon: const Icon(Icons.play_arrow),
-          onPressed: () => _command(device['id']! as String, 'resume'),
-        ),
-      ],
-    ),
-  );
 }
 
 class _SpotifyLogo extends StatelessWidget {

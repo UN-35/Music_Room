@@ -45,10 +45,8 @@ describe("SpotifyProvider", () => {
         explicit: false,
       },
     ]);
-    const query = new URL(
-      request.mock.calls[0]![1],
-      "https://api.spotify.com",
-    ).searchParams;
+    const query = new URL(request.mock.calls[0]![1], "https://api.spotify.com")
+      .searchParams;
     expect(query.get("q")).toBe("a & b");
     expect(query.get("limit")).toBe("10");
     expect(request.mock.calls[0]![0]).toBe(context);
@@ -90,6 +88,40 @@ describe("SpotifyProvider", () => {
       "PUT",
       { uris: ["spotify:track:track"] },
     );
+  });
+
+  it("reads live metadata and progress for a song started directly in Spotify", async () => {
+    request.mockResolvedValue({
+      device: { id: "speaker" },
+      is_playing: true,
+      progress_ms: 42000,
+      item: {
+        id: "external-track",
+        type: "track",
+        name: "External song",
+        artists: [{ name: "Live artist" }],
+        duration_ms: 180000,
+        explicit: false,
+      },
+    });
+    await expect(
+      provider.getPlaybackState(context, "speaker"),
+    ).resolves.toMatchObject({
+      status: "playing",
+      providerTrackId: "external-track",
+      positionMs: 42000,
+      track: {
+        providerTrackId: "external-track",
+        title: "External song",
+        artists: ["Live artist"],
+        durationMs: 180000,
+      },
+    });
+    expect(request).toHaveBeenCalledWith(context, "/me/player");
+    request.mockResolvedValue(null);
+    await expect(
+      provider.getPlaybackState(context, "speaker"),
+    ).resolves.toMatchObject({ status: "stopped", providerTrackId: null });
   });
 
   it("does not report another device's playback as the selected device", async () => {

@@ -23,6 +23,7 @@ export interface ProviderPlaybackState {
   status: PlaybackStatus;
   providerTrackId: string | null;
   positionMs: number;
+  track?: ProviderTrack;
 }
 
 export interface ProviderContext {
@@ -75,7 +76,10 @@ export interface MusicProvider {
     query: string,
     context?: ProviderContext,
   ): Promise<ProviderTrack[]>;
-  resolveTrack(providerTrackId: string): Promise<ProviderTrack>;
+  resolveTrack(
+    providerTrackId: string,
+    context?: ProviderContext,
+  ): Promise<ProviderTrack>;
   listPlaybackDevices(context: ProviderContext): Promise<ProviderDevice[]>;
   getPlaybackState(
     context: ProviderContext,
@@ -101,5 +105,34 @@ export interface MusicProvider {
   next(
     context: ProviderContext,
     providerDeviceId: string,
+  ): Promise<ProviderPlaybackState>;
+  previous?(
+    context: ProviderContext,
+    providerDeviceId: string,
+  ): Promise<ProviderPlaybackState>;
+  setShuffle?(
+    context: ProviderContext,
+    providerDeviceId: string,
+    enabled: boolean,
+  ): Promise<ProviderPlaybackState>;
+  setRepeat?(
+    context: ProviderContext,
+    providerDeviceId: string,
+    mode: "off" | "track" | "context",
+  ): Promise<ProviderPlaybackState>;
+  setVolume?(
+    context: ProviderContext,
+    providerDeviceId: string,
+    percent: number,
+  ): Promise<ProviderPlaybackState>;
+  seek?(
+    context: ProviderContext,
+    providerDeviceId: string,
+    positionMs: number,
+  ): Promise<ProviderPlaybackState>;
+  queue?(
+    context: ProviderContext,
+    providerDeviceId: string,
+    providerTrackId: string,
   ): Promise<ProviderPlaybackState>;
 }

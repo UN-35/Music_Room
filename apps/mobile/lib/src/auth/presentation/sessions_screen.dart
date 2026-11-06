@@ -60,12 +60,12 @@ class _SessionsScreenState extends State<SessionsScreen> {
     final navigator = widget.navigator;
     if (auth == null || navigator == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Sessions & devices')),
+        appBar: AppBar(title: const Text('Sessions')),
         body: body,
       );
     }
     return MusicRoomSectionScaffold(
-      title: 'Sessions & devices',
+      title: 'Sessions',
       auth: auth,
       section: MusicRoomSection.settings,
       navigator: navigator,

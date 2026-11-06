@@ -307,7 +307,27 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
       return provider.resume(context, command.providerDeviceId);
     if (command.commandType === "stop")
       return provider.stop(context, command.providerDeviceId);
-    return provider.next(context, command.providerDeviceId);
+    if (command.commandType === "next")
+      return provider.next(context, command.providerDeviceId);
+    const value = command.payload.value;
+    if (command.commandType === "previous" && provider.previous)
+      return provider.previous(context, command.providerDeviceId);
+    if (command.commandType === "shuffle" && provider.setShuffle && typeof value === "number")
+      return provider.setShuffle(context, command.providerDeviceId, value !== 0);
+    if (command.commandType === "repeat" && provider.setRepeat && typeof value === "number" && value >= 0 && value <= 2)
+      return provider.setRepeat(context, command.providerDeviceId, (["off", "track", "context"] as const)[value]!);
+    if (command.commandType === "volume" && provider.setVolume && typeof value === "number")
+      return provider.setVolume(context, command.providerDeviceId, value);
+    if (command.commandType === "seek" && provider.seek && typeof value === "number")
+      return provider.seek(context, command.providerDeviceId, value);
+    if (command.commandType === "queue" && provider.queue) {
+      const trackId = command.payload.trackId;
+      if (typeof trackId !== "string") throw new ProviderError("unsupported", "The queue payload is invalid.");
+      const mapping = await this.dataSource.getRepository(ProviderTrackMappingEntity).findOneBy({ provider: connection.provider, canonicalTrackId: trackId });
+      if (!mapping) throw new ProviderError("unsupported", "The track is not resolved for this provider.");
+      return provider.queue(context, command.providerDeviceId, mapping.providerTrackId);
+    }
+    throw new ProviderError("unsupported", "This provider does not support that command.");
   }
 
   private async renewLease(claim: ClaimedControlCommand): Promise<void> {

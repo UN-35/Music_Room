@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_room/src/app/home_dashboard.dart';
+import 'package:music_room/src/app/music_room_bottom_bar.dart';
 import 'package:music_room/src/control/control_api.dart';
 import 'package:music_room/src/control/control_realtime.dart';
 import 'package:music_room/src/control/control_screen.dart';
+import 'package:music_room/src/ui/app_colors.dart';
 import 'package:music_room/src/ui/music_room_ui.dart';
 
 class _FakeControlApi implements ControlClient {
@@ -18,6 +21,32 @@ class _FakeControlApi implements ControlClient {
   final List<String> revokedGrants = <String>[];
   final List<Map<String, Object?>> submitted = <Map<String, Object?>>[];
   int deviceLoads = 0;
+  final List<String> trackLoads = [];
+  bool failTrackDetails = false;
+
+  @override
+  Future<Map<String, Object?>> track(String id) async {
+    trackLoads.add(id);
+    if (failTrackDetails) throw StateError('Catalog unavailable');
+    return {
+      'id': id,
+      'title': id == 'track-bedroom' ? 'Bedroom Song' : 'Blue Hour',
+      'artists': ['Demo Artist'],
+      'durationMs': 210000,
+    };
+  }
+
+  Map<String, Object?>? livePlayback;
+  bool failPlayback = false;
+  final List<String> playbackLoads = [];
+
+  @override
+  Future<Map<String, Object?>> playback(String deviceId) async {
+    playbackLoads.add(deviceId);
+    if (failPlayback) throw StateError('Provider unavailable');
+    return livePlayback ??
+        deviceRows.firstWhere((row) => row['id'] == deviceId);
+  }
 
   @override
   Future<List<Map<String, Object?>>> devices() async {
@@ -76,6 +105,7 @@ class _FakeControlApi implements ControlClient {
     required String clientMutationId,
     String? grantId,
     String? trackId,
+    int? value,
   }) async {
     final row = <String, Object?>{
       'id': 'submitted-${submitted.length}',
@@ -142,7 +172,8 @@ Map<String, Object?> _device({
   'displayName': 'Living room',
   'deviceType': 'speaker',
   'isAvailable': true,
-  'playbackStatus': 'paused',
+  'canPlay': true,
+  'playbackStatus': 'playing',
   'canonicalTrackId': 'track-current',
   'positionMs': 1200,
   'role': role,
@@ -163,6 +194,7 @@ Future<void> _pump(
   WidgetTester tester,
   _FakeControlApi api, {
   _FakeRealtime? realtime,
+  bool playbackOnly = false,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -172,13 +204,297 @@ Future<void> _pump(
         currentUserId: 'owner-id',
         loadFriends: () async => _friends,
         realtime: realtime,
+        playbackOnly: playbackOnly,
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (playbackOnly) {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  } else {
+    await tester.pumpAndSettle();
+  }
 }
 
 void main() {
+  testWidgets(
+    'Home shows track metadata with a separate search bar above playback controls',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = _FakeControlApi()..deviceRows = [_device()];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MusicRoomTheme.dark(),
+          home: Scaffold(
+            appBar: AppBar(title: const Text('Home')),
+            body: HomeDashboard(
+              playbackControls: ControlScreen(
+                api: api,
+                currentUserId: 'owner-id',
+                loadFriends: () async => [],
+                showAppBar: false,
+                playbackOnly: true,
+              ),
+            ),
+            bottomNavigationBar: MusicRoomBottomBar(
+              selectedIndex: 0,
+              onSelected: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('home-dashboard')), findsOneWidget);
+      expect(find.byKey(const Key('choose-playback-device')), findsNothing);
+      expect(find.byKey(const Key('control-command-activity')), findsNothing);
+      expect(find.byKey(const Key('live-device-state')), findsNothing);
+      expect(find.text('Available events'), findsNothing);
+      expect(find.text('Device grants'), findsNothing);
+      expect(find.text('Playback devices'), findsNothing);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('selected-playback-device'))).dy,
+        lessThan(
+          tester
+              .getTopLeft(find.byKey(const Key('control-pause-device-id')))
+              .dy,
+        ),
+      );
+      await tester.tap(find.byKey(const Key('control-pause-device-id')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(api.submitted.single['commandType'], 'pause');
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/home.png'),
+      );
+      await tester.tap(find.byKey(const Key('selected-playback-device')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Choose a device'), findsNothing);
+      expect(
+        tester
+            .widget<ListTile>(
+              find.descendant(
+                of: find.byKey(const Key('selected-playback-device')),
+                matching: find.byType(ListTile),
+              ),
+            )
+            .onTap,
+        isNull,
+      );
+      expect(find.byIcon(Icons.music_note_rounded), findsNothing);
+      expect(find.text('Blue Hour'), findsOneWidget);
+      expect(find.text('Demo Artist · 3:30'), findsOneWidget);
+      expect(find.text('Living room'), findsNothing);
+      expect(find.text('Search songs or artists'), findsOneWidget);
+      expect(api.trackLoads, ['track-current']);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('search-playback-track'))).dy,
+        lessThan(
+          tester
+              .getTopLeft(find.byKey(const Key('selected-playback-device')))
+              .dy,
+        ),
+      );
+    },
+  );
+
+  testWidgets(
+    'device selection is shared with Home and stopped playback resumes',
+    (tester) async {
+      final api = _FakeControlApi()
+        ..deviceRows = [
+          _device(),
+          {
+            ..._device(),
+            'id': 'second-device',
+            'displayName': 'Bedroom',
+            'canonicalTrackId': 'track-bedroom',
+            'playbackStatus': 'stopped',
+          },
+        ];
+      final selection = ValueNotifier<String?>(null);
+      addTearDown(selection.dispose);
+      var index = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MusicRoomTheme.dark(),
+          home: StatefulBuilder(
+            builder: (context, update) => Scaffold(
+              body: IndexedStack(
+                index: index,
+                children: [
+                  ControlScreen(
+                    api: api,
+                    currentUserId: 'owner-id',
+                    loadFriends: () async => [],
+                    selectedDevice: selection,
+                    playbackOnly: true,
+                  ),
+                  ControlScreen(
+                    api: api,
+                    currentUserId: 'owner-id',
+                    loadFriends: () async => [],
+                    selectedDevice: selection,
+                  ),
+                ],
+              ),
+              bottomNavigationBar: TextButton(
+                onPressed: () => update(() => index = 1 - index),
+                child: const Text('Switch view'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text('Switch view'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('control-device-second-device')));
+      await tester.pumpAndSettle();
+      expect(selection.value, 'second-device');
+      await tester.tap(find.text('Switch view'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bedroom Song'), findsOneWidget);
+      expect(find.text('Bedroom'), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label == 'Playback stopped',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      await tester.tap(find.byKey(const Key('control-resume-second-device')));
+      await tester.pumpAndSettle();
+      expect(api.submitted.single['deviceId'], 'second-device');
+      expect(api.submitted.single['commandType'], 'resume');
+    },
+  );
+
+  testWidgets(
+    'Home clears old metadata when playback ends and handles unavailable details',
+    (tester) async {
+      final api = _FakeControlApi()..deviceRows = [_device()];
+      final realtime = _FakeRealtime();
+      await _pump(tester, api, realtime: realtime, playbackOnly: true);
+      expect(find.text('Blue Hour'), findsOneWidget);
+      api.deviceRows = [
+        {..._device(), 'canonicalTrackId': null, 'playbackStatus': 'stopped'},
+      ];
+      await realtime.emit({});
+      await tester.pumpAndSettle();
+      expect(find.text('Blue Hour'), findsNothing);
+      expect(find.text('No track playing'), findsOneWidget);
+      expect(find.text('Search for a song to get started'), findsOneWidget);
+      api.failTrackDetails = true;
+      api.deviceRows = [
+        {
+          ..._device(),
+          'canonicalTrackId': 'unknown-track',
+          'playbackStatus': 'paused',
+        },
+      ];
+      await realtime.emit({});
+      await tester.pumpAndSettle();
+      expect(find.text('Track details unavailable'), findsOneWidget);
+      expect(find.text('Demo Artist · 3:30'), findsNothing);
+      expect(find.byKey(const Key('control-resume-device-id')), findsOneWidget);
+    },
+  );
+
+  testWidgets('waits for saved selection before choosing a default device', (
+    tester,
+  ) async {
+    final api = _FakeControlApi()
+      ..deviceRows = [
+        _device(),
+        {
+          ..._device(),
+          'id': 'saved-device',
+          'canonicalTrackId': 'track-bedroom',
+          'playbackStatus': 'paused',
+        },
+      ];
+    final selection = ValueNotifier<String?>(null);
+    final restored = Completer<void>();
+    addTearDown(selection.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ControlScreen(
+          api: api,
+          currentUserId: 'owner-id',
+          loadFriends: () async => [],
+          selectedDevice: selection,
+          restoreSelection: restored.future,
+          playbackOnly: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(api.deviceLoads, 0);
+    expect(selection.value, isNull);
+    selection.value = 'saved-device';
+    restored.complete();
+    await tester.pumpAndSettle();
+    expect(selection.value, 'saved-device');
+    expect(find.text('Bedroom Song'), findsOneWidget);
+    expect(find.text('Blue Hour'), findsNothing);
+    await tester.tap(find.byKey(const Key('control-resume-saved-device')));
+    await tester.pumpAndSettle();
+    expect(api.submitted.single['deviceId'], 'saved-device');
+  });
+
+  testWidgets(
+    'Home polls live playback instead of showing the saved device snapshot',
+    (tester) async {
+      final api = _FakeControlApi()
+        ..deviceRows = [
+          {..._device(), 'playbackStatus': 'stopped', 'canonicalTrackId': null},
+        ]
+        ..livePlayback = {
+          ..._device(),
+          'playbackStatus': 'paused',
+          'canonicalTrackId': 'external-track',
+          'track': {
+            'id': 'external-track',
+            'title': 'External song',
+            'artists': ['Live artist'],
+            'durationMs': 180000,
+          },
+        };
+      await _pump(tester, api, playbackOnly: true);
+      expect(find.text('External song'), findsOneWidget);
+      expect(find.text('Live artist · 3:00'), findsOneWidget);
+      expect(api.trackLoads, isEmpty);
+      expect(api.playbackLoads.toSet(), {'device-id'});
+      api.livePlayback = {
+        ..._device(),
+        'canonicalTrackId': 'second-live-track',
+        'playbackStatus': 'playing',
+        'track': {
+          'id': 'second-live-track',
+          'title': 'Next song',
+          'artists': ['Next artist'],
+        },
+      };
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(find.text('Next song'), findsOneWidget);
+      expect(find.text('External song'), findsNothing);
+      expect(find.byKey(const Key('control-pause-device-id')), findsOneWidget);
+      api.failPlayback = true;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Playback unavailable'), findsOneWidget);
+      expect(find.text('Next song'), findsNothing);
+    },
+  );
+
   testWidgets('owner creates a grant with exact permission selection', (
     tester,
   ) async {
@@ -249,25 +565,33 @@ void main() {
             'artists': <String>['Demo Artist'],
           },
         ];
-      await _pump(tester, api);
+      await _pump(tester, api, playbackOnly: true);
 
-      final next = tester.widget<ActionChip>(
+      final next = tester.widget<IconButton>(
         find.byKey(const Key('control-next-device-id')),
       );
       expect(next.onPressed, isNull);
       await tester.tap(find.byKey(const Key('control-pause-device-id')));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(api.submitted.single['commandType'], 'pause');
       expect(api.submitted.single['grantId'], 'grant-id');
 
-      await tester.tap(find.byKey(const Key('control-play-device-id')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('control-track-search')));
-      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('search-playback-track')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(
+        find.byKey(const Key('control-track-query')),
+        'Blue',
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(
         find.byKey(const Key('control-track-canonical-track-id')),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(api.submitted.last['trackId'], 'canonical-track-id');
     },
   );
@@ -297,6 +621,15 @@ void main() {
       ];
     await _pump(tester, api);
 
+    await tester.ensureVisible(
+      find.byKey(const Key('control-command-activity')),
+    );
+    await tester.tap(find.byKey(const Key('control-command-activity')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<BottomSheet>(find.byType(BottomSheet)).backgroundColor,
+      AppColors.surface,
+    );
     expect(find.textContaining('Queued'), findsOneWidget);
     expect(find.textContaining('Processing'), findsOneWidget);
     expect(find.textContaining('Succeeded'), findsOneWidget);
@@ -329,7 +662,7 @@ void main() {
       ];
     final realtime = _FakeRealtime();
     await _pump(tester, api, realtime: realtime);
-    expect(find.byKey(const Key('control-pause-device-id')), findsOneWidget);
+    expect(find.byKey(const Key('control-device-device-id')), findsOneWidget);
 
     api
       ..deviceRows = <Map<String, Object?>>[]
@@ -346,7 +679,7 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('control-pause-device-id')), findsNothing);
+    expect(find.byKey(const Key('control-device-device-id')), findsNothing);
     expect(find.byKey(const Key('shared-access-unavailable')), findsOneWidget);
   });
 

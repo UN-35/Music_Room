@@ -103,6 +103,11 @@ export class SpotifyProvider implements MusicProvider {
       providerTrackId:
         playback.item?.type === "track" ? playback.item.id : null,
       positionMs: playback.progress_ms ?? 0,
+      ...(playback.item?.type === "track" &&
+      playback.item.name &&
+      playback.item.artists
+        ? { track: this.track(playback.item) }
+        : {}),
     };
   }
   async playTrack(
@@ -147,6 +152,77 @@ export class SpotifyProvider implements MusicProvider {
     deviceId: string,
   ): Promise<ProviderPlaybackState> {
     await this.accounts.request(context, this.target("next", deviceId), "POST");
+    return this.getPlaybackState(context, deviceId);
+  }
+  async previous(
+    context: ProviderContext,
+    deviceId: string,
+  ): Promise<ProviderPlaybackState> {
+    await this.accounts.request(
+      context,
+      this.target("previous", deviceId),
+      "POST",
+    );
+    return this.getPlaybackState(context, deviceId);
+  }
+  async setShuffle(
+    context: ProviderContext,
+    deviceId: string,
+    enabled: boolean,
+  ): Promise<ProviderPlaybackState> {
+    await this.accounts.request(
+      context,
+      `/me/player/shuffle?${new URLSearchParams({ state: String(enabled), device_id: deviceId })}`,
+      "PUT",
+    );
+    return this.getPlaybackState(context, deviceId);
+  }
+  async setRepeat(
+    context: ProviderContext,
+    deviceId: string,
+    mode: "off" | "track" | "context",
+  ): Promise<ProviderPlaybackState> {
+    await this.accounts.request(
+      context,
+      `/me/player/repeat?${new URLSearchParams({ state: mode, device_id: deviceId })}`,
+      "PUT",
+    );
+    return this.getPlaybackState(context, deviceId);
+  }
+  async setVolume(
+    context: ProviderContext,
+    deviceId: string,
+    percent: number,
+  ): Promise<ProviderPlaybackState> {
+    await this.accounts.request(
+      context,
+      `/me/player/volume?${new URLSearchParams({ volume_percent: String(percent), device_id: deviceId })}`,
+      "PUT",
+    );
+    return this.getPlaybackState(context, deviceId);
+  }
+  async seek(
+    context: ProviderContext,
+    deviceId: string,
+    positionMs: number,
+  ): Promise<ProviderPlaybackState> {
+    await this.accounts.request(
+      context,
+      `/me/player/seek?${new URLSearchParams({ position_ms: String(positionMs), device_id: deviceId })}`,
+      "PUT",
+    );
+    return this.getPlaybackState(context, deviceId);
+  }
+  async queue(
+    context: ProviderContext,
+    deviceId: string,
+    trackId: string,
+  ): Promise<ProviderPlaybackState> {
+    await this.accounts.request(
+      context,
+      `/me/player/queue?${new URLSearchParams({ uri: `spotify:track:${trackId}`, device_id: deviceId })}`,
+      "POST",
+    );
     return this.getPlaybackState(context, deviceId);
   }
   private target(action: string, deviceId: string): string {
