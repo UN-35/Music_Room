@@ -13,6 +13,7 @@ import '../providers/provider_screen.dart';
 import '../social/social_screen.dart';
 import '../telemetry/telemetry_providers.dart';
 import '../ui/music_room_ui.dart';
+import '../ui/app_colors.dart';
 import '../vote_events/vote_events_realtime.dart';
 import '../vote_events/vote_events_screen.dart';
 import 'account_tab.dart';
