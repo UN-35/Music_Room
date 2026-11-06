@@ -587,6 +587,8 @@ String providerFailureMessage(String? code) => switch (code) {
   'DEVICE_UNAVAILABLE' => 'This playback device is unavailable.',
   'unsupported_command' ||
   'UNSUPPORTED_COMMAND' => 'This provider does not support that command.',
+  'spotify_playback_forbidden' =>
+    'Spotify denied playback. Playback controls require Spotify Premium and an account authorized for this developer app.',
   'worker_lease_expired' => "We couldn't confirm whether that playback command completed. Refresh the device before trying again.",
   _ => 'The provider could not complete the request.',
 };

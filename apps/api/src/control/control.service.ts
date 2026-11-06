@@ -69,6 +69,9 @@ export class ControlService {
       .addSelect("connection.user_id", "ownerUserId")
       .addSelect("connection.provider", "provider")
       .where("connection.user_id = :userId", { userId })
+      .andWhere("connection.provider = :provider", {
+        provider: this.registry.activeProvider,
+      })
       .getRawAndEntities();
     const ownedMetadata = owned.raw as Array<{
       ownerUserId: string;
@@ -105,11 +108,12 @@ export class ControlService {
         .select("device")
         .addSelect("connection.provider", "provider")
         .where(
-          "device.id = :deviceId AND connection.id = :connectionId AND connection.user_id = :ownerUserId",
+          "device.id = :deviceId AND connection.id = :connectionId AND connection.user_id = :ownerUserId AND connection.provider = :provider",
           {
             deviceId: grant.deviceId,
             connectionId: grant.providerConnectionId,
             ownerUserId: grant.ownerUserId,
+            provider: this.registry.activeProvider,
           },
         )
         .getRawAndEntities();
