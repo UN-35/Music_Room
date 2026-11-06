@@ -41,6 +41,20 @@ export class RedisService implements OnModuleInit, OnApplicationShutdown {
     return this.client.ping();
   }
 
+  async putExpiring(
+    key: string,
+    value: string,
+    seconds: number,
+  ): Promise<void> {
+    await this.connect();
+    await this.client.set(key, value, { EX: seconds });
+  }
+
+  async consume(key: string): Promise<string | null> {
+    await this.connect();
+    return this.client.getDel(key);
+  }
+
   async incrementWithExpiry(
     key: string,
     windowSeconds: number,

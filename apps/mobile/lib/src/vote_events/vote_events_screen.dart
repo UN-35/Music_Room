@@ -88,6 +88,21 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
         ? AppBar(
             title: Text(selectedEventTitle),
             leading: BackButton(onPressed: closeEventView),
+            actions: [
+              if (_hostUserId == widget.currentUserId)
+                PopupMenuButton<String>(
+                  color: AppColors.surface,
+                  tooltip: 'Event options',
+                  onSelected: (value) {
+                    if (value == 'edit') _editEvent();
+                    if (value == 'delete') _deleteEvent();
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'edit', child: Text('Edit event')),
+                    PopupMenuItem(value: 'delete', child: Text('Delete event')),
+                  ],
+                ),
+            ],
           )
         : null,
     backgroundColor: AppColors.background,
@@ -114,6 +129,96 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
       ),
     ),
   );
+
+  Future<void> _editEvent() async {
+    final title = TextEditingController(text: selectedEventTitle);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Edit event'),
+        content: TextField(
+          controller: title,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Event name'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved != true || title.text.trim().isEmpty) {
+      title.dispose();
+      return;
+    }
+    try {
+      final updated = await widget.api.updateEvent(_eventId!, {
+        'title': title.text.trim(),
+      });
+      _setState(
+        () => _events = _events
+            .map(
+              (event) =>
+                  event is Map<String, Object?> && event['id'] == _eventId
+                  ? updated
+                  : event,
+            )
+            .toList(),
+      );
+      await _selectEvent(_eventId);
+    } catch (error) {
+      _setState(() => _error = _message(error));
+    } finally {
+      title.dispose();
+    }
+  }
+
+  Future<void> _deleteEvent() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete event?'),
+        content: const Text(
+          'This removes the event, its invitations, suggestions, and votes.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.api.deleteEvent(_eventId!);
+      widget.realtime?.disconnect();
+      _setState(() {
+        _events = _events
+            .where(
+              (event) =>
+                  event is! Map<String, Object?> || event['id'] != _eventId,
+            )
+            .toList();
+        _eventId = null;
+        _eventDetailView = false;
+        _queue = [];
+      });
+      widget.onEventViewChanged?.call(false);
+    } catch (error) {
+      _setState(() => _error = _message(error));
+    }
+  }
 
   void _openCreateView() {
     if (_creatingEvent) return;

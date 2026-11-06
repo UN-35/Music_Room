@@ -44,7 +44,7 @@ export class ProvidersController {
   constructor(private readonly providers: ProvidersService) {}
 
   @Get("catalog/tracks/search")
-  @ApiOperation({ summary: "Search the credential-free DemoProvider catalog" })
+  @ApiOperation({ summary: "Search the selected music provider catalog" })
   @ApiOkResponse({ type: [TrackResponseDto] })
   search(
     @Query() input: TrackSearchQueryDto,

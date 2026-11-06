@@ -33,6 +33,10 @@ export interface EnvironmentVariables extends Record<string, unknown> {
   GOOGLE_ANDROID_CLIENT_ID: string;
   GOOGLE_IOS_CLIENT_ID: string;
   GOOGLE_WEB_CLIENT_ID: string;
+  MUSIC_PROVIDER: "demo" | "spotify";
+  SPOTIFY_CLIENT_ID: string;
+  SPOTIFY_CLIENT_SECRET: string;
+  SPOTIFY_REDIRECT_URI: string;
 }
 
 function readSecret(config: Record<string, unknown>, key: string): string {
@@ -215,6 +219,36 @@ export function validateEnvironment(
   }
 
   const environment = appEnvironment as AppEnvironment;
+  const musicProvider =
+    readOptionalString(rawConfig, "MUSIC_PROVIDER") || "demo";
+  if (musicProvider !== "demo" && musicProvider !== "spotify") {
+    throw new Error("MUSIC_PROVIDER must be demo or spotify");
+  }
+  const spotifyRedirect = readUrl(
+    {
+      SPOTIFY_REDIRECT_URI:
+        readOptionalString(rawConfig, "SPOTIFY_REDIRECT_URI") ||
+        "http://127.0.0.1:3000/v1/providers/spotify/callback",
+    },
+    "SPOTIFY_REDIRECT_URI",
+    ["http:", "https:"],
+  );
+  const redirect = new URL(spotifyRedirect);
+  if (
+    redirect.username ||
+    redirect.password ||
+    redirect.hash ||
+    redirect.search ||
+    (redirect.protocol === "http:" &&
+      !["127.0.0.1", "[::1]"].includes(redirect.hostname)) ||
+    (environment === "production" &&
+      musicProvider === "spotify" &&
+      redirect.protocol !== "https:")
+  ) {
+    throw new Error(
+      "SPOTIFY_REDIRECT_URI must use HTTPS or an explicit development loopback IP, without query or fragment",
+    );
+  }
   const publicUrl = readUrl(config, "API_PUBLIC_URL", ["http:", "https:"]);
   const databaseUrl = readUrl(config, "DATABASE_URL", [
     "postgres:",
@@ -244,6 +278,13 @@ export function validateEnvironment(
   return {
     ...config,
     APP_ENV: environment,
+    MUSIC_PROVIDER: musicProvider,
+    SPOTIFY_CLIENT_ID: readOptionalString(rawConfig, "SPOTIFY_CLIENT_ID"),
+    SPOTIFY_CLIENT_SECRET: readOptionalString(
+      rawConfig,
+      "SPOTIFY_CLIENT_SECRET",
+    ),
+    SPOTIFY_REDIRECT_URI: spotifyRedirect,
     APP_VERSION: readRequiredString(config, "APP_VERSION"),
     API_HOST: readRequiredString(config, "API_HOST"),
     API_PORT: readPort(config, "API_PORT"),

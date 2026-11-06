@@ -7,6 +7,8 @@ import '../auth/data/client_metadata.dart';
 import '../auth/domain/auth_models.dart';
 
 abstract interface class ProviderClient {
+  Future<Map<String, Object?>> configuration();
+  Future<Map<String, Object?>> authorizeSpotify();
   Future<Map<String, Object?>> installation();
   Future<List<Object?>> installations();
   Future<List<Object?>> connections();
@@ -43,6 +45,14 @@ class ProviderApi implements ProviderClient {
        );
 
   final AuthenticatedHttpClient _client;
+
+  @override
+  Future<Map<String, Object?>> configuration() =>
+      _json('GET', '/v1/providers/config');
+
+  @override
+  Future<Map<String, Object?>> authorizeSpotify() =>
+      _json('POST', '/v1/providers/spotify/authorize');
 
   @override
   Future<Map<String, Object?>> installation() =>

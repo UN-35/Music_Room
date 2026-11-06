@@ -10,6 +10,45 @@ const validEnvironment = {
 };
 
 describe("validateEnvironment", () => {
+  it("selects demo by default and accepts Spotify configuration", () => {
+    expect(validateEnvironment(validEnvironment).MUSIC_PROVIDER).toBe("demo");
+    expect(
+      validateEnvironment({
+        ...validEnvironment,
+        MUSIC_PROVIDER: "spotify",
+        SPOTIFY_CLIENT_ID: "client",
+        SPOTIFY_CLIENT_SECRET: "secret",
+      }),
+    ).toMatchObject({
+      MUSIC_PROVIDER: "spotify",
+      SPOTIFY_CLIENT_ID: "client",
+      SPOTIFY_REDIRECT_URI:
+        "http://127.0.0.1:3000/v1/providers/spotify/callback",
+    });
+    expect(() =>
+      validateEnvironment({ ...validEnvironment, MUSIC_PROVIDER: "unknown" }),
+    ).toThrow("MUSIC_PROVIDER");
+  });
+
+  it("rejects insecure Spotify redirects and localhost aliases", () => {
+    for (const redirect of [
+      "http://localhost:3000/callback",
+      "http://example.com/callback",
+      "https://example.com/callback#fragment",
+    ]) {
+      expect(() =>
+        validateEnvironment({
+          ...validEnvironment,
+          SPOTIFY_REDIRECT_URI: redirect,
+        }),
+      ).toThrow("SPOTIFY_REDIRECT_URI");
+    }
+    expect(
+      validateEnvironment({ ...validEnvironment, SPOTIFY_REDIRECT_URI: "" })
+        .SPOTIFY_REDIRECT_URI,
+    ).toContain("127.0.0.1");
+  });
+
   it("applies safe non-secret defaults", () => {
     expect(validateEnvironment(validEnvironment)).toMatchObject({
       APP_ENV: "development",

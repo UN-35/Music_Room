@@ -1,4 +1,6 @@
 import { Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { SpotifyProvider } from "./spotify.provider";
 import { DataSource } from "typeorm";
 import { DemoProvider } from "./demo.provider";
 import { ProviderSecretsService } from "./provider-secrets.service";
@@ -19,9 +21,18 @@ export class ProviderRegistry {
     demo: DemoProvider,
     private readonly dataSource: DataSource,
     private readonly secrets: ProviderSecretsService,
+    spotify: SpotifyProvider,
+    config: ConfigService,
   ) {
-    this.providers = new Map<ProviderType, MusicProvider>([["demo", demo]]);
+    this.activeProvider = config.get<ProviderType>("MUSIC_PROVIDER", "demo");
+    this.providers = new Map<ProviderType, MusicProvider>(
+      this.activeProvider === "spotify"
+        ? [["spotify", spotify]]
+        : [["demo", demo]],
+    );
   }
+
+  readonly activeProvider: ProviderType;
 
   context(connection: ProviderConnectionEntity): ProviderContext {
     return {
