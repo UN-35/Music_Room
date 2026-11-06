@@ -72,7 +72,23 @@ export class CreateVoteEventDto {
   @IsPositive()
   maxAccuracyMeters?: number;
 }
-export class UpdateVoteEventDto extends CreateVoteEventDto {}
+export class UpdateVoteEventDto {
+  @ApiPropertyOptional({ minLength: 1, maxLength: 160 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 160)
+  title?: string;
+  @ApiPropertyOptional({ enum: ["public", "private"] })
+  @IsOptional()
+  @IsEnum(["public", "private"])
+  visibility?: VoteVisibility;
+  @ApiPropertyOptional({
+    enum: ["everyone", "invited_only", "location_and_time"],
+  })
+  @IsOptional()
+  @IsEnum(["everyone", "invited_only", "location_and_time"])
+  votingPolicy?: VotingPolicy;
+}
 export class SuggestTrackDto {
   @ApiProperty() @IsUUID() canonicalTrackId!: string;
   @ApiPropertyOptional({ type: LocationDto })
