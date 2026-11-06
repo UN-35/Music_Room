@@ -37,6 +37,7 @@ export const AUDIT_ACTIONS = {
   PlaybackStop: "playback.stop",
   PlaybackNext: "playback.next",
   VoteEventCreate: "vote_event.create",
+  VoteEventDelete: "vote_event.delete",
   VoteEventUpdate: "vote_event.update",
   VoteEventInvite: "vote_event.invite",
   VoteEventInviteRemove: "vote_event.invite_remove",

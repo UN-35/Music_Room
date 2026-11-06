@@ -58,6 +58,9 @@ class FakeGoogleIdentityGateway implements GoogleIdentityGateway {
   int signOutCount = 0;
 
   @override
+  Future<void> initialize() async {}
+
+  @override
   Future<String> obtainIdToken() async => token;
 
   @override

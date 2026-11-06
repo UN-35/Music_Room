@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../auth/application/auth_controller.dart';
 import '../auth/presentation/auth_screens.dart';
+import '../auth/presentation/google_account_dialog.dart';
 import '../config/app_flags.dart';
 import '../social/social_api.dart';
 import '../ui/app_colors.dart';
@@ -337,12 +338,20 @@ class AccountTabState extends State<AccountTab> {
                   _preferencesEditor(),
                   const _ProfileSectionLabel('LINKED ACCOUNTS'),
                   _accountRow(
-                    icon: Icons.account_circle_outlined,
+                    leading: Image.asset(
+                      'assets/google_g.png',
+                      width: 26,
+                      height: 26,
+                      excludeFromSemantics: true,
+                    ),
                     title: 'Google',
                     subtitle: user.googleLinked ? 'Linked' : 'Not linked',
                     action: user.hasPassword
                         ? TextButton(
-                            onPressed: widget.auth.busy
+                            onPressed:
+                                widget.auth.busy ||
+                                    (!user.googleLinked &&
+                                        !widget.auth.googleSignInAvailable)
                                 ? null
                                 : () => _confirmGoogleChange(
                                     context,
@@ -489,7 +498,8 @@ class AccountTabState extends State<AccountTab> {
 
   Widget _accountRow({
     Key? key,
-    required IconData icon,
+    IconData? icon,
+    Widget? leading,
     required String title,
     required String subtitle,
     Widget? action,
@@ -499,7 +509,7 @@ class AccountTabState extends State<AccountTab> {
     color: AppColors.surface,
     borderRadius: BorderRadius.circular(AppRadii.card),
     child: ListTile(
-      leading: Icon(icon, color: AppColors.textMuted),
+      leading: leading ?? Icon(icon, color: AppColors.textMuted),
       title: Text(title),
       subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
       trailing:
@@ -509,38 +519,10 @@ class AccountTabState extends State<AccountTab> {
   );
 
   Future<void> _confirmGoogleChange(BuildContext context, bool unlink) async {
-    final password = TextEditingController();
-    final confirmed = await showDialog<bool>(
+    await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(unlink ? 'Unlink Google' : 'Link Google'),
-        content: TextField(
-          controller: password,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'Confirm current password',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(unlink ? 'Unlink' : 'Continue'),
-          ),
-        ],
-      ),
+      builder: (_) => GoogleAccountDialog(auth: widget.auth, unlink: unlink),
     );
-    if (confirmed == true) {
-      if (unlink) {
-        await widget.auth.unlinkGoogle(password.text);
-      } else {
-        await widget.auth.linkGoogle(password.text);
-      }
-    }
-    password.dispose();
   }
 }
 
