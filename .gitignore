@@ -44,3 +44,5 @@ openapi/*.tmp
 
 # Local subject copy (provided separately by 42)
 music_room.pdf
+
+.playwright-mcp

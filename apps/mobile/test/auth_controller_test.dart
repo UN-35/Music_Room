@@ -7,6 +7,20 @@ import 'package:music_room/src/auth/domain/auth_models.dart';
 
 import 'support/auth_fakes.dart';
 
+class _GoogleTokenApi extends FakeAuthApi {
+  String? receivedToken;
+  GoogleAuthIntent? receivedIntent;
+  ApiFailure? googleFailure;
+
+  @override
+  Future<AuthTokens> google(String idToken, GoogleAuthIntent intent) async {
+    receivedToken = idToken;
+    receivedIntent = intent;
+    if (googleFailure != null) throw googleFailure!;
+    return tokens;
+  }
+}
+
 class _DelayedRefreshApi extends FakeAuthApi {
   final started = Completer<void>();
   final result = Completer<AuthTokens>();
@@ -46,6 +60,72 @@ class _DelayedWriteStorage extends MemorySessionStorage {
 }
 
 void main() {
+  for (final intent in GoogleAuthIntent.values) {
+    test(
+      'browser Google token is verified by the backend for $intent',
+      () async {
+        final api = _GoogleTokenApi();
+        final storage = MemorySessionStorage();
+        final controller = AuthController(
+          api,
+          storage,
+          FakeGoogleIdentityGateway(),
+        );
+        final success = await controller.googleAuthenticateWithToken(
+          intent,
+          'browser-id-token',
+        );
+        expect(success, isTrue);
+        expect(api.receivedToken, 'browser-id-token');
+        expect(api.receivedIntent, intent);
+        expect(controller.phase, AuthPhase.authenticated);
+        expect(await storage.readSession(), isNotNull);
+      },
+    );
+  }
+
+  test('an empty Google token cannot create a session', () async {
+    final api = _GoogleTokenApi();
+    final storage = MemorySessionStorage();
+    final controller = AuthController(
+      api,
+      storage,
+      FakeGoogleIdentityGateway(),
+    );
+    await controller.restore();
+    expect(
+      await controller.googleAuthenticateWithToken(GoogleAuthIntent.signIn, ''),
+      isFalse,
+    );
+    expect(api.receivedToken, isNull);
+    expect(controller.phase, AuthPhase.signedOut);
+    expect(await storage.readSession(), isNull);
+  });
+
+  test('a rejected Google token cannot create a session', () async {
+    final api = _GoogleTokenApi()
+      ..googleFailure = const ApiFailure(
+        code: 'INVALID_GOOGLE_CREDENTIAL',
+        message: 'Google authentication failed.',
+      );
+    final storage = MemorySessionStorage();
+    final controller = AuthController(
+      api,
+      storage,
+      FakeGoogleIdentityGateway(),
+    );
+    await controller.restore();
+    expect(
+      await controller.googleAuthenticateWithToken(
+        GoogleAuthIntent.signIn,
+        'rejected-token',
+      ),
+      isFalse,
+    );
+    expect(controller.phase, AuthPhase.signedOut);
+    expect(await storage.readSession(), isNull);
+  });
+
   test(
     'failed reauthentication cannot preserve a revoked storage write',
     () async {

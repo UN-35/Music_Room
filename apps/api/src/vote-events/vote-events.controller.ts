@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Patch,
   HttpCode,
   HttpStatus,
   Param,
@@ -27,6 +28,7 @@ import {
 } from "../common/request/client-metadata";
 import {
   CreateVoteEventDto,
+  UpdateVoteEventDto,
   AdvanceResponseDto,
   AdvanceVoteEventDto,
   QueueResponseDto,
@@ -51,6 +53,18 @@ export class VoteEventsController {
     @ClientMetadataParameter() c: ClientMetadata,
   ): Promise<Record<string, unknown>> {
     return this.service.create(p.userId, b, c);
+  }
+  @Patch(":id")
+  update(@Param("id", ParseUUIDPipe) id: string, @CurrentPrincipal() p: AuthPrincipal,
+    @Body() b: CreateVoteEventDto, @ClientMetadataParameter() c: ClientMetadata): Promise<Record<string, unknown>> {
+    return this.service.update(p.userId, id, b, c);
+  }
+  @Delete(":id")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse()
+  remove(@Param("id", ParseUUIDPipe) id: string, @CurrentPrincipal() p: AuthPrincipal,
+    @ClientMetadataParameter() c: ClientMetadata): Promise<void> {
+    return this.service.remove(p.userId, id, c);
   }
   @Get() @ApiOkResponse({ type: [VoteEventResponseDto] }) discover(
     @CurrentPrincipal() p: AuthPrincipal,

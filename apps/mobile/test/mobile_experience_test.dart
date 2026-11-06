@@ -199,8 +199,21 @@ class _SectionNavigator implements MusicRoomSectionNavigator {
 }
 
 class _Provider implements ProviderClient {
-  _Provider({this.fail = false});
+  _Provider({
+    this.fail = false,
+    this.provider = 'demo',
+    this.configured = true,
+  });
   final bool fail;
+  final String provider;
+  final bool configured;
+
+  @override
+  Future<Map<String, Object?>> configuration() =>
+      _value({'provider': provider, 'configured': configured});
+  @override
+  Future<Map<String, Object?>> authorizeSpotify() =>
+      _value({'authorizationUrl': 'https://accounts.spotify.com/authorize'});
 
   Future<T> _value<T>(T value) async {
     if (fail) throw Exception('raw provider exception');
@@ -484,6 +497,30 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
       expect(find.textContaining('database internals'), findsNothing);
       expect(find.textContaining('try again'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Spotify setup disables connection until server credentials exist',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        _app(
+          MusicDevicesScreen(
+            api: _Provider(provider: 'spotify', configured: false),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Spotify'), findsOneWidget);
+      expect(find.textContaining('setup is not complete'), findsOneWidget);
+      final button = find.ancestor(
+        of: find.text('Connect Spotify'),
+        matching: find.byType(FilledButton),
+      );
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      expect(find.textContaining('DemoProvider'), findsNothing);
     },
   );
 

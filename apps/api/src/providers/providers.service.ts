@@ -7,6 +7,7 @@ import {
   HttpException,
   HttpStatus,
   UnauthorizedException,
+  ForbiddenException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, In, Repository } from "typeorm";
@@ -65,9 +66,20 @@ export class ProvidersService {
     query: string,
     client: ClientMetadata,
   ): Promise<Record<string, unknown>[]> {
-    const provider = this.registry.get("demo");
+    const provider = this.registry.get(this.registry.activeProvider);
+    const connection =
+      provider.type === "spotify"
+        ? await this.connections.findOneBy({
+            userId,
+            provider: "spotify",
+            status: "connected",
+          })
+        : null;
     const providerTracks = await this.runProvider(() =>
-      provider.searchTracks(query),
+      provider.searchTracks(
+        query,
+        connection ? this.registry.context(connection) : undefined,
+      ),
     );
     const result = await Promise.all(
       providerTracks.map((track) =>
@@ -79,7 +91,7 @@ export class ProvidersService {
       action: AUDIT_ACTIONS.CatalogSearch,
       outcome: "success",
       client,
-      metadata: { provider: "demo" },
+      metadata: { provider: provider.type },
     });
     return result;
   }
@@ -106,6 +118,11 @@ export class ProvidersService {
     provider: "demo" | "spotify",
     client: ClientMetadata,
   ): Promise<Record<string, unknown>> {
+    if (provider === "spotify")
+      throw new BadRequestException({
+        code: "SPOTIFY_AUTH_REQUIRED",
+        message: "Use the Spotify authorization flow to connect your account.",
+      });
     try {
       this.registry.get(provider);
     } catch (error) {
@@ -297,6 +314,9 @@ export class ProvidersService {
       .createQueryBuilder("d")
       .innerJoin(ProviderConnectionEntity, "c", "c.id = d.connection_id")
       .where("c.user_id = :userId", { userId })
+      .andWhere("c.provider = :provider", {
+        provider: this.registry.activeProvider,
+      })
       .getMany();
     const connectionIds = [
       ...new Set(rows.map((device) => device.connectionId)),
@@ -335,7 +355,7 @@ export class ProvidersService {
       const locked = await repository
         .createQueryBuilder("d")
         .innerJoin(ProviderConnectionEntity, "c", "c.id = d.connection_id")
-        .setLock("pessimistic_write")
+        .setLock("pessimistic_write", undefined, ["d"])
         .where("d.id = :id AND c.user_id = :userId", { id, userId })
         .getOneOrFail();
       if (!locked.isAvailable || !locked.canPlay)
@@ -548,7 +568,7 @@ export class ProvidersService {
         ? error.message
         : "Music provider unavailable.";
     if (code === "authentication_required")
-      return new UnauthorizedException({
+      return new ForbiddenException({
         code: "PROVIDER_AUTH_REQUIRED",
         message,
       });

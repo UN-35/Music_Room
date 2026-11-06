@@ -18,6 +18,9 @@ import { ProviderSecretsService } from "./provider-secrets.service";
 import { ProviderRegistry } from "./provider.registry";
 import { ProvidersController } from "./providers.controller";
 import { ProvidersService } from "./providers.service";
+import { SpotifyProvider } from "./spotify.provider";
+import { SpotifyAccountsService } from "./spotify-accounts.service";
+import { SpotifyController } from "./spotify.controller";
 
 @Module({
   imports: [
@@ -33,9 +36,11 @@ import { ProvidersService } from "./providers.service";
     AuditModule,
     AuthModule,
   ],
-  controllers: [ProvidersController],
+  controllers: [ProvidersController, SpotifyController],
   providers: [
     DemoProvider,
+    SpotifyProvider,
+    SpotifyAccountsService,
     ProviderRegistry,
     ProviderSecretsService,
     ProvidersService,

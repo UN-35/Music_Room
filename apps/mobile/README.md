@@ -20,3 +20,10 @@ mode; profile mode requires a restart after code changes.
 The URL is also editable on the health screen, which makes evaluator/test endpoints
 switchable without rebuilding. Production builds must use HTTPS; debug Android allows
 cleartext HTTP only for local development.
+
+Google sign-in uses the Web OAuth client ID as the Android server client ID.
+`make mobile-run` and `make mobile-web-run` read `GOOGLE_WEB_CLIENT_ID` from the
+root `.env` and pass it to Flutter as `GOOGLE_SERVER_CLIENT_ID`. Direct Flutter
+commands need `--dart-define=GOOGLE_SERVER_CLIENT_ID=<web-client-id>` explicitly.
+For browser testing, authorize `http://localhost` and the preview's exact origin
+(for example `http://localhost:8080`) in the Web OAuth client's JavaScript origins.

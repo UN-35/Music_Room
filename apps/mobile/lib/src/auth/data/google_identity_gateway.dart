@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../domain/auth_models.dart';
 
 abstract interface class GoogleIdentityGateway {
   bool get isConfigured;
+  Future<void> initialize();
   Future<String> obtainIdToken();
   Future<void> signOut();
 }
@@ -21,7 +23,8 @@ class NativeGoogleIdentityGateway implements GoogleIdentityGateway {
   @override
   bool get isConfigured => serverClientId.trim().isNotEmpty;
 
-  Future<void> _initialize() {
+  @override
+  Future<void> initialize() {
     if (!isConfigured) {
       throw const ApiFailure(
         code: 'GOOGLE_NOT_CONFIGURED',
@@ -29,13 +32,14 @@ class NativeGoogleIdentityGateway implements GoogleIdentityGateway {
       );
     }
     return _initialization ??= GoogleSignIn.instance.initialize(
-      serverClientId: serverClientId,
+      clientId: kIsWeb ? serverClientId.trim() : null,
+      serverClientId: kIsWeb ? null : serverClientId.trim(),
     );
   }
 
   @override
   Future<String> obtainIdToken() async {
-    await _initialize();
+    await initialize();
     final account = await GoogleSignIn.instance.authenticate();
     final idToken = account.authentication.idToken;
     if (idToken == null || idToken.isEmpty) {
