@@ -1,6 +1,8 @@
 import {
   Controller,
   Get,
+  HttpException,
+  Logger,
   Post,
   Query,
   Res,
@@ -20,10 +22,13 @@ import {
 } from "../common/request/client-metadata";
 import { SpotifyAccountsService } from "./spotify-accounts.service";
 import { ProviderRegistry } from "./provider.registry";
+import { ProviderError } from "./provider.types";
 
 @ApiTags("providers")
 @Controller({ path: "providers", version: "1" })
 export class SpotifyController {
+  private readonly logger = new Logger(SpotifyController.name);
+
   constructor(
     private readonly spotify: SpotifyAccountsService,
     private readonly registry: ProviderRegistry,
@@ -72,6 +77,8 @@ export class SpotifyController {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Referrer-Policy", "no-referrer");
     let success = false;
+    let failureMessage =
+      "The request expired or Spotify could not complete the connection. Return to Music Room to try again.";
     try {
       if (
         typeof state !== "string" ||
@@ -81,15 +88,59 @@ export class SpotifyController {
         throw new Error("Invalid callback");
       await this.spotify.callback(state, code, Boolean(error), client);
       success = true;
-    } catch {
-      // Do not reflect OAuth codes, tokens, state, or upstream error details.
+    } catch (failure) {
+      // Log only a safe failure category. Never include callback query values,
+      // OAuth codes, tokens, or upstream error descriptions.
+      const category = this.failureCategory(failure);
+      this.logger.warn(`Spotify OAuth callback failed (${category}).`);
+      failureMessage = this.failureMessage(failure);
     }
+    const message = success
+      ? "Return to Music Room and sync your devices. You can close this tab."
+      : failureMessage;
     response
       .status(success ? 200 : 400)
       .type("html")
       .send(
-        `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Music Room · Spotify</title><body style="background:#15171b;color:#fff;font:16px system-ui;padding:48px;max-width:520px;margin:auto"><h1>${success ? "Spotify connected" : "Spotify connection incomplete"}</h1><p>${success ? "Return to Music Room and sync your devices. You can close this tab." : "The request expired, was cancelled, or Spotify could not grant access. Return to Music Room to try again. Check the app’s test-user list and Spotify configuration if this continues."}</p></body></html>`,
+        `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Music Room · Spotify</title><body style="background:#15171b;color:#fff;font:16px system-ui;padding:48px;max-width:520px;margin:auto"><h1>${success ? "Spotify connected" : "Spotify connection incomplete"}</h1><p>${this.escapeHtml(message)}</p></body></html>`,
       );
+  }
+
+  private failureCategory(error: unknown): string {
+    if (error instanceof ProviderError) return `provider_${error.code}`;
+    if (error instanceof HttpException) {
+      const body = error.getResponse();
+      if (typeof body === "object" && body !== null && "code" in body) {
+        const code = body.code;
+        if (typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code))
+          return code.toLowerCase();
+      }
+      return `http_${error.getStatus()}`;
+    }
+    return error instanceof Error ? error.name : "unknown";
+  }
+
+  private failureMessage(error: unknown): string {
+    if (error instanceof ProviderError) return error.message;
+    if (error instanceof HttpException) {
+      const body = error.getResponse();
+      if (typeof body === "object" && body !== null && "code" in body) {
+        if (body.code === "SPOTIFY_AUTH_CANCELLED")
+          return "Spotify access was cancelled. Return to Music Room and connect again when you’re ready.";
+        if (body.code === "SPOTIFY_STATE_INVALID")
+          return "This connection request expired or was already used. Return to Music Room and start a new connection.";
+      }
+    }
+    return "Spotify could not complete the connection. Return to Music Room and try again.";
+  }
+
+  private escapeHtml(value: string): string {
+    return value
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
   }
 
   private assertEnabled(): void {

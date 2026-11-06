@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../app/authenticated_scaffold.dart';
 import '../auth/application/auth_controller.dart';
 import '../auth/domain/auth_models.dart';
+import '../ui/app_colors.dart';
 import '../ui/music_room_ui.dart';
 import 'provider_api.dart';
+import 'spotify_auth_launcher.dart';
 
 class MusicDevicesScreen extends StatefulWidget {
   const MusicDevicesScreen({
@@ -105,16 +106,18 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
     });
     try {
       if (provider == 'spotify' && connection?['status'] != 'connected') {
-        final authorization = await api.authorizeSpotify();
+        final opened = await launchSpotifyAuthorization(() async {
+          final authorization = await api.authorizeSpotify();
+          final uri = Uri.parse(authorization['authorizationUrl']! as String);
+          if (uri.scheme != 'https' || uri.host != 'accounts.spotify.com') {
+            throw const ApiFailure(
+              message: 'Invalid Spotify authorization URL.',
+            );
+          }
+          return uri;
+        });
         if (!mounted) return;
-        final uri = Uri.parse(authorization['authorizationUrl']! as String);
-        if (uri.scheme != 'https' ||
-            uri.host != 'accounts.spotify.com' ||
-            !await launchUrl(
-              uri,
-              mode: LaunchMode.externalApplication,
-              webOnlyWindowName: '_blank',
-            )) {
+        if (!opened) {
           throw const ApiFailure(
             message:
                 'Could not open Spotify. Allow the browser tab and try again.',
@@ -278,48 +281,25 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
     }
     return _scaffold(
       ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
         children: [
           if (error != null) AppErrorState(message: error!, onRetry: _load),
           Text(
-            'This phone/app',
-            style: Theme.of(context).textTheme.titleMedium,
+            'Bring your music into the room',
+            style: Theme.of(context).textTheme.headlineSmall,
           ),
-          Text('${installations.length} registered installation(s)'),
-          const Divider(),
-          Text(providerLabel, style: Theme.of(context).textTheme.titleMedium),
-          if (!configured)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                'Spotify setup is not complete yet. Please try again later.',
-              ),
-            ),
-          AppStatusChip(
-            label: connection?['status'] == 'connected'
-                ? 'Connected'
-                : 'Not connected',
-            tone: connection?['status'] == 'connected'
-                ? AppStatusTone.positive
-                : AppStatusTone.warning,
+          const SizedBox(height: 6),
+          Text(
+            'Connect a music provider to search tracks and play them on your devices.',
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: AppColors.textMuted),
           ),
-          const SizedBox(height: 8),
-          FilledButton.icon(
-            onPressed: configured && !connecting ? _connectAndSync : null,
-            icon: const Icon(Icons.sync),
-            label: Text(
-              connecting
-                  ? 'Waiting for Spotify…'
-                  : provider == 'spotify' &&
-                        connection?['status'] != 'connected'
-                  ? 'Connect Spotify'
-                  : 'Connect and sync devices',
-            ),
-          ),
+          const SizedBox(height: 20),
+          _providerCard(context),
           if (connecting && provider == 'spotify')
             TextButton(
               onPressed: _cancelConnection,
-              child: const Text('Cancel'),
+              child: const Text('Cancel connection'),
             ),
           if (connection != null && connection!['status'] == 'connected')
             TextButton.icon(
@@ -327,37 +307,68 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
               icon: const Icon(Icons.link_off),
               label: const Text('Disconnect provider'),
             ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
+          AppSectionHeader(
+            'Find music',
+            subtitle: 'Search the catalog and play a preview on a device.',
+          ),
           TextField(
             controller: query,
             onSubmitted: (_) => _search(),
             decoration: InputDecoration(
-              labelText: 'Search $providerLabel',
+              hintText: 'Search songs, artists, or albums',
+              prefixIcon: const Icon(Icons.search_rounded),
               suffixIcon: IconButton(
+                tooltip: 'Search',
                 onPressed: _search,
-                icon: const Icon(Icons.search),
+                icon: const Icon(Icons.arrow_forward_rounded),
               ),
             ),
           ),
-          for (final item in tracks) _trackTile(item as Map<String, Object?>),
-          const Divider(),
-          Text(
+          if (tracks.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Card(
+              child: Column(
+                children: [
+                  for (var index = 0; index < tracks.length; index++) ...[
+                    if (index > 0) const Divider(height: 1, indent: 16),
+                    _trackTile(tracks[index] as Map<String, Object?>),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          AppSectionHeader(
             'Playback devices',
-            style: Theme.of(context).textTheme.titleMedium,
+            subtitle: connection?['status'] == 'connected'
+                ? 'Choose where the room should play music.'
+                : 'Connect your account to discover available devices.',
           ),
           if (devices.isEmpty)
-            AppEmptyState(
-              icon: Icons.speaker_group_outlined,
-              title: 'No playback devices',
-              message: connection?['status'] == 'connected'
-                  ? provider == 'spotify'
-                        ? 'Open Spotify on your phone or computer, then sync your devices.'
-                        : 'Sync DemoProvider to discover simulated devices.'
-                  : 'Connect $providerLabel before syncing playback devices.',
-              action: FilledButton.icon(
-                onPressed: configured && !connecting ? _connectAndSync : null,
-                icon: const Icon(Icons.sync),
-                label: const Text('Connect and sync'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 24,
+                ),
+                child: AppEmptyState(
+                  icon: Icons.speaker_group_outlined,
+                  title: 'No devices yet',
+                  message: connection?['status'] == 'connected'
+                      ? provider == 'spotify'
+                            ? 'Open Spotify on your phone or computer, then sync to find your devices.'
+                            : 'Sync DemoProvider to discover simulated devices.'
+                      : 'Connect $providerLabel to find devices ready to play.',
+                  action: connection?['status'] == 'connected'
+                      ? OutlinedButton.icon(
+                          onPressed: configured && !connecting
+                              ? _connectAndSync
+                              : null,
+                          icon: const Icon(Icons.sync_rounded),
+                          label: const Text('Sync devices'),
+                        )
+                      : null,
+                ),
               ),
             ),
           RadioGroup<String>(
@@ -365,12 +376,133 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
             onChanged: (value) => setState(() => selectedDevice = value),
             child: Column(
               children: [
-                for (final item in devices)
-                  _deviceTile(item as Map<String, Object?>),
+                for (final item in devices) ...[
+                  const SizedBox(height: 8),
+                  Card(child: _deviceTile(item as Map<String, Object?>)),
+                ],
               ],
             ),
           ),
+          const SizedBox(height: 24),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.devices_other_rounded),
+              title: const Text('This app'),
+              subtitle: Text(
+                '${installations.length} registered ${installations.length == 1 ? 'installation' : 'installations'}',
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _providerCard(BuildContext context) {
+    final connected = connection?['status'] == 'connected';
+    final isSpotify = provider == 'spotify';
+    final label = connecting
+        ? 'Waiting for Spotify…'
+        : connected
+        ? 'Sync devices'
+        : isSpotify
+        ? 'Connect Spotify'
+        : 'Connect and sync devices';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: isSpotify
+                        ? const Color(0xFF1DB954).withValues(alpha: 0.14)
+                        : AppColors.surfaceHighlight,
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  alignment: Alignment.center,
+                  child: isSpotify
+                      ? const _SpotifyLogo(size: 28)
+                      : Icon(
+                          Icons.graphic_eq_rounded,
+                          color: AppColors.accent,
+                          size: 27,
+                        ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        providerLabel,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        connected ? 'Ready to play' : 'Music provider',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: AppColors.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                AppStatusChip(
+                  label: connected ? 'Connected' : 'Not connected',
+                  tone: connected
+                      ? AppStatusTone.positive
+                      : AppStatusTone.warning,
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              connected
+                  ? 'Your account is linked. Sync to see the devices currently available in Spotify.'
+                  : 'Link your account to search tracks and use your playback devices in Music Room.',
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: AppColors.textMuted),
+            ),
+            if (!configured) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Spotify setup is not complete yet. Please try again later.',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: AppColors.surfaceRaised,
+                  foregroundColor: AppColors.textPrimary,
+                  side: BorderSide(color: AppColors.divider),
+                ),
+                onPressed: configured && !connecting ? _connectAndSync : null,
+                icon: connecting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : isSpotify && !connected
+                    ? const _SpotifyLogo(size: 22)
+                    : Icon(
+                        connected ? Icons.sync_rounded : Icons.link_rounded,
+                        size: 21,
+                      ),
+                label: Text(label),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -389,6 +521,7 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
 
   Widget _deviceTile(Map<String, Object?> device) => RadioListTile<String>(
     value: device['id']! as String,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
     title: Text(device['displayName']! as String),
     subtitle: Text(
       '${device['deviceType']} · ${device['playbackStatus'] ?? 'stopped'}',
@@ -409,4 +542,49 @@ class _MusicDevicesScreenState extends State<MusicDevicesScreen> {
       ],
     ),
   );
+}
+
+class _SpotifyLogo extends StatelessWidget {
+  const _SpotifyLogo({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: CustomPaint(painter: _SpotifyLogoPainter()),
+  );
+}
+
+class _SpotifyLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final circle = Paint()..color = const Color(0xFF1DB954);
+    canvas.drawCircle(size.center(Offset.zero), size.width / 2, circle);
+
+    final line = Paint()
+      ..color = const Color(0xFF101012)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.width * 0.075
+      ..strokeCap = StrokeCap.round;
+    final arcs = [
+      (0.23, 0.34, 0.77, 0.43),
+      (0.27, 0.49, 0.74, 0.56),
+      (0.31, 0.63, 0.70, 0.68),
+    ];
+    for (final (left, top, right, bottom) in arcs) {
+      final path = Path()
+        ..moveTo(size.width * left, size.height * top)
+        ..quadraticBezierTo(
+          size.width * 0.52,
+          size.height * (top - 0.12),
+          size.width * right,
+          size.height * bottom,
+        );
+      canvas.drawPath(path, line);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpotifyLogoPainter oldDelegate) => false;
 }

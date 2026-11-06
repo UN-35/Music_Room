@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
 import type { DataSource } from "typeorm";
 import { AuthSessionEntity } from "../auth/entities/auth-session.entity";
@@ -142,24 +141,24 @@ function setup(): {
 describe("Spotify account authorization", () => {
   afterEach(() => jest.restoreAllMocks());
 
-  it("uses a single-use expiring state, PKCE, and a backend callback without client secrets in the URL", async () => {
+  it("uses a single-use expiring state and a confidential backend callback", async () => {
     const { service, states, redis } = setup();
     const { authorizationUrl } = await service.authorize(principal, client);
     const url = new URL(authorizationUrl);
     const pending = JSON.parse([...states.values()][0]!) as {
       userId: string;
       sessionId: string;
-      verifier: string;
+      verifier?: string;
     };
     expect(url.origin).toBe("https://accounts.spotify.com");
     expect(url.searchParams.get("redirect_uri")).toBe(
       "http://127.0.0.1:3000/v1/providers/spotify/callback",
     );
-    expect(url.searchParams.get("code_challenge")).toBe(
-      createHash("sha256").update(pending.verifier).digest("base64url"),
-    );
+    expect(url.searchParams.has("code_challenge")).toBe(false);
+    expect(url.searchParams.has("code_challenge_method")).toBe(false);
     expect(url.searchParams.has("client_secret")).toBe(false);
     expect(pending).toMatchObject({ userId: "user", sessionId: "session" });
+    expect(pending.verifier).toBeUndefined();
     expect(redis.putExpiring.mock.calls[0]).toHaveLength(3);
     expect(redis.putExpiring.mock.calls[0]![2]).toBe(600);
   });
@@ -181,6 +180,16 @@ describe("Spotify account authorization", () => {
       (await service.authorize(principal, client)).authorizationUrl,
     ).searchParams.get("state")!;
     await service.callback(state, "authorization-code", false, client);
+    const [tokenUrl, tokenRequest] = fetchMock.mock.calls[0]!;
+    const tokenBody = new URLSearchParams(tokenRequest?.body as string);
+    expect(tokenUrl).toBe("https://accounts.spotify.com/api/token");
+    expect(tokenRequest?.headers).toMatchObject({
+      Authorization: `Basic ${Buffer.from("client:secret").toString("base64")}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    });
+    expect(tokenBody.get("grant_type")).toBe("authorization_code");
+    expect(tokenBody.get("code")).toBe("authorization-code");
+    expect(tokenBody.has("code_verifier")).toBe(false);
     const values = manager.query.mock.calls[0]![1];
     expect(values[0]).toBe("user");
     expect(values[1]).toBe("spotify-user");

@@ -57,10 +57,9 @@ export class SpotifyAccountsService {
   ): Promise<{ authorizationUrl: string }> {
     this.assertConfigured();
     const state = randomBytes(32).toString("base64url");
-    const verifier = randomBytes(48).toString("base64url");
     await this.redis.putExpiring(
       this.stateKey(state),
-      JSON.stringify({ ...principal, verifier }),
+      JSON.stringify(principal),
       600,
     );
     const query = new URLSearchParams({
@@ -69,8 +68,6 @@ export class SpotifyAccountsService {
       redirect_uri: this.config.getOrThrow<string>("SPOTIFY_REDIRECT_URI"),
       scope: SCOPES.join(" "),
       state,
-      code_challenge_method: "S256",
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     });
     await this.audit.record({
       actorUserId: principal.userId,
@@ -102,7 +99,6 @@ export class SpotifyAccountsService {
     const pending = JSON.parse(stored) as {
       userId: string;
       sessionId: string;
-      verifier: string;
     };
     const session = await this.dataSource
       .getRepository(AuthSessionEntity)
@@ -121,7 +117,6 @@ export class SpotifyAccountsService {
       new URLSearchParams({
         grant_type: "authorization_code",
         code,
-        code_verifier: pending.verifier,
         redirect_uri: this.config.getOrThrow<string>("SPOTIFY_REDIRECT_URI"),
       }),
     );
@@ -283,14 +278,32 @@ export class SpotifyAccountsService {
           "Spotify is busy. Please try again later.",
           Number(response.headers.get("retry-after")) || 1,
         );
-      if (
-        response.status === 401 ||
-        (response.status === 400 && url.endsWith("/api/token"))
-      )
+      if (response.status === 401)
         throw new ProviderError(
           "authentication_required",
           "Reconnect your Spotify account in Music and devices.",
         );
+      if (response.status === 400 && url.endsWith("/api/token")) {
+        const tokenError = await response
+          .clone()
+          .json()
+          .then((body: { error?: unknown }) => body.error)
+          .catch(() => undefined);
+        if (tokenError === "invalid_client")
+          throw new ProviderError(
+            "unavailable",
+            "Spotify rejected the configured client credentials. Check that the client ID and secret belong to the same Spotify app.",
+          );
+        if (tokenError === "invalid_grant")
+          throw new ProviderError(
+            "authentication_required",
+            "Spotify rejected the authorization code. Start a new connection and verify the redirect URI matches exactly.",
+          );
+        throw new ProviderError(
+          "authentication_required",
+          "Spotify could not exchange the authorization code. Start a new connection and try again.",
+        );
+      }
       if (response.status === 403)
         throw new ProviderError(
           "unsupported",
