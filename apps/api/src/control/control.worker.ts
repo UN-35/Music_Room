@@ -486,6 +486,16 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
             )
             .find((mapping) => mapping !== undefined)?.canonicalTrackId ?? null;
       }
+      // A seek/skip/pause on this device changes when the song of any event
+      // playing on it ends: have the event autoplay look again right away.
+      await manager.query(
+        `UPDATE vote_events e SET autoplay_check_at = now()
+           FROM playback_devices d
+          WHERE d.provider_device_id = (SELECT provider_device_id FROM playback_devices WHERE id = $1)
+            AND e.playback_device_id = d.id
+            AND (e.autoplay_enabled OR e.autoplay_advance_id IS NOT NULL)`,
+        [command.deviceId],
+      );
       command.status = "succeeded";
       command.providerErrorCode = null;
       command.providerResult = state.stateUnavailable
