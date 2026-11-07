@@ -11,10 +11,15 @@ export class SmtpEmailService implements EmailSender {
 
   constructor(config: ConfigService) {
     this.from = config.getOrThrow<string>("SMTP_FROM");
+    const port = config.getOrThrow<number>("SMTP_PORT");
+    const user = config.get<string>("SMTP_USER") ?? "";
+    const pass = config.get<string>("SMTP_PASSWORD") ?? "";
     this.transporter = nodemailer.createTransport({
       host: config.getOrThrow<string>("SMTP_HOST"),
-      port: config.getOrThrow<number>("SMTP_PORT"),
-      secure: false,
+      port,
+      // Port 465 is implicit TLS; other ports upgrade with STARTTLS when offered.
+      secure: port === 465,
+      ...(user ? { auth: { user, pass } } : {}),
     });
   }
 

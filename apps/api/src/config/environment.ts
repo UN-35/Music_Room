@@ -30,6 +30,8 @@ export interface EnvironmentVariables extends Record<string, unknown> {
   SMTP_HOST: string;
   SMTP_PORT: number;
   SMTP_FROM: string;
+  SMTP_USER: string;
+  SMTP_PASSWORD: string;
   GOOGLE_ANDROID_CLIENT_ID: string;
   GOOGLE_IOS_CLIENT_ID: string;
   GOOGLE_WEB_CLIENT_ID: string;
@@ -208,6 +210,8 @@ export function validateEnvironment(
     SMTP_HOST: rawConfig.SMTP_HOST ?? "localhost",
     SMTP_PORT: rawConfig.SMTP_PORT ?? 1025,
     SMTP_FROM: rawConfig.SMTP_FROM ?? "no-reply@music-room.local",
+    SMTP_USER: rawConfig.SMTP_USER ?? "",
+    SMTP_PASSWORD: rawConfig.SMTP_PASSWORD ?? "",
     GOOGLE_ANDROID_CLIENT_ID: rawConfig.GOOGLE_ANDROID_CLIENT_ID ?? "",
     GOOGLE_IOS_CLIENT_ID: rawConfig.GOOGLE_IOS_CLIENT_ID ?? "",
     GOOGLE_WEB_CLIENT_ID: rawConfig.GOOGLE_WEB_CLIENT_ID ?? "",
@@ -355,6 +359,8 @@ export function validateEnvironment(
     SMTP_HOST: readRequiredString(config, "SMTP_HOST"),
     SMTP_PORT: readPort(config, "SMTP_PORT"),
     SMTP_FROM: readRequiredString(config, "SMTP_FROM"),
+    SMTP_USER: readOptionalString(config, "SMTP_USER"),
+    SMTP_PASSWORD: readOptionalString(config, "SMTP_PASSWORD"),
     GOOGLE_ANDROID_CLIENT_ID: readOptionalString(
       config,
       "GOOGLE_ANDROID_CLIENT_ID",
