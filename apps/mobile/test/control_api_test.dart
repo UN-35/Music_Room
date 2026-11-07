@@ -19,6 +19,39 @@ class _Metadata implements ClientMetadataProvider {
 }
 
 void main() {
+  test(
+    'starts playlist using play permission on the selected shared device',
+    () async {
+      final api = ControlApi(
+        Uri.parse('https://music-room.test'),
+        _Metadata(),
+        accessToken: () => 'access',
+        refreshSession: () => throw const ApiFailure(message: 'unexpected'),
+        invalidateSession: () async {},
+        client: MockClient((request) async {
+          expect(
+            request.url.path,
+            '/v1/control/devices/selected-device/commands',
+          );
+          expect(jsonDecode(request.body), {
+            'type': 'play',
+            'playlistId': 'playlist-id',
+            'clientMutationId': 'mutation-id',
+            'grantId': 'grant-id',
+          });
+          return http.Response('{"id":"command","status":"pending"}', 202);
+        }),
+      );
+      final result = await api.playPlaylist(
+        deviceId: 'selected-device',
+        playlistId: 'playlist-id',
+        clientMutationId: 'mutation-id',
+        grantId: 'grant-id',
+      );
+      expect(result['status'], 'pending');
+    },
+  );
+
   test('uses control REST routes and sends canonical track ids', () async {
     final requests = <http.Request>[];
     final api = ControlApi(

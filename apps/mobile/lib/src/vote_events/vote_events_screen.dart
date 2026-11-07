@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../auth/domain/auth_models.dart';
 import '../playlists/playlist_api.dart';
 import '../providers/provider_api.dart';
+import '../social/listener_profile_screen.dart';
 import '../social/social_api.dart';
 import '../ui/app_colors.dart';
 import '../ui/music_room_ui.dart';
@@ -64,6 +65,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
   List<Map<String, Object?>> _playlists = [];
   String? _selectedPlaylistId;
   bool _startingPlaylist = false;
+  bool _advancing = false;
   List<Object?> _invitations = <Object?>[];
   bool _locationRationaleShown = false;
   LocationAccessProblem? _locationProblem;
@@ -131,8 +133,8 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
             _eventOverview(context),
             if (_hostUserId == widget.currentUserId && widget.socialApi != null)
               _inviteSection(context),
-            _suggestTrackSection(context),
-            _heading('UP NEXT · LIVE RANKING'),
+            _queueHeader(),
+            if (!_hasTracks) _suggestTrackSection(context),
             ..._queueWidgets(),
           ],
         ),
@@ -252,27 +254,10 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     Map<String, String> options,
     String selected,
     ValueChanged<String> onSelected,
-  ) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: options.entries
-        .map(
-          (entry) => ChoiceChip(
-            label: Text(entry.value),
-            selected: selected == entry.key,
-            onSelected: (_) => update(() => onSelected(entry.key)),
-            selectedColor: AppColors.accent,
-            labelStyle: TextStyle(
-              color: selected == entry.key
-                  ? AppColors.onAccent
-                  : AppColors.textMuted,
-              fontWeight: FontWeight.w700,
-            ),
-            backgroundColor: AppColors.surfaceHighlight,
-            side: BorderSide.none,
-          ),
-        )
-        .toList(),
+  ) => _segmentedOptions(
+    options: options,
+    selected: selected,
+    onSelected: (value) => update(() => onSelected(value)),
   );
 
   Future<void> _deleteEvent() async {
@@ -644,13 +629,16 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
   }
 
   Future<void> _advance() async {
-    if (_eventId == null) return;
+    if (_eventId == null || _advancing) return;
+    _setState(() => _advancing = true);
     try {
       final result = await widget.api.advance(_eventId!);
       _advanceId = result['advanceId'] as String?;
       await _refreshQueue();
     } catch (error) {
       if (mounted) _setState(() => _error = _message(error));
+    } finally {
+      if (mounted) _setState(() => _advancing = false);
     }
   }
 
@@ -810,7 +798,8 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
                     label: const Text('Open settings'),
                   ),
                 ),
-              if (_loading) const AppLoadingState(label: 'Loading events…'),
+              if (_loading)
+                const MusicRoomSkeleton(key: Key('events-skeleton')),
               _eventsHeader(context),
               if (_events.isEmpty && !_loading) _emptyEventsState(context),
               ..._events.whereType<Map<String, Object?>>().map(_eventTile),
@@ -1125,30 +1114,68 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
   );
 
   Widget _inviteSection(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 24),
+    padding: const EdgeInsets.only(top: 16),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionLabel('INVITE FRIENDS'),
-        OutlinedButton.icon(
-          key: const Key('event-find-listeners'),
-          style: _eventActionButtonStyle,
-          onPressed: widget.socialApi == null
-              ? null
-              : () => _openEventSearch(_EventSearchKind.listeners),
-          icon: const Icon(Icons.person_search_rounded),
-          label: const Text('Find listeners'),
+        Row(
+          children: [
+            Expanded(child: _sectionLabel('INVITED FRIENDS')),
+            IconButton(
+              key: const Key('event-find-listeners'),
+              tooltip: 'Find listeners',
+              onPressed: () => _openEventSearch(_EventSearchKind.listeners),
+              icon: const Icon(Icons.person_add_outlined),
+            ),
+          ],
         ),
+        if (_invitations.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'No listeners invited yet.',
+              style: TextStyle(color: AppColors.textMuted),
+            ),
+          ),
+        for (final invitation in _invitations.whereType<Map<String, Object?>>())
+          Builder(
+            builder: (context) {
+              final user = invitation['user'] as Map? ?? {};
+              final public = user['public'] as Map? ?? {};
+              final name =
+                  '${public['displayName'] ?? user['displayName'] ?? 'Listener'}';
+              return ListTile(
+                onTap: widget.socialApi == null || user['id'] == null
+                    ? null
+                    : () => openListenerProfile(
+                        context,
+                        widget.socialApi!,
+                        user['id'] as String,
+                      ),
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  child: Text(name.substring(0, 1).toUpperCase()),
+                ),
+                title: Text(name),
+                trailing: IconButton(
+                  tooltip: 'Remove invitation',
+                  onPressed: user['id'] == null
+                      ? null
+                      : () => _removeInvitation(user['id'] as String),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              );
+            },
+          ),
       ],
     ),
   );
 
   Widget _suggestTrackSection(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 24),
+    padding: const EdgeInsets.only(bottom: 12),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionLabel(_hasTracks ? 'SUGGEST A TRACK' : 'START WITH PLAYLIST'),
         OutlinedButton.icon(
           key: Key(_hasTracks ? 'event-suggest-track' : 'event-start-playlist'),
           style: _eventActionButtonStyle,
@@ -1158,7 +1185,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
               ? () => _openEventSearch(_EventSearchKind.tracks)
               : _startWithPlaylist,
           icon: Icon(
-            _hasTracks ? Icons.search_rounded : Icons.queue_music_rounded,
+            _hasTracks ? Icons.music_note_rounded : Icons.queue_music_rounded,
           ),
           label: Text(
             _startingPlaylist
@@ -1178,16 +1205,25 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
   );
 
   Future<void> _openEventSearch(_EventSearchKind kind) async {
-    await showDialog<void>(
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (context) => _EventSearchDialog(
-        kind: kind,
-        socialApi: widget.socialApi,
-        voteEventsApi: widget.api,
-        invitations: _invitations,
-        onInvite: _inviteListener,
-        onRemoveInvitation: _removeInvitation,
-        onSuggest: _suggest,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.surface,
+      constraints: const BoxConstraints(maxWidth: 760),
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: _EventSearchDialog(
+          kind: kind,
+          socialApi: widget.socialApi,
+          voteEventsApi: widget.api,
+          invitations: _invitations,
+          onInvite: _inviteListener,
+          onRemoveInvitation: _removeInvitation,
+          onSuggest: _suggest,
+        ),
       ),
     );
   }
@@ -1281,16 +1317,41 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
       ],
     ),
   );
-  Widget _heading(String value) => Padding(
+  Widget _queueHeader() => Padding(
     padding: const EdgeInsets.only(top: 24, bottom: 10),
-    child: Text(
-      value,
-      style: TextStyle(
-        color: AppColors.textMuted,
-        fontSize: 12,
-        fontWeight: FontWeight.w800,
-        letterSpacing: 1.3,
-      ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            'UP NEXT · LIVE RANKING',
+            style: TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.3,
+            ),
+          ),
+        ),
+        if (_hasTracks)
+          IconButton(
+            key: const Key('event-suggest-track'),
+            tooltip: 'Suggest a track',
+            onPressed: () => _openEventSearch(_EventSearchKind.tracks),
+            icon: const Icon(Icons.music_note_rounded),
+          ),
+        if (isCurrentUserEventHost)
+          IconButton(
+            key: const Key('event-advance'),
+            tooltip: 'Advance next winner',
+            onPressed: _hasTracks && !_advancing ? _advance : null,
+            icon: _advancing
+                ? const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.swap_vert_rounded),
+          ),
+      ],
     ),
   );
 
@@ -1374,7 +1435,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     if (values is! List || values.isEmpty) return [_emptyQueueState()];
     final queue = _queue.first as Map<String, Object?>;
     final rows = <Widget>[
-      if (queue['playbackStatus'] != null)
+      if (queue['playbackStatus'] == 'failed')
         ListTile(
           title: Text('Playback: ${queue['playbackStatus']}'),
           subtitle: Text('${queue['playbackError'] ?? ''}'),
@@ -1418,13 +1479,15 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: IconButton.filledTonal(
+          trailing: IconButton(
             tooltip: item['hasVoted'] == true
                 ? 'Voted'
                 : 'Vote for this suggestion',
             onPressed: () => _vote('${item['id']}'),
             icon: Icon(
-              Icons.keyboard_arrow_up_rounded,
+              item['hasVoted'] == true
+                  ? Icons.keyboard_double_arrow_up_rounded
+                  : Icons.keyboard_arrow_up_rounded,
               color: item['hasVoted'] == true
                   ? AppColors.accent
                   : AppColors.textMuted,
@@ -1433,16 +1496,6 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
         );
       }),
     ];
-    if (_hostUserId == widget.currentUserId) {
-      rows.insert(
-        0,
-        FilledButton.icon(
-          onPressed: _advance,
-          icon: const Icon(Icons.skip_next),
-          label: const Text('Advance next winner'),
-        ),
-      );
-    }
     return rows;
   }
 
@@ -1659,40 +1712,36 @@ class _EventSearchDialogState extends State<_EventSearchDialog> {
         MediaQuery.sizeOf(context).height -
         MediaQuery.viewInsetsOf(context).bottom -
         32;
-    return Dialog(
-      backgroundColor: AppColors.surface,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-      child: SizedBox(
-        width: 560,
-        height: (availableHeight * 0.9).clamp(300.0, 760.0),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _isListenerSearch ? 'Invite friends' : 'Suggest a track',
-                      style: Theme.of(context).textTheme.headlineSmall
-                          ?.copyWith(fontWeight: FontWeight.w800),
-                    ),
+    return SizedBox(
+      width: 560,
+      height: (availableHeight * 0.9).clamp(300.0, 760.0),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _isListenerSearch ? 'Invite friends' : 'Suggest a track',
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.w800),
                   ),
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded, size: 28),
-                  ),
-                ],
-              ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded, size: 28),
+                ),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-              child: _searchField(),
-            ),
-            Expanded(child: _resultBody()),
-          ],
-        ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+            child: _searchField(),
+          ),
+          Expanded(child: _resultBody()),
+        ],
       ),
     );
   }

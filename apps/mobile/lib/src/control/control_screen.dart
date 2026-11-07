@@ -35,10 +35,11 @@ class ControlScreen extends StatefulWidget {
   final bool playbackOnly;
 
   @override
-  State<ControlScreen> createState() => _ControlScreenState();
+  State<ControlScreen> createState() => ControlScreenState();
 }
 
-class _ControlScreenState extends State<ControlScreen> {
+class ControlScreenState extends State<ControlScreen> {
+  Future<void> refresh() => _activeLoads == 0 ? _load() : Future<void>.value();
   List<Map<String, Object?>> devices = <Map<String, Object?>>[];
   List<Map<String, Object?>> issued = <Map<String, Object?>>[];
   List<Map<String, Object?>> shared = <Map<String, Object?>>[];
@@ -48,15 +49,20 @@ class _ControlScreenState extends State<ControlScreen> {
   String? error;
   bool loading = true;
   bool _playbackUnavailable = false;
+  String? _failedPlaybackDevice;
   int _loadGeneration = 0;
+  int _activeLoads = 0;
   Timer? _expiryTimer;
   _RetryCommand? _retryCommand;
   RealtimeViewState? _realtimeState;
+  final Map<String, _PendingCommand> _pendingCommands = {};
   final Map<String, Map<String, Object?>> _tracks = {};
   final Set<String> _loadingTracks = {};
   final Map<String, bool> _shuffleEnabled = {};
   final Map<String, int> _repeatMode = {};
   final Map<String, double> _volumeLevels = {};
+  final Map<String, double> _seekPositions = {};
+  final Set<String> _changingVolume = {};
 
   @override
   void initState() {
@@ -72,7 +78,9 @@ class _ControlScreenState extends State<ControlScreen> {
     );
     _expiryTimer = Timer.periodic(
       Duration(seconds: widget.playbackOnly ? 5 : 30),
-      (_) => unawaited(_load()),
+      (_) {
+        if (_activeLoads == 0) unawaited(_load());
+      },
     );
   }
 
@@ -96,6 +104,7 @@ class _ControlScreenState extends State<ControlScreen> {
   }
 
   Future<void> _load() async {
+    _activeLoads++;
     final generation = ++_loadGeneration;
     try {
       if (widget.restoreSelection != null) await widget.restoreSelection;
@@ -130,6 +139,29 @@ class _ControlScreenState extends State<ControlScreen> {
             (row) => row['id'] == nextSelectedId,
           );
           nextDevices[index] = playback;
+          if (playback['volumePercent'] is num &&
+              !_changingVolume.contains(nextSelectedId)) {
+            _volumeLevels[nextSelectedId] = (playback['volumePercent'] as num)
+                .toDouble()
+                .clamp(0, 100);
+          }
+          if (playback['shuffleEnabled'] is bool &&
+              !_pendingCommands.containsKey(
+                _actionKey(nextSelectedId, 'shuffle'),
+              )) {
+            _shuffleEnabled[nextSelectedId] =
+                playback['shuffleEnabled'] as bool;
+          }
+          if (playback['repeatMode'] is String &&
+              !_pendingCommands.containsKey(
+                _actionKey(nextSelectedId, 'repeat'),
+              )) {
+            _repeatMode[nextSelectedId] = [
+              'off',
+              'track',
+              'context',
+            ].indexOf(playback['repeatMode'] as String).clamp(0, 2);
+          }
           final track = playback['track'];
           if (track is Map<String, Object?> && track['id'] is String) {
             _tracks[track['id'] as String] = track;
@@ -147,11 +179,18 @@ class _ControlScreenState extends State<ControlScreen> {
         commands = values[3] as List<Map<String, Object?>>;
         friends = values[4] as List<Map<String, Object?>>;
         _playbackUnavailable = playbackError != null;
-        error = playbackError == null ? null : _message(playbackError!);
+        // Only commands submitted by this view can produce a new command error.
+        // Historical failures do not describe the current live provider state.
+        if (widget.playbackOnly && playbackError == null) {
+          _failedPlaybackDevice = null;
+        }
+        final commandError = _reconcilePendingCommands();
+        error = playbackError == null ? commandError : _message(playbackError);
         loading = false;
       });
-      if (widget.playbackOnly && !_playbackUnavailable)
+      if (widget.playbackOnly && !_playbackUnavailable) {
         unawaited(_loadTrack(_selected));
+      }
       if (widget.selectedDevice?.value != selectedDeviceId) {
         widget.selectedDevice?.value = selectedDeviceId;
       }
@@ -159,10 +198,64 @@ class _ControlScreenState extends State<ControlScreen> {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         error = _message(value);
+        _playbackUnavailable = widget.playbackOnly;
         loading = false;
       });
+    } finally {
+      _activeLoads--;
     }
   }
+
+  String _actionKey(String deviceId, String type) =>
+      '$deviceId:${const {'play', 'pause', 'resume', 'stop'}.contains(type) ? 'playback' : type}';
+
+  String? _reconcilePendingCommands() {
+    String? failure;
+    _pendingCommands.removeWhere((_, pending) {
+      if (!devices.any((device) => device['id'] == pending.command.deviceId)) {
+        return true;
+      }
+      final result = commands
+          .where(
+            (row) =>
+                row['id'] == pending.id ||
+                row['clientMutationId'] == pending.command.clientMutationId,
+          )
+          .firstOrNull;
+      if (result?['status'] == 'failed') {
+        if (pending.command.deviceId == selectedDeviceId) {
+          _failedPlaybackDevice = selectedDeviceId;
+        }
+        failure = providerFailureMessage(
+          result?['providerErrorCode'] as String?,
+        );
+      }
+      if (result?['status'] == 'succeeded' &&
+          pending.command.deviceId == _failedPlaybackDevice) {
+        _failedPlaybackDevice = null;
+      }
+      return result?['status'] == 'succeeded' || result?['status'] == 'failed';
+    });
+    return failure;
+  }
+
+  Widget _controlIcon(
+    String deviceId,
+    String type,
+    IconData icon, {
+    double size = 24,
+    Color? color,
+  }) => _pendingCommands.containsKey(_actionKey(deviceId, type))
+      ? SizedBox.square(
+          dimension: size,
+          child: CircularProgressIndicator(
+            key: Key('control-loading-$type-$deviceId'),
+            strokeWidth: 2.5,
+            color: color ?? Theme.of(context).colorScheme.primary,
+            semanticsLabel: 'Updating playback',
+          ),
+        )
+      : Icon(icon);
 
   Future<void> _loadTrack(Map<String, Object?>? device) async {
     final id = device?['canonicalTrackId'] as String?;
@@ -190,6 +283,10 @@ class _ControlScreenState extends State<ControlScreen> {
   Widget build(BuildContext context) {
     final selected = _selected;
     return Scaffold(
+      backgroundColor:
+          widget.playbackOnly && Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF0D0D0F)
+          : null,
       appBar: widget.showAppBar
           ? AppBar(
               title: const Text('Control / Device Sharing'),
@@ -202,67 +299,86 @@ class _ControlScreenState extends State<ControlScreen> {
               ],
             )
           : null,
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          key: const Key('control-screen'),
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (_realtimeState != null)
-              RealtimeStatusBanner(state: _realtimeState!),
-            if (loading) const LinearProgressIndicator(),
-            if (error != null)
-              Card(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(error!, key: const Key('control-error')),
-                ),
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          width: widget.playbackOnly ? 480 : double.infinity,
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: ListView(
+              key: const Key('control-screen'),
+              padding: EdgeInsets.fromLTRB(
+                widget.playbackOnly ? 20 : 16,
+                8,
+                widget.playbackOnly ? 20 : 16,
+                16,
               ),
-            if (_retryCommand != null)
-              OutlinedButton.icon(
-                key: const Key('retry-command'),
-                onPressed: () => _submitRetry(_retryCommand!),
-                icon: const Icon(Icons.refresh),
-                label: const Text('Retry the same command'),
-              ),
-            if (selected != null && widget.playbackOnly) ...[
-              _trackSearchBar(selected),
-              const SizedBox(height: 12),
-              _nowPlayingCard(selected),
-              const SizedBox(height: 12),
-              _deviceDetails(selected),
-              const SizedBox(height: 20),
-            ],
-            if (!widget.playbackOnly) ...[
-              _deviceSection('Playback devices', 'owner'),
-              const SizedBox(height: 16),
-              _deviceSection('Shared with me', 'grantee'),
-              const SizedBox(height: 20),
-            ],
-            if (!widget.playbackOnly && selected != null) ...[
-              _deviceGrants(selected),
-              OutlinedButton.icon(
-                key: const Key('control-command-activity'),
-                onPressed: () => _showCommandActivity(selected),
-                icon: const Icon(Icons.history_rounded),
-                label: const Text('Command activity'),
-              ),
-            ],
-            if (!loading && devices.isEmpty) ...[
-              const Icon(Icons.speaker_group_outlined, size: 40),
-              const Text(
-                'No controllable devices are currently available.',
-                textAlign: TextAlign.center,
-              ),
-              if (shared.any((grant) => grant['active'] != true))
-                const Text(
-                  'A shared device is unavailable because its grant was revoked, expired, or access changed.',
-                  key: Key('shared-access-unavailable'),
-                  textAlign: TextAlign.center,
-                ),
-            ],
-          ],
+              children: [
+                if (_realtimeState != null &&
+                    (!widget.playbackOnly ||
+                        _realtimeState == RealtimeViewState.reconnecting ||
+                        _realtimeState == RealtimeViewState.accessLost))
+                  RealtimeStatusBanner(state: _realtimeState!),
+                if (loading)
+                  MusicRoomSkeleton(
+                    key: Key(
+                      widget.playbackOnly
+                          ? 'home-skeleton'
+                          : 'devices-skeleton',
+                    ),
+                    player: widget.playbackOnly,
+                  ),
+                if (error != null)
+                  Card(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(error!, key: const Key('control-error')),
+                    ),
+                  ),
+                if (_retryCommand != null)
+                  OutlinedButton.icon(
+                    key: const Key('retry-command'),
+                    onPressed: () => _submitRetry(_retryCommand!),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Retry the same command'),
+                  ),
+                if (!loading && widget.playbackOnly) ...[
+                  _trackSearchBar(selected),
+                  const SizedBox(height: 16),
+                ],
+                if (!loading && selected != null && widget.playbackOnly) ...[
+                  _nowPlayingCard(selected),
+                  const SizedBox(height: 10),
+                  _volumeControl(selected),
+                  const SizedBox(height: 10),
+                  _upNextCard(selected),
+                ],
+                if (!loading && !widget.playbackOnly) ...[
+                  _deviceSection('Playback devices', 'owner'),
+                  const SizedBox(height: 16),
+                  _deviceSection('Shared with me', 'grantee'),
+                  const SizedBox(height: 20),
+                ],
+                if (!widget.playbackOnly && selected != null) ...[
+                  _deviceGrants(selected),
+                ],
+                if (!loading && devices.isEmpty) ...[
+                  const Icon(Icons.speaker_group_outlined, size: 40),
+                  const Text(
+                    'No controllable devices are currently available.',
+                    textAlign: TextAlign.center,
+                  ),
+                  if (shared.any((grant) => grant['active'] != true))
+                    const Text(
+                      'A shared device is unavailable because its grant was revoked, expired, or access changed.',
+                      key: Key('shared-access-unavailable'),
+                      textAlign: TextAlign.center,
+                    ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -280,59 +396,389 @@ class _ControlScreenState extends State<ControlScreen> {
     );
   }
 
-  Widget _trackSearchBar(Map<String, Object?> device) => TextField(
-    key: const Key('search-playback-track'),
-    readOnly: true,
-    showCursor: false,
-    enabled: _deviceAvailable(device),
-    onTap: () => _chooseTrack(device),
-    decoration: const InputDecoration(
-      hintText: 'Search songs or artists',
-      prefixIcon: Icon(Icons.search_rounded),
+  Widget _trackSearchBar(Map<String, Object?>? device) => SizedBox(
+    height: 50,
+    child: TextField(
+      key: const Key('search-playback-track'),
+      readOnly: true,
+      showCursor: false,
+      onTap: () => _chooseTrack(device),
+      style: const TextStyle(fontSize: 14),
+      decoration: InputDecoration(
+        fillColor: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xFF18181B)
+            : AppColors.surface,
+        hintText: 'Search songs or artists',
+        prefixIcon: const Icon(Icons.search_rounded, size: 22),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(
+            color: AppColors.divider.withValues(alpha: 0.7),
+          ),
+        ),
+      ),
     ),
   );
 
-  Widget _nowPlayingCard(Map<String, Object?> device) {
-    final trackId = device['canonicalTrackId'] as String?;
-    final track = _playbackUnavailable ? null : _tracks[trackId];
-    final artists = (track?['artists'] as List? ?? []).join(', ');
-    final durationMs = (track?['durationMs'] as num?)?.toInt();
-    final metadata = <String>[
-      if (artists.isNotEmpty) artists,
-      if (durationMs != null)
-        '${durationMs ~/ 60000}:${((durationMs ~/ 1000) % 60).toString().padLeft(2, '0')}',
-    ];
-    final hasTrack = trackId != null;
-    final title =
-        (_playbackUnavailable
-            ? 'Playback unavailable'
-            : track?['title'] as String?) ??
-        (hasTrack && _loadingTracks.contains(trackId)
+  Map<String, Object?>? _currentTrack(Map<String, Object?> device) =>
+      _playbackUnavailable ? null : _tracks[device['canonicalTrackId']];
+
+  String _trackTitle(Map<String, Object?> device) {
+    if (_playbackUnavailable) return 'Playback unavailable';
+    final trackId = device['canonicalTrackId'];
+    return _currentTrack(device)?['title'] as String? ??
+        (_loadingTracks.contains(trackId)
             ? 'Loading track…'
-            : hasTrack || device['playbackStatus'] == 'playing'
+            : trackId != null || device['playbackStatus'] == 'playing'
             ? 'Track details unavailable'
             : 'No track playing');
+  }
+
+  Widget _nowPlayingCard(Map<String, Object?> device) {
+    final playing =
+        !_playbackUnavailable &&
+        _failedPlaybackDevice != device['id'] &&
+        device['playbackStatus'] == 'playing';
+    final artists = (_currentTrack(device)?['artists'] as List? ?? []).join(
+      ', ',
+    );
+    final permissions = (device['permissions'] as List? ?? [])
+        .whereType<String>()
+        .toSet();
+    final id = device['id']! as String;
     return Card(
       key: const Key('selected-playback-device'),
-      child: ListTile(
-        leading: _PlaybackWave(
-          playing:
-              !_playbackUnavailable &&
-              _deviceAvailable(device) &&
-              device['playbackStatus'] == 'playing',
+      color: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF18181B)
+          : AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(28),
+        side: BorderSide(color: AppColors.divider.withValues(alpha: 0.7)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: playing ? AppColors.accent : AppColors.textMuted,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${_playbackUnavailable
+                        ? 'Unavailable'
+                        : playing
+                        ? 'Playing'
+                        : 'Paused'} in ${device['displayName'] ?? 'selected device'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                  ),
+                ),
+                IconButton(
+                  key: Key('control-queue-$id'),
+                  tooltip: 'Add a track to the queue',
+                  visualDensity: VisualDensity.compact,
+                  onPressed:
+                      _deviceAvailable(device) &&
+                          permissions.contains('queue') &&
+                          !_pendingCommands.containsKey(_actionKey(id, 'queue'))
+                      ? () => _chooseTrack(device, command: 'queue')
+                      : null,
+                  icon: _controlIcon(
+                    id,
+                    'queue',
+                    Icons.queue_music_rounded,
+                    size: 20,
+                  ),
+                  color: AppColors.textMuted,
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Container(
+              key: const Key('home-player-artwork'),
+              height: 176,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: playing
+                      ? const [Color(0xFF202809), Color(0xFFA6DC1B)]
+                      : [AppColors.surfaceHighlight, AppColors.surfaceRaised],
+                ),
+              ),
+              alignment: Alignment.center,
+              child: _PlaybackWave(playing: playing, artwork: true),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              _trackTitle(device),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 24,
+                height: 1.15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              _playbackUnavailable
+                  ? 'Pull down to retry'
+                  : artists.isNotEmpty
+                  ? artists
+                  : 'Search for a song to get started',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.25,
+                color: AppColors.textMuted,
+              ),
+            ),
+            const SizedBox(height: 10),
+            _trackProgress(device),
+            const SizedBox(height: 10),
+            _deviceDetails(device),
+          ],
         ),
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: _playbackUnavailable
-            ? const Text('Pull down to retry')
-            : metadata.isNotEmpty
-            ? Text(
-                metadata.join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              )
-            : !hasTrack && device['playbackStatus'] != 'playing'
-            ? const Text('Search for a song to get started')
-            : null,
+      ),
+    );
+  }
+
+  String _formatTime(num milliseconds) {
+    final seconds = milliseconds.toInt() ~/ 1000;
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  Widget _trackProgress(Map<String, Object?> device) {
+    final duration =
+        (_currentTrack(device)?['durationMs'] as num?)?.toDouble() ?? 0;
+    final id = device['id']! as String;
+    final seekKey = '$id:${device['canonicalTrackId']}';
+    final position =
+        (_seekPositions[seekKey] ??
+                (device['positionMs'] as num?)?.toDouble() ??
+                0)
+            .clamp(0.0, duration);
+    final canSeek =
+        _deviceAvailable(device) &&
+        (device['permissions'] as List? ?? []).contains('seek') &&
+        duration > 0;
+    Future<void> seek(double value) async {
+      await _submit(device, 'seek', value: value.round());
+      if (mounted) setState(() => _seekPositions.remove(seekKey));
+    }
+
+    Widget jump(String label, int delta) => TextButton(
+      key: Key('control-seek-$delta-$id'),
+      onPressed: canSeek
+          ? () => seek((position + delta * 1000).clamp(0.0, duration))
+          : null,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(46, 28),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: AppColors.textPrimary,
+        backgroundColor: AppColors.surfaceRaised,
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+      child: Text(label),
+    );
+    return Column(
+      children: [
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 4,
+            padding: EdgeInsets.zero,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+            activeTrackColor: AppColors.accent,
+            inactiveTrackColor: AppColors.surfaceHighlight,
+            thumbColor: AppColors.accent,
+          ),
+          child: SizedBox(
+            height: 14,
+            child: Slider(
+              key: Key('control-progress-$id'),
+              min: 0,
+              max: duration > 0 ? duration : 1,
+              value: position,
+              onChanged: canSeek
+                  ? (value) => setState(() => _seekPositions[seekKey] = value)
+                  : null,
+              onChangeEnd: canSeek ? seek : null,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _formatTime(position),
+                style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              ),
+            ),
+            jump('−10s', -10),
+            const SizedBox(width: 8),
+            jump('+10s', 10),
+            Expanded(
+              child: Text(
+                _formatTime(duration),
+                textAlign: TextAlign.right,
+                style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _volumeControl(Map<String, Object?> device) {
+    final id = device['id']! as String;
+    final value = _volumeLevels.putIfAbsent(id, () => 50);
+    final allowed =
+        _deviceAvailable(device) &&
+        (device['permissions'] as List? ?? []).contains('volume');
+    return SizedBox(
+      height: 32,
+      child: Row(
+        children: [
+          Icon(Icons.volume_down_rounded, size: 20, color: AppColors.textMuted),
+          const SizedBox(width: 12),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 4,
+                padding: EdgeInsets.zero,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+                activeTrackColor: AppColors.accent,
+                inactiveTrackColor: AppColors.surfaceHighlight,
+                thumbColor: AppColors.accent,
+              ),
+              child: Slider(
+                key: Key('control-volume-$id'),
+                value: value,
+                min: 0,
+                max: 100,
+                label: '${value.round()}%',
+                onChangeStart: allowed ? (_) => _changingVolume.add(id) : null,
+                onChanged: allowed
+                    ? (value) => setState(() => _volumeLevels[id] = value)
+                    : null,
+                onChangeEnd: allowed
+                    ? (value) async {
+                        await _submit(device, 'volume', value: value.round());
+                        _changingVolume.remove(id);
+                      }
+                    : null,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Icon(Icons.volume_up_rounded, size: 20, color: AppColors.textMuted),
+        ],
+      ),
+    );
+  }
+
+  Widget _upNextCard(Map<String, Object?> device) {
+    final next = device['nextTrack'] as Map<String, Object?>?;
+    final action = next == null ? 'queue' : 'next';
+    final allowed =
+        _deviceAvailable(device) &&
+        (device['permissions'] as List? ?? []).contains(action) &&
+        !_pendingCommands.containsKey(
+          _actionKey(device['id'] as String, action),
+        );
+    final artists = (next?['artists'] as List? ?? []).join(', ');
+    final subtitle = next == null
+        ? 'Add a track to the queue'
+        : '${next['title']}${artists.isEmpty ? '' : ' · $artists'}';
+    return Card(
+      key: const Key('home-up-next'),
+      color: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF18181B)
+          : AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: AppColors.divider.withValues(alpha: 0.7)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppColors.surfaceRaised,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                Icons.queue_music_rounded,
+                color: AppColors.accent,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'UP NEXT',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              key: const Key('home-up-next-action'),
+              tooltip: next == null
+                  ? 'Add a track to the queue'
+                  : 'Play next track',
+              onPressed: !allowed
+                  ? null
+                  : next == null
+                  ? () => _chooseTrack(device, command: 'queue')
+                  : () => _submit(device, 'next'),
+              icon: Icon(
+                next == null ? Icons.add_rounded : Icons.skip_next_outlined,
+                size: 22,
+                color: AppColors.textMuted,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -387,118 +833,50 @@ class _ControlScreenState extends State<ControlScreen> {
 
   Widget _deviceDetails(Map<String, Object?> device) {
     final id = device['id']! as String;
-    final permissions = (device['permissions'] as List<Object?>? ?? const [])
-        .whereType<String>()
-        .toSet();
-    return Column(
-      key: Key('control-detail-$id'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(24),
-          ),
+    final disabledPlayback =
+        _playbackUnavailable || _failedPlaybackDevice == id;
+    final action =
+        _pendingCommands[_actionKey(id, 'pause')]?.command.type ??
+        (_playbackUnavailable || _failedPlaybackDevice == id
+            ? 'resume'
+            : device['playbackStatus'] == 'playing'
+            ? 'pause'
+            : 'resume');
+    return LayoutBuilder(
+      builder: (context, constraints) => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: SizedBox(
+          width: math.max(280, constraints.maxWidth),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            key: Key('control-detail-$id'),
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _commandButton(device, 'previous', Icons.skip_previous_rounded),
-              _commandButton(device, 'shuffle', Icons.shuffle_rounded),
               _commandButton(
                 device,
-                device['playbackStatus'] == 'playing' ? 'pause' : 'resume',
-                device['playbackStatus'] == 'playing'
-                    ? Icons.play_arrow_rounded
-                    : Icons.pause_rounded,
+                'shuffle',
+                Icons.shuffle_rounded,
+                compact: true,
+              ),
+              _commandButton(device, 'previous', Icons.skip_previous_rounded),
+              _commandButton(
+                device,
+                action,
+                disabledPlayback || action == 'pause'
+                    ? Icons.pause_rounded
+                    : Icons.play_arrow_rounded,
                 prominent: true,
               ),
-              _commandButton(device, 'repeat', Icons.repeat_rounded),
               _commandButton(device, 'next', Icons.skip_next_rounded),
-            ],
-          ),
-        ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            IconButton(
-              tooltip: 'Back 10 seconds',
-              onPressed:
-                  _deviceAvailable(device) && permissions.contains('seek')
-                  ? () => _submit(
-                      device,
-                      'seek',
-                      value:
-                          ((device['positionMs'] as num?)?.toInt() ?? 0) > 10000
-                          ? ((device['positionMs'] as num?)?.toInt() ?? 0) -
-                                10000
-                          : 0,
-                    )
-                  : null,
-              icon: const Icon(Icons.replay_10_rounded),
-            ),
-            Text('Seek', style: Theme.of(context).textTheme.labelMedium),
-            IconButton(
-              tooltip: 'Forward 10 seconds',
-              onPressed:
-                  _deviceAvailable(device) && permissions.contains('seek')
-                  ? () => _submit(
-                      device,
-                      'seek',
-                      value:
-                          ((device['positionMs'] as num?)?.toInt() ?? 0) +
-                          10000,
-                    )
-                  : null,
-              icon: const Icon(Icons.forward_10_rounded),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              const Icon(Icons.volume_down_rounded, size: 20),
-              Expanded(
-                child: Slider(
-                  key: Key('control-volume-${device['id']}'),
-                  value: _volumeLevels.putIfAbsent(
-                    device['id']! as String,
-                    () => 50,
-                  ),
-                  min: 0,
-                  max: 100,
-                  divisions: 20,
-                  label: '50%',
-                  onChangeEnd:
-                      _deviceAvailable(device) && permissions.contains('volume')
-                      ? (value) =>
-                            _submit(device, 'volume', value: value.round())
-                      : null,
-                  onChanged:
-                      _deviceAvailable(device) && permissions.contains('volume')
-                      ? (value) => setState(
-                          () => _volumeLevels[device['id']! as String] = value,
-                        )
-                      : null,
-                ),
+              _commandButton(
+                device,
+                'repeat',
+                Icons.repeat_rounded,
+                compact: true,
               ),
-              const Icon(Icons.volume_up_rounded, size: 20),
             ],
           ),
         ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: IconButton(
-            tooltip: 'Add a track to the queue',
-            key: Key('control-queue-${device['id']}'),
-            onPressed: _deviceAvailable(device) && permissions.contains('queue')
-                ? () => _chooseTrack(device, command: 'queue')
-                : null,
-            icon: const Icon(Icons.queue_music_rounded),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -534,56 +912,34 @@ class _ControlScreenState extends State<ControlScreen> {
     );
   }
 
-  Future<void> _showCommandActivity(Map<String, Object?> device) async {
-    final deviceCommands = commands
-        .where((command) => command['deviceId'] == device['id'])
-        .toList();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: AppColors.surface,
-      constraints: const BoxConstraints(maxWidth: 760),
-      builder: (sheetContext) => SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * 0.65,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-              child: Text(
-                'Command activity · ${device['displayName'] ?? 'Device'}',
-                style: Theme.of(sheetContext).textTheme.titleLarge,
-              ),
-            ),
-            if (deviceCommands.isEmpty)
-              const Expanded(child: Center(child: Text('No commands yet.')))
-            else
-              Expanded(
-                child: ListView.builder(
-                  itemCount: deviceCommands.length,
-                  itemBuilder: (context, index) =>
-                      _commandTile(deviceCommands[index]),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _commandButton(
     Map<String, Object?> device,
     String permission,
     IconData icon, {
     bool prominent = false,
+    bool compact = false,
   }) {
     final permissions = (device['permissions'] as List<Object?>? ?? const [])
         .whereType<String>();
+    final deviceId = device['id']! as String;
+    final busy = _pendingCommands.containsKey(_actionKey(deviceId, permission));
+    final playbackDisabled =
+        prominent &&
+        (_playbackUnavailable || _failedPlaybackDevice == deviceId);
     final allowed =
-        permissions.contains(permission) && _deviceAvailable(device);
-    return IconButton.filledTonal(
+        permissions.contains(permission) &&
+        _deviceAvailable(device) &&
+        !busy &&
+        !playbackDisabled;
+    final active = permission == 'shuffle'
+        ? _shuffleEnabled[deviceId] == true
+        : permission == 'repeat' && (_repeatMode[deviceId] ?? 0) != 0;
+    final diameter = prominent
+        ? 72.0
+        : compact
+        ? 40.0
+        : 52.0;
+    final button = IconButton.filledTonal(
       key: Key('control-$permission-${device['id']}'),
       tooltip: switch (permission) {
         'play' => 'Choose and play a track',
@@ -595,15 +951,42 @@ class _ControlScreenState extends State<ControlScreen> {
         'repeat' => 'Change repeat mode',
         _ => permission,
       },
-      icon: Icon(icon),
-      iconSize: prominent ? 32 : 24,
-      style: prominent
-          ? IconButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-              foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-              fixedSize: const Size(64, 64),
-            )
-          : null,
+      icon: _controlIcon(
+        deviceId,
+        permission,
+        icon,
+        size: prominent ? 32 : 24,
+        color: prominent ? AppColors.onAccent : null,
+      ),
+      iconSize: prominent
+          ? 32
+          : compact
+          ? 22
+          : 28,
+      style: IconButton.styleFrom(
+        backgroundColor: prominent
+            ? AppColors.accent
+            : compact
+            ? Colors.transparent
+            : AppColors.surfaceRaised,
+        foregroundColor: prominent
+            ? AppColors.onAccent
+            : active
+            ? AppColors.accent
+            : compact
+            ? AppColors.textMuted
+            : AppColors.textPrimary,
+        disabledBackgroundColor: prominent
+            ? AppColors.surfaceHighlight
+            : compact
+            ? Colors.transparent
+            : AppColors.surfaceRaised,
+        disabledForegroundColor: AppColors.textMuted,
+        fixedSize: Size.square(diameter),
+        minimumSize: Size.square(diameter),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: EdgeInsets.zero,
+      ),
       onPressed: !allowed
           ? null
           : () {
@@ -624,6 +1007,21 @@ class _ControlScreenState extends State<ControlScreen> {
               }
             },
     );
+    return prominent && !playbackDisabled
+        ? DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.accent.withValues(alpha: 0.16),
+                  blurRadius: 24,
+                  spreadRadius: 2,
+                ),
+              ],
+            ),
+            child: button,
+          )
+        : button;
   }
 
   Widget _grantTile(Map<String, Object?> device, Map<String, Object?> grant) {
@@ -654,31 +1052,6 @@ class _ControlScreenState extends State<ControlScreen> {
                 ],
               )
             : null,
-      ),
-    );
-  }
-
-  Widget _commandTile(Map<String, Object?> command) {
-    final status = command['status'] as String? ?? 'pending';
-    final label = switch (status) {
-      'pending' => 'Queued',
-      'processing' => 'Processing',
-      'succeeded' => 'Succeeded',
-      _ => 'Failed',
-    };
-    final failure = command['providerErrorCode'] as String?;
-    return ListTile(
-      key: Key('command-${command['id']}'),
-      leading: Icon(
-        status == 'failed'
-            ? Icons.error_outline
-            : status == 'succeeded'
-            ? Icons.check_circle_outline
-            : Icons.schedule,
-      ),
-      title: Text('${command['commandType']} · $label'),
-      subtitle: Text(
-        'Sequence ${command['sequence']}${failure == null ? '' : ' · ${_failureMessage(failure)}'}',
       ),
     );
   }
@@ -831,7 +1204,7 @@ class _ControlScreenState extends State<ControlScreen> {
   }
 
   Future<void> _chooseTrack(
-    Map<String, Object?> device, {
+    Map<String, Object?>? device, {
     String command = 'play',
   }) async {
     final trackId = await showModalBottomSheet<String>(
@@ -841,11 +1214,22 @@ class _ControlScreenState extends State<ControlScreen> {
       backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (context) => _TrackSearchSheet(
         api: widget.api,
-        deviceName: device['displayName'] as String? ?? 'your device',
+        deviceName: device?['displayName'] as String? ?? 'your device',
         queue: command == 'queue',
       ),
     );
-    if (trackId != null) await _submit(device, command, trackId: trackId);
+    if (!mounted || trackId == null) return;
+    if (device == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Select a playback device in Devices to play this track.',
+          ),
+        ),
+      );
+      return;
+    }
+    await _submit(device, command, trackId: trackId);
   }
 
   Future<void> _submit(
@@ -866,11 +1250,19 @@ class _ControlScreenState extends State<ControlScreen> {
   }
 
   Future<void> _submitRetry(_RetryCommand command) async {
+    final actionKey = _actionKey(command.deviceId, command.type);
+    final showLoading = command.type != 'volume' && command.type != 'seek';
+    if (showLoading && _pendingCommands.containsKey(actionKey)) return;
+    final pending = _PendingCommand(command);
     setState(() {
+      if (showLoading) _pendingCommands[actionKey] = pending;
+      error = null;
+      _failedPlaybackDevice = null;
       _retryCommand = null;
       commands = [
         {
           'id': 'optimistic-${command.clientMutationId}',
+          'clientMutationId': command.clientMutationId,
           'deviceId': command.deviceId,
           'commandType': command.type,
           'sequence': '…',
@@ -880,7 +1272,7 @@ class _ControlScreenState extends State<ControlScreen> {
       ];
     });
     try {
-      await widget.api.submitCommand(
+      final accepted = await widget.api.submitCommand(
         deviceId: command.deviceId,
         type: command.type,
         clientMutationId: command.clientMutationId,
@@ -888,21 +1280,47 @@ class _ControlScreenState extends State<ControlScreen> {
         trackId: command.trackId,
         value: command.value,
       );
+      if (!mounted) return;
+      setState(() {
+        pending.id = accepted['id'] as String?;
+        if (accepted['status'] == 'failed') {
+          _failedPlaybackDevice = command.deviceId;
+        }
+        if (accepted['status'] == 'succeeded') _failedPlaybackDevice = null;
+        if (accepted['status'] == 'succeeded' ||
+            accepted['status'] == 'failed') {
+          _pendingCommands.remove(actionKey);
+        }
+      });
       await _load();
+      if (mounted && accepted['status'] == 'failed') {
+        setState(() {
+          _failedPlaybackDevice = command.deviceId;
+          error = providerFailureMessage(
+            accepted['providerErrorCode'] as String?,
+          );
+        });
+      }
     } on ApiFailure catch (value) {
       if (!mounted) return;
-      setState(() {
-        error = _message(value);
-        _retryCommand = value.statusCode == null ? command : null;
-      });
+      setState(() => _pendingCommands.remove(actionKey));
       await _load();
-    } on Object catch (value) {
       if (!mounted) return;
       setState(() {
         error = _message(value);
+        _failedPlaybackDevice = command.deviceId;
+        _retryCommand = value.statusCode == null ? command : null;
+      });
+    } on Object catch (value) {
+      if (!mounted) return;
+      setState(() => _pendingCommands.remove(actionKey));
+      await _load();
+      if (!mounted) return;
+      setState(() {
+        error = _message(value);
+        _failedPlaybackDevice = command.deviceId;
         _retryCommand = command;
       });
-      await _load();
     }
   }
 
@@ -1115,6 +1533,12 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
   }
 }
 
+class _PendingCommand {
+  _PendingCommand(this.command);
+  final _RetryCommand command;
+  String? id;
+}
+
 class _RetryCommand {
   const _RetryCommand({
     required this.deviceId,
@@ -1134,8 +1558,9 @@ class _RetryCommand {
 }
 
 class _PlaybackWave extends StatefulWidget {
-  const _PlaybackWave({required this.playing});
+  const _PlaybackWave({required this.playing, this.artwork = false});
   final bool playing;
+  final bool artwork;
 
   @override
   State<_PlaybackWave> createState() => _PlaybackWaveState();
@@ -1175,17 +1600,39 @@ class _PlaybackWaveState extends State<_PlaybackWave>
   Widget build(BuildContext context) => Semantics(
     label: widget.playing ? 'Playing' : 'Playback stopped',
     child: SizedBox(
-      width: 32,
-      height: 32,
+      width: widget.artwork ? 132 : 32,
+      height: widget.artwork ? 116 : 32,
       child: AnimatedBuilder(
         animation: _animation,
         builder: (context, _) => Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: List.generate(
-            5,
+            widget.artwork ? 11 : 5,
             (index) => Container(
-              width: 4,
-              height: widget.playing
+              width: widget.artwork ? 6 : 4,
+              height: widget.artwork
+                  ? (const [
+                          28.0,
+                          56.0,
+                          40.0,
+                          80.0,
+                          104.0,
+                          72.0,
+                          48.0,
+                          88.0,
+                          36.0,
+                          60.0,
+                          24.0,
+                        ][index]) *
+                        (widget.playing
+                            ? 0.85 +
+                                  0.15 *
+                                      math.sin(
+                                        _animation.value * 2 * math.pi +
+                                            index * 0.7,
+                                      )
+                            : 0.45)
+                  : widget.playing
                   ? 8 +
                         20 *
                             (0.5 +
@@ -1196,7 +1643,11 @@ class _PlaybackWaveState extends State<_PlaybackWave>
                                     ))
                   : 6,
               decoration: BoxDecoration(
-                color: widget.playing ? AppColors.accent : AppColors.textMuted,
+                color: widget.playing
+                    ? (widget.artwork
+                          ? const Color(0xFFE1FF8A)
+                          : AppColors.accent)
+                    : AppColors.textMuted,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),

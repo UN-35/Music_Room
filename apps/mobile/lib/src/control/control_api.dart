@@ -84,6 +84,31 @@ class ControlApi implements ControlClient {
     {},
   );
 
+  Future<Map<String, Object?>> playPlaylist({
+    required String deviceId,
+    required String playlistId,
+    required String clientMutationId,
+    String? grantId,
+  }) => _json('POST', '/v1/control/devices/$deviceId/commands', {
+    'type': 'play',
+    'playlistId': playlistId,
+    'clientMutationId': clientMutationId,
+    'grantId': grantId,
+  });
+
+  Future<Map<String, Object?>> waitForCommand(String id) async {
+    for (var attempt = 0; attempt < 30; attempt++) {
+      final result = await _json('GET', '/v1/control/commands/$id', {});
+      if (result['status'] == 'succeeded' || result['status'] == 'failed') {
+        return result;
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    throw const ApiFailure(
+      message: 'Playback is taking longer than expected. Check Home for the latest status.',
+    );
+  }
+
   @override
   Future<List<Map<String, Object?>>> issuedGrants() =>
       _list('/v1/control/grants/issued');

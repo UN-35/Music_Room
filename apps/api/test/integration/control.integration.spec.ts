@@ -1,3 +1,8 @@
+import type { ProviderContext } from "../../src/providers/provider.types";
+import {
+  PlaylistEntity,
+  PlaylistItemEntity,
+} from "../../src/playlists/entities/playlist.entity";
 import { randomUUID } from "node:crypto";
 
 import { HttpException, type INestApplication } from "@nestjs/common";
@@ -243,6 +248,80 @@ describe("delegated device control with PostgreSQL", () => {
     const error = await errorOf(operation);
     expect(error.getResponse()).toMatchObject({ code });
   }
+
+  it("plays an accessible playlist with play permission and rejects private or empty playlists", async () => {
+    const owner = await user(),
+      guest = await user();
+    await friend(owner, guest);
+    const target = await device(owner);
+    const trackId = await mappedTrack();
+    const playlist = await dataSource.getRepository(PlaylistEntity).save({
+      ownerUserId: owner,
+      title: "Ordered mix",
+      visibility: "private",
+      editPolicy: "invited_only",
+    });
+    await dataSource.getRepository(PlaylistItemEntity).insert({
+      playlistId: playlist.id,
+      canonicalTrackId: trackId,
+      position: 0,
+      addedByUserId: owner,
+    });
+    const playTracks = jest.fn(
+      async (context: ProviderContext, deviceId: string, ids: string[]) =>
+        provider.playTrack(context, deviceId, ids[0]!),
+    );
+    const adapter = provider as DemoProvider & {
+      playTracks?: typeof playTracks;
+    };
+    adapter.playTracks = playTracks;
+    try {
+      const input = command("play", { playlistId: playlist.id });
+      const accepted = await service.submitCommand(
+        owner,
+        target.id,
+        input,
+        client,
+      );
+      const repeated = await service.submitCommand(
+        owner,
+        target.id,
+        input,
+        client,
+      );
+      expect(repeated.id).toBe(accepted.id);
+      await worker.processAvailable(1);
+      expect(playTracks).toHaveBeenCalledTimes(1);
+      expect(playTracks.mock.calls[0]![2]).toEqual(["demo-track-blue-hour"]);
+      expect(
+        (await service.history(owner)).find((row) => row.id === accepted.id),
+      ).toMatchObject({ status: "succeeded" });
+      const allowed = await grant(owner, guest, target.id, ["play"]);
+      await expectCode(
+        service.submitCommand(
+          guest,
+          target.id,
+          command("play", { playlistId: playlist.id, grantId: allowed.id }),
+          client,
+        ),
+        "PLAYLIST_NOT_FOUND",
+      );
+      await dataSource
+        .getRepository(PlaylistItemEntity)
+        .delete({ playlistId: playlist.id });
+      await expectCode(
+        service.submitCommand(
+          owner,
+          target.id,
+          command("play", { playlistId: playlist.id }),
+          client,
+        ),
+        "CONTROL_PLAYLIST_SIZE",
+      );
+    } finally {
+      delete adapter.playTracks;
+    }
+  });
 
   it("reads live playback started outside Music Room and enforces device access", async () => {
     const owner = await user();

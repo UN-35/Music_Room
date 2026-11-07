@@ -24,6 +24,9 @@ export interface ProviderPlaybackState {
   providerTrackId: string | null;
   positionMs: number;
   track?: ProviderTrack;
+  volumePercent?: number;
+  shuffleEnabled?: boolean;
+  repeatMode?: "off" | "track" | "context";
 }
 
 export interface ProviderContext {
@@ -55,6 +58,7 @@ export type ProviderFailureCode =
   | "rate_limited"
   | "timeout"
   | "unsupported"
+  | "playback_not_started"
   | "playback_forbidden"
   | "device_unavailable";
 
@@ -81,9 +85,15 @@ export interface MusicProvider {
     context?: ProviderContext,
   ): Promise<ProviderTrack>;
   listPlaybackDevices(context: ProviderContext): Promise<ProviderDevice[]>;
+  getQueue?(context: ProviderContext): Promise<ProviderTrack[]>;
   getPlaybackState(
     context: ProviderContext,
     providerDeviceId: string,
+  ): Promise<ProviderPlaybackState>;
+  playTracks?(
+    context: ProviderContext,
+    providerDeviceId: string,
+    providerTrackIds: string[],
   ): Promise<ProviderPlaybackState>;
   playTrack(
     context: ProviderContext,

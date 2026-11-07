@@ -82,7 +82,7 @@ class _ControlFixture implements ControlClient {
       'deviceId': deviceId,
       'commandType': type,
       'sequence': 1,
-      'status': 'pending',
+      'status': 'succeeded',
     };
   }
 

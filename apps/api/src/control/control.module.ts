@@ -1,3 +1,4 @@
+import { PlaylistsModule } from "../playlists/playlists.module";
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
@@ -36,6 +37,7 @@ import { ControlCommandWorker } from "./control.worker";
     AuditModule,
     AuthModule,
     ProvidersModule,
+    PlaylistsModule,
   ],
   controllers: [ControlController],
   providers: [ControlClock, ControlCommandWorker, ControlService],

@@ -1,3 +1,4 @@
+import { PlaylistsService } from "../playlists/playlists.service";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -49,6 +50,7 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly dataSource: DataSource,
     private readonly registry: ProviderRegistry,
+    private readonly playlists: PlaylistsService,
     private readonly clock: ControlClock,
     private readonly audit: AuditService,
     config: ConfigService,
@@ -281,6 +283,39 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
     const provider = this.registry.get(connection.provider);
     const context = this.registry.context(connection);
     if (command.commandType === "play") {
+      if (typeof command.payload.playlistId === "string") {
+        if (!provider.playTracks)
+          throw new ProviderError(
+            "unsupported",
+            "Playlist playback is unsupported.",
+          );
+        const playlist = await this.playlists.get(
+          command.actorUserId,
+          command.payload.playlistId,
+        );
+        const items = playlist.items as Array<{ canonicalTrackId: string }>;
+        if (!items.length || items.length > 100)
+          throw new ProviderError(
+            "unsupported",
+            "Playlist must contain 1 to 100 tracks.",
+          );
+        const trackIds: string[] = [];
+        for (const item of items) {
+          const mapping = await this.dataSource
+            .getRepository(ProviderTrackMappingEntity)
+            .findOneBy({
+              provider: connection.provider,
+              canonicalTrackId: item.canonicalTrackId,
+            });
+          if (!mapping)
+            throw new ProviderError(
+              "unsupported",
+              "A playlist track is unavailable for this provider.",
+            );
+          trackIds.push(mapping.providerTrackId);
+        }
+        return provider.playTracks(context, command.providerDeviceId, trackIds);
+      }
       const trackId = command.payload.trackId;
       if (typeof trackId !== "string")
         throw new ProviderError("unsupported", "The play payload is invalid.");
@@ -312,22 +347,65 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
     const value = command.payload.value;
     if (command.commandType === "previous" && provider.previous)
       return provider.previous(context, command.providerDeviceId);
-    if (command.commandType === "shuffle" && provider.setShuffle && typeof value === "number")
-      return provider.setShuffle(context, command.providerDeviceId, value !== 0);
-    if (command.commandType === "repeat" && provider.setRepeat && typeof value === "number" && value >= 0 && value <= 2)
-      return provider.setRepeat(context, command.providerDeviceId, (["off", "track", "context"] as const)[value]!);
-    if (command.commandType === "volume" && provider.setVolume && typeof value === "number")
+    if (
+      command.commandType === "shuffle" &&
+      provider.setShuffle &&
+      typeof value === "number"
+    )
+      return provider.setShuffle(
+        context,
+        command.providerDeviceId,
+        value !== 0,
+      );
+    if (
+      command.commandType === "repeat" &&
+      provider.setRepeat &&
+      typeof value === "number" &&
+      value >= 0 &&
+      value <= 2
+    )
+      return provider.setRepeat(
+        context,
+        command.providerDeviceId,
+        (["off", "track", "context"] as const)[value]!,
+      );
+    if (
+      command.commandType === "volume" &&
+      provider.setVolume &&
+      typeof value === "number"
+    )
       return provider.setVolume(context, command.providerDeviceId, value);
-    if (command.commandType === "seek" && provider.seek && typeof value === "number")
+    if (
+      command.commandType === "seek" &&
+      provider.seek &&
+      typeof value === "number"
+    )
       return provider.seek(context, command.providerDeviceId, value);
     if (command.commandType === "queue" && provider.queue) {
       const trackId = command.payload.trackId;
-      if (typeof trackId !== "string") throw new ProviderError("unsupported", "The queue payload is invalid.");
-      const mapping = await this.dataSource.getRepository(ProviderTrackMappingEntity).findOneBy({ provider: connection.provider, canonicalTrackId: trackId });
-      if (!mapping) throw new ProviderError("unsupported", "The track is not resolved for this provider.");
-      return provider.queue(context, command.providerDeviceId, mapping.providerTrackId);
+      if (typeof trackId !== "string")
+        throw new ProviderError("unsupported", "The queue payload is invalid.");
+      const mapping = await this.dataSource
+        .getRepository(ProviderTrackMappingEntity)
+        .findOneBy({
+          provider: connection.provider,
+          canonicalTrackId: trackId,
+        });
+      if (!mapping)
+        throw new ProviderError(
+          "unsupported",
+          "The track is not resolved for this provider.",
+        );
+      return provider.queue(
+        context,
+        command.providerDeviceId,
+        mapping.providerTrackId,
+      );
     }
-    throw new ProviderError("unsupported", "This provider does not support that command.");
+    throw new ProviderError(
+      "unsupported",
+      "This provider does not support that command.",
+    );
   }
 
   private async renewLease(claim: ClaimedControlCommand): Promise<void> {
@@ -531,7 +609,8 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
   private failureCode(error: unknown): string {
     if (!(error instanceof ProviderError)) return "unavailable";
     if (error.code === "authentication_required") return "auth_expired";
-    if (error.code === "playback_forbidden") return "spotify_playback_forbidden";
+    if (error.code === "playback_forbidden")
+      return "spotify_playback_forbidden";
     if (error.code === "unsupported") return "unsupported_command";
     return error.code;
   }

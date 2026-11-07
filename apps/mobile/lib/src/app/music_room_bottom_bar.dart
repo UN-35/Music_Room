@@ -24,8 +24,8 @@ class MusicRoomBottomBar extends StatelessWidget {
         (
           id: 'events',
           label: 'Events',
-          icon: Icons.how_to_vote_outlined,
-          selectedIcon: Icons.how_to_vote,
+          icon: Icons.calendar_today_outlined,
+          selectedIcon: Icons.calendar_today,
         ),
         (
           id: 'playlists',
@@ -36,8 +36,8 @@ class MusicRoomBottomBar extends StatelessWidget {
         (
           id: 'devices',
           label: 'Devices',
-          icon: Icons.speaker_group_outlined,
-          selectedIcon: Icons.speaker_group,
+          icon: Icons.speaker_outlined,
+          selectedIcon: Icons.speaker,
         ),
       ];
 
@@ -108,7 +108,9 @@ class _BottomDestination extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           decoration: BoxDecoration(
-            color: selected ? AppColors.surfaceHighlight : Colors.transparent,
+            color: selected
+                ? AppColors.accent.withValues(alpha: 0.12)
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(AppRadii.control),
           ),
           child: Column(

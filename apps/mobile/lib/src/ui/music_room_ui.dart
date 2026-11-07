@@ -575,6 +575,7 @@ String safeFailureMessage(Object error) {
 }
 
 String providerFailureMessage(String? code) => switch (code) {
+  'playback_not_started' => 'Spotify accepted the request but did not start the music. Open Spotify on the selected device and try again.',
   'unavailable' ||
   'PROVIDER_UNAVAILABLE' => 'The music provider is temporarily unavailable.',
   'timeout' ||
@@ -587,8 +588,37 @@ String providerFailureMessage(String? code) => switch (code) {
   'DEVICE_UNAVAILABLE' => 'This playback device is unavailable.',
   'unsupported_command' ||
   'UNSUPPORTED_COMMAND' => 'This provider does not support that command.',
-  'spotify_playback_forbidden' =>
-    'Spotify denied playback. Playback controls require Spotify Premium and an account authorized for this developer app.',
+  'spotify_playback_forbidden' => 'Spotify denied playback. Playback controls require Spotify Premium and an account authorized for this developer app.',
   'worker_lease_expired' => "We couldn't confirm whether that playback command completed. Refresh the device before trying again.",
   _ => 'The provider could not complete the request.',
 };
+
+/// Stable placeholders avoid layout jumps while initial data is loading.
+class MusicRoomSkeleton extends StatelessWidget {
+  const MusicRoomSkeleton({this.player = false, super.key});
+  final bool player;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Loading content',
+    child: ExcludeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final height
+              in player ? [50.0, 350.0, 32.0, 64.0] : [24.0, 88.0, 88.0, 88.0])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Container(
+                height: height,
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceHighlight.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+}

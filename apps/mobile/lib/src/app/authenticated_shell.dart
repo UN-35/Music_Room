@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../auth/application/auth_providers.dart';
 import '../auth/data/client_metadata.dart';
+import '../auth/domain/auth_models.dart';
 import '../auth/presentation/auth_screens.dart';
 import '../auth/presentation/sessions_screen.dart';
 import '../control/control_realtime.dart';
@@ -49,6 +51,8 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
   final _friendsKey = GlobalKey<CommunityScreenState>();
   final _profileKey = GlobalKey<AccountTabState>();
   final _homeKey = GlobalKey<HomeDashboardState>();
+  final _homePlaybackKey = GlobalKey<ControlScreenState>();
+  final _devicesKey = GlobalKey<ControlScreenState>();
   final _eventsKey = GlobalKey<VoteEventsScreenState>();
   final _playlistsKey = GlobalKey<PlaylistScreenState>();
   static final _instantTransitions = PageTransitionsTheme(
@@ -113,6 +117,11 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
       _visited.add(value);
       _index = value;
       _routeName = _tabsRoute;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (value == 0) _homePlaybackKey.currentState?.refresh();
+      if (value == 3) _devicesKey.currentState?.refresh();
     });
   }
 
@@ -268,6 +277,41 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
     return route;
   }
 
+  Future<void> _playPlaylist(String playlistId) async {
+    await _selectedDevice.ready;
+    final devices = await services.control.devices();
+    final device = devices
+        .where((row) => row['id'] == _selectedDevice.value)
+        .firstOrNull;
+    if (device == null ||
+        device['isAvailable'] != true ||
+        device['canPlay'] != true) {
+      throw const ApiFailure(
+        message: 'Select an available playback device in Devices first.',
+      );
+    }
+    if (!(device['permissions'] as List? ?? []).contains('play')) {
+      throw const ApiFailure(
+        message: 'You do not have permission to play on the selected device.',
+      );
+    }
+    var result = await services.control.playPlaylist(
+      deviceId: device['id'] as String,
+      playlistId: playlistId,
+      clientMutationId: const Uuid().v4(),
+      grantId: device['grantId'] as String?,
+    );
+    if (result['status'] == 'pending' || result['status'] == 'processing') {
+      result = await services.control.waitForCommand(result['id'] as String);
+    }
+    if (result['status'] == 'failed') {
+      throw ApiFailure(
+        message: providerFailureMessage(result['providerErrorCode'] as String?),
+      );
+    }
+    if (mounted) openTab(0);
+  }
+
   Widget _tabsBody() => IndexedStack(
     index: _index,
     children: List.generate(
@@ -279,6 +323,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                 0 => HomeDashboard(
                   key: _homeKey,
                   playbackControls: ControlScreen(
+                    key: _homePlaybackKey,
                     api: services.control,
                     selectedDevice: _selectedDevice,
                     restoreSelection: _selectedDevice.ready,
@@ -309,6 +354,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                   showAppBar: false,
                 ),
                 2 => PlaylistScreen(
+                  onPlayPlaylist: _playPlaylist,
                   key: _playlistsKey,
                   onDetailViewChanged: (showing) {
                     setState(() => _playlistDetailView = showing);
@@ -323,6 +369,7 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                   showAppBar: false,
                 ),
                 _ => ControlScreen(
+                  key: _devicesKey,
                   api: services.control,
                   selectedDevice: _selectedDevice,
                   restoreSelection: _selectedDevice.ready,
