@@ -66,6 +66,8 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
   String? _selectedPlaylistId;
   bool _startingPlaylist = false;
   bool _advancing = false;
+  bool _togglingAutoplay = false;
+  String? _eventPlaybackDeviceId;
   List<Object?> _invitations = <Object?>[];
   bool _locationRationaleShown = false;
   LocationAccessProblem? _locationProblem;
@@ -133,6 +135,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
             _eventOverview(context),
             if (_hostUserId == widget.currentUserId && widget.socialApi != null)
               _inviteSection(context),
+            _playerCard(),
             _queueHeader(),
             if (!_hasTracks) _suggestTrackSection(context),
             ..._queueWidgets(),
@@ -146,6 +149,28 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     final title = TextEditingController(text: selectedEventTitle);
     var visibility = _eventVisibility;
     var policy = _eventPolicy;
+    await _loadDevices();
+    if (!mounted) {
+      title.dispose();
+      return;
+    }
+    final originalDevice = _eventPlaybackDeviceId;
+    var device = originalDevice;
+    // Available devices, plus the current one even if it is offline right now
+    // (so opening the editor never silently drops it).
+    final deviceOptions = <String, String>{
+      for (final item in _devices.whereType<Map<String, Object?>>())
+        if (item['id'] is String &&
+            (item['isAvailable'] == true || item['id'] == originalDevice))
+          item['id'] as String:
+              '${item['displayName'] ?? 'Playback device'}'
+              '${item['isAvailable'] == true ? '' : ' (offline)'}',
+      if (originalDevice != null &&
+          !_devices.whereType<Map<String, Object?>>().any(
+            (item) => item['id'] == originalDevice,
+          ))
+        originalDevice: 'Current device',
+    };
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -206,6 +231,43 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
                   policy,
                   (v) => policy = v,
                 ),
+                const SizedBox(height: 18),
+                _sectionLabel('PLAYBACK DEVICE'),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String?>(
+                  key: const Key('edit-event-device'),
+                  initialValue: device,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.speaker_group_outlined),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('No playback device'),
+                    ),
+                    for (final entry in deviceOptions.entries)
+                      DropdownMenuItem<String?>(
+                        value: entry.key,
+                        child: Text(
+                          entry.value,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) => update(() => device = value),
+                ),
+                if (_autoplayEnabled && device != originalDevice)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Changing the device stops live playback. Press Play again afterwards.',
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 24),
                 FilledButton(
                   onPressed: title.text.trim().isEmpty
@@ -228,6 +290,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
         'title': title.text.trim(),
         'visibility': visibility,
         'votingPolicy': policy,
+        if (device != originalDevice) 'playbackDeviceId': device,
       });
       _eventVisibility = visibility;
       _eventPolicy = policy;
@@ -401,11 +464,22 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     }
   }
 
-  bool get _hasTracks {
-    if (_queue.isEmpty) return false;
-    final queue = _queue.first as Map<String, Object?>;
-    return (queue['suggestions'] as List? ?? []).isNotEmpty;
-  }
+  Map<String, Object?>? get _queueState =>
+      _queue.isNotEmpty && _queue.first is Map<String, Object?>
+      ? _queue.first as Map<String, Object?>
+      : null;
+
+  /// Suggestions still waiting to play, in live ranking order. Tracks that
+  /// were already played stay out of "Up next".
+  List<Map<String, Object?>> get _queuedSuggestions =>
+      (_queueState?['suggestions'] as List? ?? const [])
+          .whereType<Map<String, Object?>>()
+          .where((item) => item['status'] == null || item['status'] == 'queued')
+          .toList();
+
+  bool get _hasTracks => _queuedSuggestions.isNotEmpty;
+
+  bool get _autoplayEnabled => _queueState?['autoplayEnabled'] == true;
 
   Future<void> _startWithPlaylist() async {
     await _loadPlaylists();
@@ -639,6 +713,25 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
       if (mounted) _setState(() => _error = _message(error));
     } finally {
       if (mounted) _setState(() => _advancing = false);
+    }
+  }
+
+  Future<void> _toggleAutoplay() async {
+    final id = _eventId;
+    if (id == null || _togglingAutoplay) return;
+    _setState(() => _togglingAutoplay = true);
+    try {
+      if (_autoplayEnabled) {
+        _queue = [await widget.api.stopAutoplay(id)];
+      } else {
+        final result = await widget.api.startAutoplay(id);
+        _advanceId = result['advanceId'] as String? ?? _advanceId;
+        await _refreshQueue();
+      }
+    } catch (error) {
+      if (mounted) _setState(() => _error = _message(error));
+    } finally {
+      if (mounted) _setState(() => _togglingAutoplay = false);
     }
   }
 
@@ -1317,6 +1410,123 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
       ],
     ),
   );
+
+  /// Now playing + the host's Play / Stop control. Play starts the #1 track;
+  /// the server then plays whatever is #1 each time a song ends.
+  Widget _playerCard() {
+    final nowPlaying = _queueState?['nowPlaying'];
+    final playing = nowPlaying is Map<String, Object?> ? nowPlaying : null;
+    final live = _autoplayEnabled;
+    final hasDevice = _eventPlaybackDeviceId != null;
+    final String hint;
+    if (live) {
+      hint = 'Live · the top-voted track plays next';
+    } else if (!isCurrentUserEventHost) {
+      hint = playing == null ? 'Waiting for the host to press play' : 'Paused';
+    } else if (!hasDevice) {
+      hint = 'No playback device: pick one when creating the event';
+    } else if (!_hasTracks) {
+      hint = 'Add a track to start playing';
+    } else {
+      hint = 'Plays the queue in vote order, live';
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Container(
+        key: const Key('event-player'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: AppColors.surfaceHighlight,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(
+                live ? Icons.graphic_eq_rounded : Icons.music_note_rounded,
+                color: AppColors.accent,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    playing == null ? 'NOTHING PLAYING' : 'NOW PLAYING',
+                    style: TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  if (playing != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      '${playing['title'] ?? 'Unknown track'}',
+                      key: const Key('event-now-playing'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      _artistLine(playing['artists']),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 3),
+                  Text(
+                    hint,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: live ? AppColors.accent : AppColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (isCurrentUserEventHost) ...[
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                key: const Key('event-autoplay'),
+                onPressed:
+                    _togglingAutoplay || (!live && (!hasDevice || !_hasTracks))
+                    ? null
+                    : _toggleAutoplay,
+                icon: _togglingAutoplay
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        live ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                      ),
+                label: Text(live ? 'Stop' : 'Play'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _artistLine(Object? artists) =>
+      artists is List ? artists.join(', ') : '${artists ?? ''}';
+
   Widget _queueHeader() => Padding(
     padding: const EdgeInsets.only(top: 24, bottom: 10),
     child: Row(
@@ -1342,14 +1552,14 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
         if (isCurrentUserEventHost)
           IconButton(
             key: const Key('event-advance'),
-            tooltip: 'Advance next winner',
+            tooltip: 'Skip to the top-voted track',
             onPressed: _hasTracks && !_advancing ? _advance : null,
             icon: _advancing
                 ? const SizedBox.square(
                     dimension: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.swap_vert_rounded),
+                : const Icon(Icons.skip_next_rounded),
           ),
       ],
     ),
@@ -1414,6 +1624,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
       _setState(() {
         _eventId = id;
         _hostUserId = event['hostUserId'] as String?;
+        _eventPlaybackDeviceId = event['playbackDeviceId'] as String?;
         _eventPolicy = event['votingPolicy'] as String? ?? 'everyone';
         _eventVisibility = event['visibility'] as String? ?? 'public';
         _eventDetailView = true;
@@ -1431,8 +1642,8 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     if (_queue.isEmpty || _queue.first is! Map<String, Object?>) {
       return [_emptyQueueState()];
     }
-    final values = (_queue.first as Map<String, Object?>)['suggestions'];
-    if (values is! List || values.isEmpty) return [_emptyQueueState()];
+    final values = _queuedSuggestions;
+    if (values.isEmpty) return [_emptyQueueState()];
     final queue = _queue.first as Map<String, Object?>;
     final rows = <Widget>[
       if (queue['playbackStatus'] == 'failed')
@@ -1448,9 +1659,7 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
                 )
               : null,
         ),
-      ...values.whereType<Map<String, Object?>>().toList().asMap().entries.map((
-        entry,
-      ) {
+      ...values.asMap().entries.map((entry) {
         final rank = entry.key + 1;
         final item = entry.value;
         return ListTile(

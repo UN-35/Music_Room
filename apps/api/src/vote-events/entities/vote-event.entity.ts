@@ -42,6 +42,22 @@ export class VoteEventEntity {
     default: 100,
   })
   maxAccuracyMeters!: number;
+  /** Host-started live playback: when on, the server advances to the current
+   * top-voted track each time the playing one ends. */
+  @Column({ name: "autoplay_enabled", type: "boolean", default: false })
+  autoplayEnabled!: boolean;
+  /** The advance whose track autoplay is currently watching. */
+  @Column({ name: "autoplay_advance_id", type: "uuid", nullable: true })
+  autoplayAdvanceId!: string | null;
+  @Column({
+    name: "autoplay_track_started_at",
+    type: "timestamptz",
+    nullable: true,
+  })
+  autoplayTrackStartedAt!: Date | null;
+  /** When the autoplay worker should next look at the device. */
+  @Column({ name: "autoplay_check_at", type: "timestamptz", nullable: true })
+  autoplayCheckAt!: Date | null;
   @Column({ name: "created_at", type: "timestamptz", default: () => "now()" })
   createdAt!: Date;
   @Column({ name: "updated_at", type: "timestamptz", default: () => "now()" })

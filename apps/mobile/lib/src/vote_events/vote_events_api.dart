@@ -98,6 +98,19 @@ class VoteEventsApi {
   }) => _json('POST', '/v1/vote-events/$eventId/advance', {
     'clientMutationId': clientMutationId ?? const Uuid().v4(),
   });
+
+  /// Host only: start the #1 track and keep playing the live #1 as each
+  /// song ends.
+  Future<Map<String, Object?>> startAutoplay(
+    String eventId, {
+    String? clientMutationId,
+  }) => _json('POST', '/v1/vote-events/$eventId/autoplay', {
+    'clientMutationId': clientMutationId ?? const Uuid().v4(),
+  });
+
+  /// Host only: stop queue playback and pause the event's device.
+  Future<Map<String, Object?>> stopAutoplay(String eventId) =>
+      _json('DELETE', '/v1/vote-events/$eventId/autoplay', {});
   Future<Map<String, Object?>> retryPlayback(
     String eventId,
     String advanceId,

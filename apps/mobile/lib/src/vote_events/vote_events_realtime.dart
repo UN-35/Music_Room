@@ -80,6 +80,7 @@ class VoteEventsRealtime {
       'vote.ranking_changed',
       'vote.queue_advanced',
       'vote.playback_status_changed',
+      'vote.autoplay_changed',
       'vote.access_changed',
     ]) {
       socket.on(topic, (_) async {

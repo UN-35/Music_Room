@@ -22,6 +22,12 @@ import {
   VoteSuggestionEntity,
 } from "../../src/vote-events/entities/vote-event.entity";
 import { VoteEventsService } from "../../src/vote-events/vote-events.service";
+import { AutoplayWorker } from "../../src/vote-events/autoplay.worker";
+import {
+  PlaybackDeviceEntity,
+  ProviderConnectionEntity,
+} from "../../src/providers/entities/provider.entity";
+import { VoteEventEntity } from "../../src/vote-events/entities/vote-event.entity";
 
 class Mail implements EmailSender {
   messages: EmailMessage[] = [];
@@ -129,6 +135,224 @@ describe("Track Vote PostgreSQL integration", () => {
     const loginBody = JSON.parse(login.text) as AuthTokensDto;
     return { id: loginBody.user.id, accessToken: loginBody.accessToken, email };
   }
+  it("plays the live #1 each time a song ends, and stops on request", async () => {
+    const host = await user();
+    const voter = await user();
+    const auth = (who: { accessToken: string }): Record<string, string> => ({
+      authorization: `Bearer ${who.accessToken}`,
+    });
+    const connection = await db.getRepository(ProviderConnectionEntity).save({
+      userId: host.id,
+      provider: "demo",
+      status: "connected",
+      providerSubject: null,
+      scopes: [],
+      encryptedAccessToken: null,
+      encryptedRefreshToken: null,
+      tokenExpiresAt: null,
+    });
+    const device = await db.getRepository(PlaybackDeviceEntity).save({
+      connectionId: connection.id,
+      providerDeviceId: "demo-device-living-room",
+      displayName: "Living room",
+      deviceType: "speaker",
+      isAvailable: true,
+      canPlay: true,
+      lastSyncError: null,
+      lastSyncedAt: new Date(),
+      playbackStatus: "stopped",
+      canonicalTrackId: null,
+      positionMs: 0,
+    });
+    const thirdProviderTrack = (
+      await app.get(DemoProvider).searchTracks("fire")
+    )[0]!;
+    const thirdTrackId = String(
+      (
+        await app
+          .get(ProvidersService)
+          .resolveCanonical("demo", thirdProviderTrack)
+      ).id,
+    );
+    const created = await withHeaders(request(server).post("/v1/vote-events"))
+      .set(auth(host))
+      .send({ title: "Autoplay", playbackDeviceId: device.id })
+      .expect(201);
+    const eventId = (JSON.parse(created.text) as { id: string }).id;
+    const suggestionIds: Record<string, string> = {};
+    for (const canonicalTrackId of [trackId, secondTrackId, thirdTrackId]) {
+      const response = await withHeaders(
+        request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+      )
+        .set(auth(host))
+        .send({ canonicalTrackId })
+        .expect(201);
+      suggestionIds[canonicalTrackId] = (
+        JSON.parse(response.text) as { id: string }
+      ).id;
+    }
+    const vote = (
+      who: { accessToken: string },
+      canonicalTrackId: string,
+    ): HttpTest =>
+      withHeaders(
+        request(server).post(
+          `/v1/vote-events/${eventId}/suggestions/${suggestionIds[canonicalTrackId]}/votes`,
+        ),
+      )
+        .set(auth(who))
+        .send({})
+        .expect(200);
+    const playingTrack = async (): Promise<string | null> =>
+      (
+        await db.getRepository(PlaybackDeviceEntity).findOneByOrFail({
+          id: device.id,
+        })
+      ).canonicalTrackId;
+    const advances = (): Promise<number> =>
+      db.getRepository(VoteAdvanceEntity).countBy({ eventId });
+
+    // Only the host may press Play.
+    await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/autoplay`),
+    )
+      .set(auth(voter))
+      .send({ clientMutationId: randomUUID() })
+      .expect(403);
+
+    // Play starts the current #1 (the voted second track).
+    await vote(host, secondTrackId);
+    const started = await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/autoplay`),
+    )
+      .set(auth(host))
+      .send({ clientMutationId: randomUUID() })
+      .expect(200);
+    const startedBody = JSON.parse(started.text) as {
+      playbackStatus: string;
+      queue: { autoplayEnabled: boolean; nowPlaying: { id: string } };
+    };
+    expect(startedBody.playbackStatus).toBe("succeeded");
+    expect(startedBody.queue.autoplayEnabled).toBe(true);
+    expect(startedBody.queue.nowPlaying.id).toBe(suggestionIds[secondTrackId]);
+    expect(await playingTrack()).toBe(secondTrackId);
+
+    const worker = app.get(AutoplayWorker);
+    const later = (ms: number): Date => new Date(Date.now() + ms);
+    // Mid-song the worker leaves playback alone.
+    expect(await worker.tick(later(10_000))).toBe(1);
+    expect(await advances()).toBe(1);
+
+    // A vote during the song decides what comes next.
+    await vote(voter, thirdTrackId);
+    // Static Gardens is 248 s long; once it has passed, the live #1 plays.
+    expect(await worker.tick(later(260_000))).toBe(1);
+    expect(await advances()).toBe(2);
+    expect(await playingTrack()).toBe(thirdTrackId);
+    const queue = await voteEvents.queue(host.id, eventId);
+    expect((queue.nowPlaying as { id: string }).id).toBe(
+      suggestionIds[thirdTrackId],
+    );
+
+    // Stop ends autoplay and pauses the device; later ticks do nothing.
+    const stopped = await withHeaders(
+      request(server).delete(`/v1/vote-events/${eventId}/autoplay`),
+    )
+      .set(auth(host))
+      .expect(200);
+    expect(
+      (JSON.parse(stopped.text) as { autoplayEnabled: boolean })
+        .autoplayEnabled,
+    ).toBe(false);
+    expect(
+      (
+        await db.getRepository(PlaybackDeviceEntity).findOneByOrFail({
+          id: device.id,
+        })
+      ).playbackStatus,
+    ).toBe("paused");
+    expect(await worker.tick(later(10_000_000))).toBe(0);
+    expect(await advances()).toBe(2);
+    expect(
+      (await db.getRepository(VoteEventEntity).findOneByOrFail({ id: eventId }))
+        .autoplayEnabled,
+    ).toBe(false);
+  });
+
+  it("lets the host change or remove the playback device when editing", async () => {
+    const host = await user();
+    const other = await user();
+    const saveDevice = async (ownerId: string): Promise<string> => {
+      const connection = await db.getRepository(ProviderConnectionEntity).save({
+        userId: ownerId,
+        provider: "demo",
+        status: "connected",
+        providerSubject: null,
+        scopes: [],
+        encryptedAccessToken: null,
+        encryptedRefreshToken: null,
+        tokenExpiresAt: null,
+      });
+      return (
+        await db.getRepository(PlaybackDeviceEntity).save({
+          connectionId: connection.id,
+          providerDeviceId: "demo-device-living-room",
+          displayName: "Living room",
+          deviceType: "speaker",
+          isAvailable: true,
+          canPlay: true,
+          lastSyncError: null,
+          lastSyncedAt: new Date(),
+          playbackStatus: "stopped",
+          canonicalTrackId: null,
+          positionMs: 0,
+        })
+      ).id;
+    };
+    const hostDevice = await saveDevice(host.id);
+    const otherDevice = await saveDevice(other.id);
+    const created = await withHeaders(request(server).post("/v1/vote-events"))
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ title: "No device yet" })
+      .expect(201);
+    const eventId = (JSON.parse(created.text) as { id: string }).id;
+    const patch = (body: object): HttpTest =>
+      withHeaders(request(server).patch(`/v1/vote-events/${eventId}`))
+        .set("authorization", `Bearer ${host.accessToken}`)
+        .send(body);
+    const stored = async (): Promise<VoteEventEntity> =>
+      db.getRepository(VoteEventEntity).findOneByOrFail({ id: eventId });
+
+    // Someone else's device is not the host's to use.
+    await patch({ playbackDeviceId: otherDevice }).expect(404);
+    expect((await stored()).playbackDeviceId).toBeNull();
+
+    const set = await patch({ playbackDeviceId: hostDevice }).expect(200);
+    expect(
+      (JSON.parse(set.text) as { playbackDeviceId: string }).playbackDeviceId,
+    ).toBe(hostDevice);
+
+    // Changing the device while live stops autoplay; other fields survive.
+    await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ canonicalTrackId: trackId })
+      .expect(201);
+    await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/autoplay`),
+    )
+      .set("authorization", `Bearer ${host.accessToken}`)
+      .send({ clientMutationId: randomUUID() })
+      .expect(200);
+    expect((await stored()).autoplayEnabled).toBe(true);
+    await patch({ playbackDeviceId: null }).expect(200);
+    const cleared = await stored();
+    expect(cleared.playbackDeviceId).toBeNull();
+    expect(cleared.autoplayEnabled).toBe(false);
+    expect(cleared.title).toBe("No device yet");
+  });
+
   it("keeps a repeated advance mutation idempotent", async () => {
     const host = await user();
     const event = await withHeaders(request(server).post("/v1/vote-events"))

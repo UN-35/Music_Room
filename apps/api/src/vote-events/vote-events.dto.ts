@@ -88,6 +88,11 @@ export class UpdateVoteEventDto {
   @IsOptional()
   @IsEnum(["everyone", "invited_only", "location_and_time"])
   votingPolicy?: VotingPolicy;
+  /** One of the host's playback devices, or null to remove the device. */
+  @ApiPropertyOptional({ format: "uuid", nullable: true, type: String })
+  @IsOptional()
+  @IsUUID()
+  playbackDeviceId?: string | null;
 }
 export class SuggestTrackDto {
   @ApiProperty() @IsUUID() canonicalTrackId!: string;
@@ -112,6 +117,7 @@ export class VoteEventResponseDto {
   @ApiProperty() votingPolicy!: string;
   @ApiPropertyOptional() playbackDeviceId!: string | null;
   @ApiProperty() status!: string;
+  @ApiProperty() autoplayEnabled!: boolean;
 }
 export class SuggestionResponseDto {
   @ApiProperty() id!: string;
@@ -128,6 +134,9 @@ export class QueueResponseDto {
   @ApiPropertyOptional() playbackStatus?: string;
   @ApiPropertyOptional() playbackError?: string | null;
   @ApiPropertyOptional() advanceId?: string;
+  @ApiProperty() autoplayEnabled!: boolean;
+  @ApiPropertyOptional({ type: SuggestionResponseDto, nullable: true })
+  nowPlaying!: SuggestionResponseDto | null;
 }
 export class AdvanceVoteEventDto {
   @ApiProperty() @IsUUID() clientMutationId!: string;

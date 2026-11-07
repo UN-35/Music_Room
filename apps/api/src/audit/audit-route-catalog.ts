@@ -203,6 +203,16 @@ export const AUDITED_MUTATION_ROUTES: readonly AuditedRoute[] = [
   },
   {
     method: "POST",
+    path: /^\/v1\/vote-events\/[0-9a-f-]+\/autoplay$/,
+    action: AUDIT_ACTIONS.VoteEventAutoplay,
+  },
+  {
+    method: "DELETE",
+    path: /^\/v1\/vote-events\/[0-9a-f-]+\/autoplay$/,
+    action: AUDIT_ACTIONS.VoteEventAutoplay,
+  },
+  {
+    method: "POST",
     path: /^\/v1\/vote-events\/[0-9a-f-]+\/advances\/[0-9a-f-]+\/retry-playback$/,
     action: AUDIT_ACTIONS.VoteEventAdvance,
   },

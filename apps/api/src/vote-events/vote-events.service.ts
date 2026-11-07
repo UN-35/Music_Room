@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -40,6 +41,31 @@ import { VoteEventsGateway } from "./vote-events.gateway";
 import { OutboxDispatcher } from "./outbox-dispatcher.service";
 
 type Json = Record<string, unknown>;
+
+/** First look at the device shortly after a song starts; later checks are
+ * scheduled from the reported position by the autoplay worker. */
+export const AUTOPLAY_FIRST_CHECK_MS = 5_000;
+
+const AUTOPLAY_CLIENT: ClientMetadata = {
+  installationId: "server-autoplay",
+  platform: "server",
+  device: "event autoplay",
+  appVersion: "server",
+  requestId: "autoplay",
+  ipAddress: "127.0.0.1",
+};
+
+/** Stable per watched song, so two workers that both see the song end create
+ * a single advance (advance() is idempotent per clientMutationId). */
+export function autoplayMutationId(
+  eventId: string,
+  watchedAdvanceId: string | null,
+): string {
+  const hex = createHash("sha256")
+    .update(`autoplay:${eventId}:${watchedAdvanceId ?? "start"}`)
+    .digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 
 @Injectable()
 export class VoteEventsService {
@@ -93,16 +119,34 @@ export class VoteEventsService {
         message:
           "Location and time policy requires a center, radius, and time window.",
       });
-    Object.assign(event, {
+    if (input.playbackDeviceId)
+      await this.providers.assertOwnedDevice(userId, input.playbackDeviceId);
+    const deviceChanged =
+      input.playbackDeviceId !== undefined &&
+      input.playbackDeviceId !== event.playbackDeviceId;
+    const changes: Partial<VoteEventEntity> = {
       ...(input.title === undefined ? {} : { title: input.title.trim() }),
+      ...(deviceChanged
+        ? { playbackDeviceId: input.playbackDeviceId ?? null }
+        : {}),
       ...(input.visibility === undefined
         ? {}
         : { visibility: input.visibility }),
       ...(input.votingPolicy === undefined
         ? {}
         : { votingPolicy: input.votingPolicy }),
-    });
-    await this.events.save(event);
+    };
+    // Write only the edited columns: the autoplay worker updates this row
+    // concurrently, and saving the whole (stale) entity would undo its work.
+    if (Object.keys(changes).length)
+      await this.events.update({ id }, { ...changes, updatedAt: new Date() });
+    Object.assign(event, changes);
+    // Live playback was watching the old device: stop it; the host presses
+    // Play again to continue on the new one.
+    if (deviceChanged && event.autoplayEnabled) {
+      await this.disableAutoplayInBackground(id);
+      event.autoplayEnabled = false;
+    }
     await this.audit.record({
       actorUserId: userId,
       action: AUDIT_ACTIONS.VoteEventUpdate,
@@ -486,7 +530,196 @@ export class VoteEventsService {
       playbackStatus: latestAdvance?.playbackStatus,
       playbackError: latestAdvance?.playbackError,
       advanceId: latestAdvance?.id,
+      autoplayEnabled: event.autoplayEnabled,
+      nowPlaying:
+        latestAdvance && latestAdvance.playbackStatus !== "failed"
+          ? await this.suggestionResponse(
+              this.dataSource.manager,
+              await this.suggestions.findOneByOrFail({
+                id: latestAdvance.suggestionId,
+              }),
+            )
+          : null,
     };
+  }
+
+  /**
+   * Host presses Play: turn on live autoplay and start the current #1 track.
+   * From then on the autoplay worker plays whatever is #1 when each song ends.
+   */
+  async startAutoplay(
+    userId: string,
+    eventId: string,
+    clientMutationId: string,
+    client: ClientMetadata,
+  ): Promise<Json> {
+    await this.dataSource.transaction(async (manager) => {
+      await lockUsers(manager, userId);
+      const event = await this.lockEvent(manager, eventId);
+      this.assertHost(event, userId);
+      if (event.status !== "active")
+        throw new ConflictException({
+          code: "EVENT_ENDED",
+          message: "This event has ended.",
+        });
+      if (!event.playbackDeviceId)
+        throw new ConflictException({
+          code: "PLAYBACK_NOT_CONFIGURED",
+          message: "Choose a playback device for this event first.",
+        });
+      if (!(await this.ranked(manager, eventId, true)).length)
+        throw new ConflictException({
+          code: "QUEUE_EMPTY",
+          message: "There is no queued track to play.",
+        });
+      await manager.getRepository(VoteEventEntity).update(
+        { id: eventId },
+        {
+          autoplayEnabled: true,
+          autoplayAdvanceId: null,
+          autoplayTrackStartedAt: null,
+          autoplayCheckAt: null,
+        },
+      );
+      await this.enqueue(manager, "vote.autoplay_changed", eventId, {
+        eventId,
+        autoplayEnabled: true,
+      });
+      await this.audit.record({
+        actorUserId: userId,
+        action: AUDIT_ACTIONS.VoteEventAutoplay,
+        outcome: "success",
+        client,
+        metadata: { eventId, enabled: true },
+        manager,
+      });
+    });
+    return this.advance(userId, eventId, clientMutationId, client);
+  }
+
+  /** Host presses Stop: end autoplay and pause the event's device. */
+  async stopAutoplay(
+    userId: string,
+    eventId: string,
+    client: ClientMetadata,
+  ): Promise<Json> {
+    const event = await this.dataSource.transaction(async (manager) => {
+      await lockUsers(manager, userId);
+      const locked = await this.lockEvent(manager, eventId);
+      this.assertHost(locked, userId);
+      await this.disableAutoplay(manager, eventId);
+      await this.audit.record({
+        actorUserId: userId,
+        action: AUDIT_ACTIONS.VoteEventAutoplay,
+        outcome: "success",
+        client,
+        metadata: { eventId, enabled: false },
+        manager,
+      });
+      return locked;
+    });
+    if (event.playbackDeviceId) {
+      try {
+        await this.providers.command(
+          userId,
+          event.playbackDeviceId,
+          { action: "pause" },
+          client,
+        );
+      } catch {
+        // Stopping autoplay must not depend on the device still answering.
+      }
+    }
+    await this.outbox.nudge();
+    return this.queue(userId, eventId);
+  }
+
+  /**
+   * Called by the autoplay worker when the watched song has finished: play the
+   * current #1. Returns false when the queue is empty (autoplay keeps waiting).
+   */
+  async autoplayAdvance(event: VoteEventEntity): Promise<boolean> {
+    try {
+      await this.advance(
+        event.hostUserId,
+        event.id,
+        autoplayMutationId(event.id, event.autoplayAdvanceId),
+        AUTOPLAY_CLIENT,
+      );
+      return true;
+    } catch (error) {
+      if (
+        error instanceof ConflictException &&
+        (error.getResponse() as { code?: string }).code === "QUEUE_EMPTY"
+      )
+        return false;
+      throw error;
+    }
+  }
+
+  async disableAutoplayInBackground(eventId: string): Promise<void> {
+    await this.dataSource.transaction((manager) =>
+      this.disableAutoplay(manager, eventId),
+    );
+    await this.outbox.nudge();
+  }
+
+  private async disableAutoplay(
+    manager: EntityManager,
+    eventId: string,
+  ): Promise<void> {
+    await manager.getRepository(VoteEventEntity).update(
+      { id: eventId },
+      {
+        autoplayEnabled: false,
+        autoplayAdvanceId: null,
+        autoplayTrackStartedAt: null,
+        autoplayCheckAt: null,
+      },
+    );
+    await this.enqueue(manager, "vote.autoplay_changed", eventId, {
+      eventId,
+      autoplayEnabled: false,
+    });
+  }
+
+  /**
+   * After a playback attempt on an autoplay event: watch the new song, or turn
+   * autoplay off when the device refused it (so a broken device cannot drain
+   * the whole queue).
+   */
+  private async syncAutoplay(
+    eventId: string,
+    advanceId: string,
+  ): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const event = await this.lockEvent(manager, eventId);
+      if (!event.autoplayEnabled) return;
+      const advance = await manager
+        .getRepository(VoteAdvanceEntity)
+        .findOneByOrFail({ id: advanceId });
+      if (advance.playbackStatus === "failed") {
+        await this.disableAutoplay(manager, eventId);
+        return;
+      }
+      const now = new Date();
+      await manager.getRepository(VoteEventEntity).update(
+        { id: eventId },
+        {
+          autoplayAdvanceId: advanceId,
+          autoplayTrackStartedAt: now,
+          autoplayCheckAt: new Date(now.getTime() + AUTOPLAY_FIRST_CHECK_MS),
+        },
+      );
+    });
+  }
+
+  private assertHost(event: VoteEventEntity, userId: string): void {
+    if (event.hostUserId !== userId)
+      throw new ForbiddenException({
+        code: "HOST_REQUIRED",
+        message: "Only the host may control event playback.",
+      });
   }
 
   async advance(
@@ -581,6 +814,8 @@ export class VoteEventsService {
         await this.recordPlayback(result.advanceId, result.event.id, "failed");
       }
     }
+    if (result.executePlayback)
+      await this.syncAutoplay(result.event.id, result.advanceId);
     await this.outbox.nudge();
     const advance = await this.dataSource
       .getRepository(VoteAdvanceEntity)
@@ -638,6 +873,7 @@ export class VoteEventsService {
       );
       await this.recordPlayback(advanceId, eventId, "failed");
     }
+    await this.syncAutoplay(eventId, advanceId);
     await this.outbox.nudge();
     const current = await this.dataSource
       .getRepository(VoteAdvanceEntity)
@@ -857,6 +1093,7 @@ export class VoteEventsService {
       votingPolicy: event.votingPolicy,
       playbackDeviceId: event.playbackDeviceId,
       status: event.status,
+      autoplayEnabled: event.autoplayEnabled,
       location:
         event.votingPolicy === "location_and_time"
           ? {

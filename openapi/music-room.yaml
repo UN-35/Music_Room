@@ -1203,6 +1203,50 @@ paths:
                 $ref: "#/components/schemas/AdvanceResponseDto"
       security: *a8
       tags: *a9
+  /v1/vote-events/{id}/autoplay:
+    post:
+      operationId: VoteEventsController_startAutoplay_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdvanceVoteEventDto"
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdvanceResponseDto"
+      security: *a8
+      summary: "Play the queue: start the #1 track and keep playing the live #1 as each song ends (host
+        only)"
+      tags: *a9
+    delete:
+      operationId: VoteEventsController_stopAutoplay_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueueResponseDto"
+      security: *a8
+      summary: Stop queue playback and pause the device (host only)
+      tags: *a9
   /v1/vote-events/{id}/advances/{advanceId}/retry-playback:
     post:
       operationId: VoteEventsController_retryPlayback_v1
@@ -2404,6 +2448,8 @@ components:
           type: object
         status:
           type: string
+        autoplayEnabled:
+          type: boolean
       required:
         - id
         - hostUserId
@@ -2411,6 +2457,7 @@ components:
         - visibility
         - votingPolicy
         - status
+        - autoplayEnabled
     UpdateVoteEventDto:
       type: object
       properties:
@@ -2429,6 +2476,10 @@ components:
             - everyone
             - invited_only
             - location_and_time
+        playbackDeviceId:
+          type: string
+          format: uuid
+          nullable: true
     InvitationResponseDto:
       type: object
       properties:
@@ -2479,8 +2530,16 @@ components:
           type: object
         advanceId:
           type: string
+        autoplayEnabled:
+          type: boolean
+        nowPlaying:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/SuggestionResponseDto"
       required:
         - suggestions
+        - autoplayEnabled
     LocationDto:
       type: object
       properties:

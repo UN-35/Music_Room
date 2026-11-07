@@ -153,6 +153,34 @@ export class VoteEventsController {
   ): Promise<Record<string, unknown>> {
     return this.service.advance(p.userId, id, b.clientMutationId, c);
   }
+  @Post(":id/autoplay")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Play the queue: start the #1 track and keep playing the live #1 as each song ends (host only)",
+  })
+  @ApiOkResponse({ type: AdvanceResponseDto })
+  startAutoplay(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() b: AdvanceVoteEventDto,
+    @CurrentPrincipal() p: AuthPrincipal,
+    @ClientMetadataParameter() c: ClientMetadata,
+  ): Promise<Record<string, unknown>> {
+    return this.service.startAutoplay(p.userId, id, b.clientMutationId, c);
+  }
+  @Delete(":id/autoplay")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Stop queue playback and pause the device (host only)",
+  })
+  @ApiOkResponse({ type: QueueResponseDto })
+  stopAutoplay(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentPrincipal() p: AuthPrincipal,
+    @ClientMetadataParameter() c: ClientMetadata,
+  ): Promise<Record<string, unknown>> {
+    return this.service.stopAutoplay(p.userId, id, c);
+  }
   @Post(":id/advances/:advanceId/retry-playback")
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: AdvanceResponseDto })

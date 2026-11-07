@@ -1,0 +1,210 @@
+import {
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { DataSource } from "typeorm";
+import { CanonicalTrackEntity } from "../providers/entities/catalog.entity";
+import { ProvidersService } from "../providers/providers.service";
+import {
+  VoteAdvanceEntity,
+  VoteEventEntity,
+  VoteSuggestionEntity,
+} from "./entities/vote-event.entity";
+import { VoteEventsService } from "./vote-events.service";
+
+const POLL_MS = 2_000;
+/** A claimed event is hidden from other workers this long while it is checked. */
+const LEASE_MS = 30_000;
+const BATCH = 20;
+/** Check a playing song at least this often (seeks, skips in the Spotify app). */
+const MAX_PLAYING_WAIT_MS = 15_000;
+const PAUSED_WAIT_MS = 5_000;
+const EMPTY_QUEUE_WAIT_MS = 5_000;
+const ERROR_WAIT_MS = 10_000;
+/** Treat a song this close to its end as finished. */
+const END_TOLERANCE_MS = 1_500;
+
+export type AutoplayDecision =
+  { kind: "ended" } | { kind: "wait"; delayMs: number };
+
+/**
+ * Decide whether the watched song is over, from what the device reports.
+ * Pure so the edge cases can be unit tested.
+ */
+export function decideAutoplay(input: {
+  status: "playing" | "paused" | "stopped";
+  positionMs: number;
+  onExpectedTrack: boolean;
+  durationMs: number | null;
+  elapsedMs: number;
+}): AutoplayDecision {
+  const { status, positionMs, onExpectedTrack, durationMs, elapsedMs } = input;
+  // The device moved on (Spotify autoplay, the user picked another song) or
+  // stopped: the watched song is over.
+  if (status === "stopped" || !onExpectedTrack) return { kind: "ended" };
+  const remaining =
+    durationMs === null ? null : Math.max(0, durationMs - positionMs);
+  if (remaining !== null && remaining <= END_TOLERANCE_MS)
+    return { kind: "ended" };
+  if (status === "paused") {
+    // Spotify parks a finished single-song play at position 0, paused.
+    const finishedAndReset =
+      positionMs < 1_000 &&
+      elapsedMs >= (durationMs ?? 30_000) - END_TOLERANCE_MS;
+    return finishedAndReset
+      ? { kind: "ended" }
+      : { kind: "wait", delayMs: PAUSED_WAIT_MS };
+  }
+  // A provider that does not report progress (the demo provider) still ends
+  // the song once its full duration has passed.
+  if (
+    durationMs !== null &&
+    positionMs < 1_000 &&
+    elapsedMs >= durationMs + END_TOLERANCE_MS
+  )
+    return { kind: "ended" };
+  const delayMs =
+    remaining === null
+      ? MAX_PLAYING_WAIT_MS
+      : Math.min(MAX_PLAYING_WAIT_MS, Math.max(1_000, remaining + 500));
+  return { kind: "wait", delayMs };
+}
+
+/**
+ * Drives event autoplay: for each event whose host pressed Play, watch the
+ * event's device and, when the current song ends, play whatever is #1 in the
+ * live vote ranking at that moment.
+ */
+@Injectable()
+export class AutoplayWorker implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(AutoplayWorker.name);
+  private timer: NodeJS.Timeout | undefined;
+  private running: Promise<number> | undefined;
+  private readonly enabled: boolean;
+
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly events: VoteEventsService,
+    private readonly providers: ProvidersService,
+    config: ConfigService,
+  ) {
+    // Same switch as the control worker: background workers are off in tests,
+    // which call tick() directly with a chosen clock.
+    this.enabled = config.getOrThrow<boolean>("CONTROL_WORKER_ENABLED");
+  }
+
+  onModuleInit(): void {
+    if (!this.enabled) return;
+    this.timer = setInterval(() => {
+      if (this.running) return;
+      this.running = this.tick()
+        .catch((error: unknown) => {
+          this.logger.error(
+            `Autoplay tick failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return 0;
+        })
+        .finally(() => (this.running = undefined));
+    }, POLL_MS);
+  }
+
+  onModuleDestroy(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /** Check every due autoplay event once. Returns how many were checked. */
+  async tick(now: Date = new Date()): Promise<number> {
+    const due = await this.dataSource.transaction(async (manager) => {
+      const rows = await manager
+        .getRepository(VoteEventEntity)
+        .createQueryBuilder("e")
+        .setLock("pessimistic_write")
+        .setOnLocked("skip_locked")
+        .where("e.autoplay_enabled = true")
+        .andWhere("e.autoplay_check_at <= :now", { now })
+        .orderBy("e.autoplay_check_at", "ASC")
+        .limit(BATCH)
+        .getMany();
+      if (rows.length)
+        await manager.getRepository(VoteEventEntity).update(
+          rows.map((row) => row.id),
+          { autoplayCheckAt: new Date(now.getTime() + LEASE_MS) },
+        );
+      return rows;
+    });
+    for (const event of due) {
+      try {
+        await this.check(event, now);
+      } catch (error) {
+        this.logger.warn(
+          `Autoplay check for event ${event.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        await this.reschedule(event.id, now, ERROR_WAIT_MS);
+      }
+    }
+    return due.length;
+  }
+
+  private async check(event: VoteEventEntity, now: Date): Promise<void> {
+    if (event.status !== "active" || !event.playbackDeviceId) {
+      await this.events.disableAutoplayInBackground(event.id);
+      return;
+    }
+    if (event.autoplayAdvanceId) {
+      const decision = await this.decide(event, now);
+      if (decision.kind === "wait") {
+        await this.reschedule(event.id, now, decision.delayMs);
+        return;
+      }
+    }
+    // Song over (or nothing watched yet): play the current #1. advance()
+    // re-targets autoplay at the new song, or disables it if playback failed.
+    if (!(await this.events.autoplayAdvance(event)))
+      await this.reschedule(event.id, now, EMPTY_QUEUE_WAIT_MS);
+  }
+
+  private async decide(
+    event: VoteEventEntity,
+    now: Date,
+  ): Promise<AutoplayDecision> {
+    const advance = await this.dataSource
+      .getRepository(VoteAdvanceEntity)
+      .findOneBy({ id: event.autoplayAdvanceId! });
+    if (!advance) return { kind: "ended" };
+    const suggestion = await this.dataSource
+      .getRepository(VoteSuggestionEntity)
+      .findOneByOrFail({ id: advance.suggestionId });
+    const track = await this.dataSource
+      .getRepository(CanonicalTrackEntity)
+      .findOneBy({ id: suggestion.canonicalTrackId });
+    const progress = await this.providers.playbackProgress(
+      event.hostUserId,
+      event.playbackDeviceId!,
+      suggestion.canonicalTrackId,
+    );
+    return decideAutoplay({
+      ...progress,
+      durationMs: track?.durationMs ?? null,
+      elapsedMs:
+        now.getTime() - (event.autoplayTrackStartedAt ?? now).getTime(),
+    });
+  }
+
+  private async reschedule(
+    eventId: string,
+    now: Date,
+    delayMs: number,
+  ): Promise<void> {
+    // Only while still enabled: a Stop pressed during the check wins.
+    await this.dataSource
+      .getRepository(VoteEventEntity)
+      .createQueryBuilder()
+      .update()
+      .set({ autoplayCheckAt: new Date(now.getTime() + delayMs) })
+      .where("id = :eventId AND autoplay_enabled = true", { eventId })
+      .execute();
+  }
+}
