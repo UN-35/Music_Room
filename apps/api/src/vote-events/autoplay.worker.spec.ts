@@ -51,24 +51,25 @@ describe("decideAutoplay", () => {
     ).toBe("ended");
   });
 
-  it("treats a different song or a stop before the end as a takeover", () => {
+  it("ends the song when it is skipped before its end", () => {
+    // Next or a seek to the end in Spotify: the next queued track must play.
     expect(
       decideAutoplay({
         ...song,
         onExpectedTrack: false,
-        status: "playing",
-        positionMs: 3_000,
-        elapsedMs: 60_000,
+        status: "paused",
+        positionMs: 1_000,
+        elapsedMs: 30_000,
       }).kind,
-    ).toBe("taken_over");
+    ).toBe("ended");
     expect(
       decideAutoplay({
         ...song,
         status: "stopped",
         positionMs: 0,
-        elapsedMs: 60_000,
+        elapsedMs: 20_000,
       }).kind,
-    ).toBe("taken_over");
+    ).toBe("ended");
   });
 
   it("keeps waiting through a pause in the middle of the song", () => {
