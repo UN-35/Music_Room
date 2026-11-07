@@ -143,7 +143,7 @@ export class VoteEventsService {
     Object.assign(event, changes);
     // Live playback was watching the old device: stop it; the host presses
     // Play again to continue on the new one.
-    if (deviceChanged && event.autoplayEnabled) {
+    if (deviceChanged && (event.autoplayEnabled || event.autoplayAdvanceId)) {
       await this.disableAutoplayInBackground(id);
       event.autoplayEnabled = false;
     }
@@ -518,6 +518,11 @@ export class VoteEventsService {
     const latestAdvance = await this.dataSource
       .getRepository(VoteAdvanceEntity)
       .findOne({ where: { eventId }, order: { createdAt: "DESC" } });
+    const watched = event.autoplayAdvanceId
+      ? await this.dataSource
+          .getRepository(VoteAdvanceEntity)
+          .findOneBy({ id: event.autoplayAdvanceId })
+      : null;
     const userVotes = await this.votes.findBy({ eventId, userId });
     const votedIds = new Set(userVotes.map((vote) => vote.suggestionId));
     return {
@@ -531,15 +536,17 @@ export class VoteEventsService {
       playbackError: latestAdvance?.playbackError,
       advanceId: latestAdvance?.id,
       autoplayEnabled: event.autoplayEnabled,
-      nowPlaying:
-        latestAdvance && latestAdvance.playbackStatus !== "failed"
-          ? await this.suggestionResponse(
-              this.dataSource.manager,
-              await this.suggestions.findOneByOrFail({
-                id: latestAdvance.suggestionId,
-              }),
-            )
-          : null,
+      // Only the song the server has seen on the device: it is cleared when
+      // the song ends, the device moves on, or the host presses Stop.
+      nowPlaying: watched
+        ? await this.suggestionResponse(
+            this.dataSource.manager,
+            await this.suggestions.findOneByOrFail({
+              id: watched.suggestionId,
+            }),
+          )
+        : null,
+      nowPlayingStatus: watched ? (event.nowPlayingStatus ?? "playing") : null,
     };
   }
 
@@ -579,6 +586,7 @@ export class VoteEventsService {
           autoplayAdvanceId: null,
           autoplayTrackStartedAt: null,
           autoplayCheckAt: null,
+          nowPlayingStatus: null,
         },
       );
       await this.enqueue(manager, "vote.autoplay_changed", eventId, {
@@ -664,6 +672,57 @@ export class VoteEventsService {
     await this.outbox.nudge();
   }
 
+  /** The watched song is over (or was replaced): nothing of this event plays. */
+  async clearNowPlaying(
+    eventId: string,
+    watchedAdvanceId: string,
+  ): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const event = await this.lockEvent(manager, eventId);
+      // A newer song started meanwhile (skip, Play): keep watching that one.
+      if (event.autoplayAdvanceId !== watchedAdvanceId) return;
+      await manager.getRepository(VoteEventEntity).update(
+        { id: eventId },
+        {
+          autoplayAdvanceId: null,
+          autoplayTrackStartedAt: null,
+          nowPlayingStatus: null,
+          autoplayCheckAt: event.autoplayEnabled ? new Date() : null,
+        },
+      );
+      await this.enqueue(manager, "vote.playback_status_changed", eventId, {
+        eventId,
+        nowPlaying: false,
+      });
+    });
+    await this.outbox.nudge();
+  }
+
+  /** Record a play/pause seen on the device for the watched song. */
+  async setNowPlayingStatus(
+    eventId: string,
+    watchedAdvanceId: string,
+    status: "playing" | "paused",
+  ): Promise<void> {
+    const result = await this.events
+      .createQueryBuilder()
+      .update()
+      .set({ nowPlayingStatus: status })
+      .where(
+        "id = :eventId AND autoplay_advance_id = :watchedAdvanceId AND now_playing_status IS DISTINCT FROM :status",
+        { eventId, watchedAdvanceId, status },
+      )
+      .execute();
+    if (!result.affected) return;
+    await this.dataSource.transaction((manager) =>
+      this.enqueue(manager, "vote.playback_status_changed", eventId, {
+        eventId,
+        nowPlayingStatus: status,
+      }),
+    );
+    await this.outbox.nudge();
+  }
+
   private async disableAutoplay(
     manager: EntityManager,
     eventId: string,
@@ -675,6 +734,7 @@ export class VoteEventsService {
         autoplayAdvanceId: null,
         autoplayTrackStartedAt: null,
         autoplayCheckAt: null,
+        nowPlayingStatus: null,
       },
     );
     await this.enqueue(manager, "vote.autoplay_changed", eventId, {
@@ -684,9 +744,9 @@ export class VoteEventsService {
   }
 
   /**
-   * After a playback attempt on an autoplay event: watch the new song, or turn
-   * autoplay off when the device refused it (so a broken device cannot drain
-   * the whole queue).
+   * After a playback attempt: watch the song now on the device (so "now
+   * playing" follows the device), or, when the device refused it, stop
+   * watching and turn autoplay off so a broken device cannot drain the queue.
    */
   private async syncAutoplay(
     eventId: string,
@@ -694,12 +754,23 @@ export class VoteEventsService {
   ): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
       const event = await this.lockEvent(manager, eventId);
-      if (!event.autoplayEnabled) return;
       const advance = await manager
         .getRepository(VoteAdvanceEntity)
         .findOneByOrFail({ id: advanceId });
-      if (advance.playbackStatus === "failed") {
-        await this.disableAutoplay(manager, eventId);
+      if (advance.playbackStatus === "failed" || !event.playbackDeviceId) {
+        if (event.autoplayEnabled) {
+          await this.disableAutoplay(manager, eventId);
+        } else if (event.autoplayAdvanceId) {
+          await manager.getRepository(VoteEventEntity).update(
+            { id: eventId },
+            {
+              autoplayAdvanceId: null,
+              autoplayTrackStartedAt: null,
+              autoplayCheckAt: null,
+              nowPlayingStatus: null,
+            },
+          );
+        }
         return;
       }
       const now = new Date();
@@ -709,6 +780,7 @@ export class VoteEventsService {
           autoplayAdvanceId: advanceId,
           autoplayTrackStartedAt: now,
           autoplayCheckAt: new Date(now.getTime() + AUTOPLAY_FIRST_CHECK_MS),
+          nowPlayingStatus: "playing",
         },
       );
     });

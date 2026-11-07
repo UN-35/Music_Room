@@ -137,6 +137,8 @@ export class QueueResponseDto {
   @ApiProperty() autoplayEnabled!: boolean;
   @ApiPropertyOptional({ type: SuggestionResponseDto, nullable: true })
   nowPlaying!: SuggestionResponseDto | null;
+  @ApiPropertyOptional({ enum: ["playing", "paused"], nullable: true })
+  nowPlayingStatus!: "playing" | "paused" | null;
 }
 export class AdvanceVoteEventDto {
   @ApiProperty() @IsUUID() clientMutationId!: string;

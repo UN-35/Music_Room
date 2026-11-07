@@ -11,7 +11,7 @@ describe("decideAutoplay", () => {
         positionMs: 192_000,
         elapsedMs: 192_000,
       }),
-    ).toEqual({ kind: "wait", delayMs: 8_500 });
+    ).toEqual({ kind: "wait", delayMs: 8_500, status: "playing" });
     expect(
       decideAutoplay({
         ...song,
@@ -19,7 +19,7 @@ describe("decideAutoplay", () => {
         positionMs: 10_000,
         elapsedMs: 10_000,
       }),
-    ).toEqual({ kind: "wait", delayMs: 15_000 });
+    ).toEqual({ kind: "wait", delayMs: 15_000, status: "playing" });
   });
 
   it("ends the song at its end, when stopped, or when the device moved on", () => {
@@ -36,9 +36,22 @@ describe("decideAutoplay", () => {
         ...song,
         status: "stopped",
         positionMs: 0,
-        elapsedMs: 60_000,
+        elapsedMs: 200_000,
       }).kind,
     ).toBe("ended");
+    // Spotify's own autoplay moved on after the song's full length.
+    expect(
+      decideAutoplay({
+        ...song,
+        onExpectedTrack: false,
+        status: "playing",
+        positionMs: 3_000,
+        elapsedMs: 203_000,
+      }).kind,
+    ).toBe("ended");
+  });
+
+  it("treats a different song or a stop before the end as a takeover", () => {
     expect(
       decideAutoplay({
         ...song,
@@ -47,7 +60,15 @@ describe("decideAutoplay", () => {
         positionMs: 3_000,
         elapsedMs: 60_000,
       }).kind,
-    ).toBe("ended");
+    ).toBe("taken_over");
+    expect(
+      decideAutoplay({
+        ...song,
+        status: "stopped",
+        positionMs: 0,
+        elapsedMs: 60_000,
+      }).kind,
+    ).toBe("taken_over");
   });
 
   it("keeps waiting through a pause in the middle of the song", () => {
@@ -58,7 +79,7 @@ describe("decideAutoplay", () => {
         positionMs: 80_000,
         elapsedMs: 500_000,
       }),
-    ).toEqual({ kind: "wait", delayMs: 5_000 });
+    ).toEqual({ kind: "wait", delayMs: 5_000, status: "paused" });
     // Paused at 0 right after starting is not a finished song.
     expect(
       decideAutoplay({

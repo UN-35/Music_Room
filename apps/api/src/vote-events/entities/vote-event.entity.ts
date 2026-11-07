@@ -46,7 +46,17 @@ export class VoteEventEntity {
    * top-voted track each time the playing one ends. */
   @Column({ name: "autoplay_enabled", type: "boolean", default: false })
   autoplayEnabled!: boolean;
-  /** The advance whose track autoplay is currently watching. */
+  /** What the device is doing with the watched song; null when nothing of
+   * this event is playing. */
+  @Column({
+    name: "now_playing_status",
+    type: "varchar",
+    length: 16,
+    nullable: true,
+  })
+  nowPlayingStatus!: "playing" | "paused" | null;
+  /** The advance whose song is on the device right now (with or without
+   * autoplay); cleared when that song ends or the device moves on. */
   @Column({ name: "autoplay_advance_id", type: "uuid", nullable: true })
   autoplayAdvanceId!: string | null;
   @Column({
