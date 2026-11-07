@@ -260,10 +260,10 @@ describe("Track Vote PostgreSQL integration", () => {
     )
       .set(auth(host))
       .expect(200);
-    expect(
-      (JSON.parse(stopped.text) as { autoplayEnabled: boolean })
-        .autoplayEnabled,
-    ).toBe(false);
+    expect(JSON.parse(stopped.text)).toMatchObject({
+      autoplayEnabled: false,
+      nowPlaying: null,
+    });
     expect(
       (
         await db.getRepository(PlaybackDeviceEntity).findOneByOrFail({
@@ -277,6 +277,136 @@ describe("Track Vote PostgreSQL integration", () => {
       (await db.getRepository(VoteEventEntity).findOneByOrFail({ id: eventId }))
         .autoplayEnabled,
     ).toBe(false);
+  });
+
+  it("shows now playing only while the event's song is on the device", async () => {
+    const host = await user();
+    const auth = { authorization: `Bearer ${host.accessToken}` };
+    const connection = await db.getRepository(ProviderConnectionEntity).save({
+      userId: host.id,
+      provider: "demo",
+      status: "connected",
+      providerSubject: null,
+      scopes: [],
+      encryptedAccessToken: null,
+      encryptedRefreshToken: null,
+      tokenExpiresAt: null,
+    });
+    const device = await db.getRepository(PlaybackDeviceEntity).save({
+      connectionId: connection.id,
+      providerDeviceId: "demo-device-headphones",
+      displayName: "Headphones",
+      deviceType: "headphones",
+      isAvailable: true,
+      canPlay: true,
+      lastSyncError: null,
+      lastSyncedAt: new Date(),
+      playbackStatus: "stopped",
+      canonicalTrackId: null,
+      positionMs: 0,
+    });
+    const created = await withHeaders(request(server).post("/v1/vote-events"))
+      .set(auth)
+      .send({ title: "Now playing", playbackDeviceId: device.id })
+      .expect(201);
+    const eventId = (JSON.parse(created.text) as { id: string }).id;
+    const suggest = async (canonicalTrackId: string): Promise<void> => {
+      await withHeaders(
+        request(server).post(`/v1/vote-events/${eventId}/suggestions`),
+      )
+        .set(auth)
+        .send({ canonicalTrackId })
+        .expect(201);
+    };
+    const nowPlaying = async (): Promise<{
+      nowPlaying: unknown;
+      nowPlayingStatus: unknown;
+      autoplayEnabled: unknown;
+    }> =>
+      (await voteEvents.queue(host.id, eventId)) as {
+        nowPlaying: unknown;
+        nowPlayingStatus: unknown;
+        autoplayEnabled: unknown;
+      };
+    const worker = app.get(AutoplayWorker);
+    const later = (ms: number): Date => new Date(Date.now() + ms);
+
+    // A skip without autoplay plays a song: shown while it lasts, gone after.
+    await suggest(trackId);
+    await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/advance`),
+    )
+      .set(auth)
+      .send({ clientMutationId: randomUUID() })
+      .expect(200);
+    const skipped = await nowPlaying();
+    expect(
+      (skipped.nowPlaying as { canonicalTrackId: string }).canonicalTrackId,
+    ).toBe(trackId);
+    expect(skipped).toMatchObject({
+      nowPlayingStatus: "playing",
+      autoplayEnabled: false,
+    });
+    // Blue Hour is 214 s.
+    expect(await worker.tick(later(230_000))).toBe(1);
+    expect(await nowPlaying()).toMatchObject({
+      nowPlaying: null,
+      nowPlayingStatus: null,
+    });
+
+    // Live, the last song ends with an empty queue: still live, nothing on.
+    await suggest(secondTrackId);
+    await withHeaders(
+      request(server).post(`/v1/vote-events/${eventId}/autoplay`),
+    )
+      .set(auth)
+      .send({ clientMutationId: randomUUID() })
+      .expect(200);
+    expect((await nowPlaying()).nowPlaying).not.toBeNull();
+    expect(await worker.tick(later(260_000))).toBe(1);
+    expect(await nowPlaying()).toMatchObject({
+      nowPlaying: null,
+      autoplayEnabled: true,
+    });
+
+    // A new suggestion starts playing; then another app takes the device
+    // mid-song: the event lets go instead of fighting for it.
+    const fire = (await app.get(DemoProvider).searchTracks("fire"))[0]!;
+    const fireTrackId = String(
+      (await app.get(ProvidersService).resolveCanonical("demo", fire)).id,
+    );
+    await suggest(fireTrackId);
+    // The empty queue is rechecked 5 s after the last look.
+    expect(await worker.tick(later(270_000))).toBe(1);
+    const resumed = await nowPlaying();
+    expect(
+      (resumed.nowPlaying as { canonicalTrackId: string }).canonicalTrackId,
+    ).toBe(fireTrackId);
+    expect(resumed.autoplayEnabled).toBe(true);
+    const advancesBefore = await db
+      .getRepository(VoteAdvanceEntity)
+      .countBy({ eventId });
+    await app.get(ProvidersService).command(
+      host.id,
+      device.id,
+      { action: "next" },
+      {
+        installationId: "other-app",
+        platform: "test",
+        device: "test",
+        appVersion: "test",
+        requestId: "takeover",
+        ipAddress: "127.0.0.1",
+      },
+    );
+    expect(await worker.tick(later(30_000))).toBe(1);
+    expect(await nowPlaying()).toMatchObject({
+      nowPlaying: null,
+      autoplayEnabled: false,
+    });
+    expect(await db.getRepository(VoteAdvanceEntity).countBy({ eventId })).toBe(
+      advancesBefore,
+    );
   });
 
   it("lets the host change or remove the playback device when editing", async () => {

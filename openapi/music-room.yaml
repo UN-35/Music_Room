@@ -2537,6 +2537,12 @@ components:
           type: object
           allOf:
             - $ref: "#/components/schemas/SuggestionResponseDto"
+        nowPlayingStatus:
+          type: string
+          enum:
+            - playing
+            - paused
+          nullable: true
       required:
         - suggestions
         - autoplayEnabled

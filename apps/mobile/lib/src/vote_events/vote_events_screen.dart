@@ -1417,12 +1417,21 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
     final nowPlaying = _queueState?['nowPlaying'];
     final playing = nowPlaying is Map<String, Object?> ? nowPlaying : null;
     final live = _autoplayEnabled;
+    final paused = _queueState?['nowPlayingStatus'] == 'paused';
     final hasDevice = _eventPlaybackDeviceId != null;
     final String hint;
-    if (live) {
-      hint = 'Live · the top-voted track plays next';
+    if (live && playing == null) {
+      hint = 'Live · the next suggested track will start playing';
+    } else if (live) {
+      hint = paused
+          ? 'Paused on the device'
+          : 'Live · the top-voted track plays next';
     } else if (!isCurrentUserEventHost) {
-      hint = playing == null ? 'Waiting for the host to press play' : 'Paused';
+      hint = playing == null
+          ? 'Waiting for the host to press play'
+          : paused
+          ? 'Paused on the device'
+          : 'Playing on the event device';
     } else if (!hasDevice) {
       hint = 'No playback device: pick one when creating the event';
     } else if (!_hasTracks) {
@@ -1459,7 +1468,11 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    playing == null ? 'NOTHING PLAYING' : 'NOW PLAYING',
+                    playing == null
+                        ? 'NOTHING PLAYING'
+                        : paused
+                        ? 'PAUSED'
+                        : 'NOW PLAYING',
                     style: TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 11,

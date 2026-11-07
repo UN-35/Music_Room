@@ -28,11 +28,14 @@ const ERROR_WAIT_MS = 10_000;
 const END_TOLERANCE_MS = 1_500;
 
 export type AutoplayDecision =
-  { kind: "ended" } | { kind: "wait"; delayMs: number };
+  | { kind: "ended" }
+  | { kind: "taken_over" }
+  | { kind: "wait"; delayMs: number; status: "playing" | "paused" };
 
 /**
- * Decide whether the watched song is over, from what the device reports.
- * Pure so the edge cases can be unit tested.
+ * Decide, from what the device reports, whether the watched song is still on,
+ * ended naturally, or was replaced before its end (another event or app took
+ * the device, someone skipped in Spotify). Pure so edge cases are unit tested.
  */
 export function decideAutoplay(input: {
   status: "playing" | "paused" | "stopped";
@@ -42,9 +45,14 @@ export function decideAutoplay(input: {
   elapsedMs: number;
 }): AutoplayDecision {
   const { status, positionMs, onExpectedTrack, durationMs, elapsedMs } = input;
-  // The device moved on (Spotify autoplay, the user picked another song) or
-  // stopped: the watched song is over.
-  if (status === "stopped" || !onExpectedTrack) return { kind: "ended" };
+  if (status === "stopped" || !onExpectedTrack) {
+    // After the song's full length the device moving on is the natural end
+    // (Spotify's own autoplay). Earlier, someone else took the device: never
+    // fight them by playing over it.
+    const songOver =
+      durationMs === null || elapsedMs >= durationMs - END_TOLERANCE_MS;
+    return songOver ? { kind: "ended" } : { kind: "taken_over" };
+  }
   const remaining =
     durationMs === null ? null : Math.max(0, durationMs - positionMs);
   if (remaining !== null && remaining <= END_TOLERANCE_MS)
@@ -56,7 +64,7 @@ export function decideAutoplay(input: {
       elapsedMs >= (durationMs ?? 30_000) - END_TOLERANCE_MS;
     return finishedAndReset
       ? { kind: "ended" }
-      : { kind: "wait", delayMs: PAUSED_WAIT_MS };
+      : { kind: "wait", delayMs: PAUSED_WAIT_MS, status: "paused" };
   }
   // A provider that does not report progress (the demo provider) still ends
   // the song once its full duration has passed.
@@ -70,7 +78,7 @@ export function decideAutoplay(input: {
     remaining === null
       ? MAX_PLAYING_WAIT_MS
       : Math.min(MAX_PLAYING_WAIT_MS, Math.max(1_000, remaining + 500));
-  return { kind: "wait", delayMs };
+  return { kind: "wait", delayMs, status: "playing" };
 }
 
 /**
@@ -123,7 +131,9 @@ export class AutoplayWorker implements OnModuleInit, OnModuleDestroy {
         .createQueryBuilder("e")
         .setLock("pessimistic_write")
         .setOnLocked("skip_locked")
-        .where("e.autoplay_enabled = true")
+        .where(
+          "(e.autoplay_enabled = true OR e.autoplay_advance_id IS NOT NULL)",
+        )
         .andWhere("e.autoplay_check_at <= :now", { now })
         .orderBy("e.autoplay_check_at", "ASC")
         .limit(BATCH)
@@ -156,12 +166,24 @@ export class AutoplayWorker implements OnModuleInit, OnModuleDestroy {
     if (event.autoplayAdvanceId) {
       const decision = await this.decide(event, now);
       if (decision.kind === "wait") {
+        await this.events.setNowPlayingStatus(
+          event.id,
+          event.autoplayAdvanceId,
+          decision.status,
+        );
         await this.reschedule(event.id, now, decision.delayMs);
         return;
       }
+      if (decision.kind === "taken_over") {
+        // The device now plays something else: this event is no longer on it.
+        await this.events.disableAutoplayInBackground(event.id);
+        return;
+      }
+      await this.events.clearNowPlaying(event.id, event.autoplayAdvanceId);
     }
+    if (!event.autoplayEnabled) return;
     // Song over (or nothing watched yet): play the current #1. advance()
-    // re-targets autoplay at the new song, or disables it if playback failed.
+    // watches the new song, or disables autoplay if playback failed.
     if (!(await this.events.autoplayAdvance(event)))
       await this.reschedule(event.id, now, EMPTY_QUEUE_WAIT_MS);
   }
@@ -198,13 +220,16 @@ export class AutoplayWorker implements OnModuleInit, OnModuleDestroy {
     now: Date,
     delayMs: number,
   ): Promise<void> {
-    // Only while still enabled: a Stop pressed during the check wins.
+    // Only while still active: a Stop pressed during the check wins.
     await this.dataSource
       .getRepository(VoteEventEntity)
       .createQueryBuilder()
       .update()
       .set({ autoplayCheckAt: new Date(now.getTime() + delayMs) })
-      .where("id = :eventId AND autoplay_enabled = true", { eventId })
+      .where(
+        "id = :eventId AND (autoplay_enabled = true OR autoplay_advance_id IS NOT NULL)",
+        { eventId },
+      )
       .execute();
   }
 }
