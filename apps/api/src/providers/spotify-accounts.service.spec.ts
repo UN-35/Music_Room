@@ -139,6 +139,53 @@ function setup(): {
 }
 
 describe("Spotify account authorization", () => {
+  it.each([
+    ["/me/player/play?device_id=speaker", "PUT"],
+    ["/me/player/pause?device_id=speaker", "PUT"],
+    ["/me/player/next?device_id=speaker", "POST"],
+    ["/me/player/queue?uri=spotify%3Atrack%3Atrack&device_id=speaker", "POST"],
+    ["/me/player", "PUT"],
+  ])(
+    "accepts successful opaque playback acknowledgements for %s",
+    async (path, method) => {
+      const { service, connection } = setup();
+      connection.tokenExpiresAt = new Date(Date.now() + 120000);
+      jest
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(
+          new Response("opaque-command-acknowledgement", { status: 200 }),
+        );
+      const context: ProviderContext = {
+        connectionId: "connection",
+        userId: "user",
+        provider: "spotify",
+        providerSubject: null,
+        scopes: [],
+        loadCredentials: () => Promise.resolve(null),
+      };
+      await expect(service.request(context, path, method)).resolves.toBeNull();
+    },
+  );
+
+  it("does not accept opaque text as a playback-state JSON response", async () => {
+    const { service, connection } = setup();
+    connection.tokenExpiresAt = new Date(Date.now() + 120000);
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("not-json", { status: 200 }));
+    const context: ProviderContext = {
+      connectionId: "connection",
+      userId: "user",
+      provider: "spotify",
+      providerSubject: null,
+      scopes: [],
+      loadCredentials: () => Promise.resolve(null),
+    };
+    await expect(service.request(context, "/me/player")).rejects.toMatchObject({
+      code: "unavailable",
+    });
+  });
+
   it.each([200, 202, 204])(
     "accepts an empty successful playback response (%s)",
     async (status) => {

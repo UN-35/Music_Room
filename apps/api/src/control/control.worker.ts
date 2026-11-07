@@ -319,6 +319,12 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
           trackIds.push(mapping.providerTrackId);
         }
         if (command.commandType === "queue" && provider.queue) {
+          if (provider.queueTracks)
+            return provider.queueTracks(
+              context,
+              command.providerDeviceId,
+              trackIds,
+            );
           let state: ProviderPlaybackState | undefined;
           for (const trackId of trackIds) {
             state = await provider.queue(
@@ -457,14 +463,29 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
         .getRepository(ProviderConnectionEntity)
         .findOneByOrFail({ id: command.providerConnectionId });
       let canonicalTrackId: string | null = null;
-      if (state.providerTrackId)
-        canonicalTrackId =
-          (
-            await manager.getRepository(ProviderTrackMappingEntity).findOneBy({
+      if (state.providerTrackId) {
+        const ids = [
+          ...new Set(
+            [state.linkedFromProviderTrackId, state.providerTrackId].filter(
+              (id): id is string => !!id,
+            ),
+          ),
+        ];
+        const mappings = await manager
+          .getRepository(ProviderTrackMappingEntity)
+          .find({
+            where: ids.map((providerTrackId) => ({
               provider: connection.provider,
-              providerTrackId: state.providerTrackId,
-            })
-          )?.canonicalTrackId ?? null;
+              providerTrackId,
+            })),
+          });
+        canonicalTrackId =
+          ids
+            .map((id) =>
+              mappings.find((mapping) => mapping.providerTrackId === id),
+            )
+            .find((mapping) => mapping !== undefined)?.canonicalTrackId ?? null;
+      }
       command.status = "succeeded";
       command.providerErrorCode = null;
       command.providerResult = state.stateUnavailable

@@ -324,7 +324,20 @@ export class SpotifyAccountsService {
           "unavailable",
           "Spotify could not complete the request.",
         );
-      if (response.status === 204) return null;
+      const endpoint = new URL(url);
+      const playbackWrite =
+        endpoint.hostname === "api.spotify.com" &&
+        /^\/v1\/me\/player(?:\/(?:play|pause|next|previous|queue|shuffle|repeat|volume|seek))?$/.test(
+          endpoint.pathname,
+        ) &&
+        (init.method === "PUT" || init.method === "POST");
+      // Some Spotify clients return 200 plus an opaque text acknowledgement.
+      // A successful player write has no response data to decode. Reads and
+      // OAuth token exchanges must continue to validate their JSON bodies.
+      if (response.status === 204 || playbackWrite) {
+        await response.body?.cancel().catch(() => undefined);
+        return null;
+      }
       const text = await response.text();
       return text.trim() ? (JSON.parse(text) as T) : null;
     } catch (error) {

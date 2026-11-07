@@ -67,6 +67,33 @@ The backend maps denied access, missing devices, timeouts, and rate limits into
 provider errors without returning Spotify tokens to the client. A provider
 authorization failure does not invalidate the user's Music Room login.
 
+## Playback fallback for affected clients
+
+Successful playback writes may return either an empty response or an opaque
+plain-text acknowledgement. These acknowledgements are not decoded as JSON;
+playback-state reads and OAuth token exchanges still require valid JSON.
+
+A play response is not confirmation that music started. After sending track URIs,
+the backend waits 2.5 seconds and checks the selected device, playing state, and
+track ID (including `linked_from`). If verification fails, it resolves the track
+with `market=from_token` when album metadata is missing and plays its album with
+a track URI offset. Search metadata is cached per connection. Bodies contain
+`uris` or `context_uri`, never both. A missing active device still triggers a
+transfer and a retry of the same request.
+
+Once album playback is verified, that connection/device uses album context for
+ten minutes before testing track URIs again. Requested subsequent songs are
+explicitly queued. A backend guard follows those songs and pauses at the last
+song's end or an unexpected album item. It preserves the requested canonical
+track when Spotify returns a market-relinked ID. Seek/jump repair only skips
+known items queued by this app; the full Spotify queue also contains album
+upcoming songs and is not treated as a queue that can be cleared.
+
+Mode, metadata, and stopping guards live in the API process and reset on restart.
+The API must remain running to enforce the stop-after-song guard. Spotify has no
+atomic stop-after-track or queue-clear operation, so device state reads, network
+availability, and Spotify's asynchronous command processing bound its accuracy.
+
 ## References
 
 - [Redirect URI requirements](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri)

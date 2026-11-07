@@ -347,7 +347,7 @@ describe("delegated device control with PostgreSQL", () => {
   }
 
   function command(
-    type: "play" | "pause" | "resume" | "stop" | "next",
+    type: SubmitControlCommandDto["type"],
     extra: Partial<SubmitControlCommandDto> = {},
   ): SubmitControlCommandDto {
     return Object.assign(new SubmitControlCommandDto(), {
@@ -375,6 +375,37 @@ describe("delegated device control with PostgreSQL", () => {
     expect(error.getResponse()).toMatchObject({ code });
   }
 
+  it("persists the original canonical track when Spotify relinks playback", async () => {
+    const owner = await user();
+    const target = await device(owner);
+    const canonicalTrackId = await mappedTrack();
+    const play = jest.spyOn(provider, "playTrack").mockResolvedValue({
+      connectionId: target.connectionId,
+      providerDeviceId: target.providerDeviceId,
+      status: "playing",
+      providerTrackId: "market-relinked-track",
+      linkedFromProviderTrackId: "demo-track-blue-hour",
+      positionMs: 0,
+    });
+    try {
+      const accepted = await service.submitCommand(
+        owner,
+        target.id,
+        command("play", { trackId: canonicalTrackId }),
+        client,
+      );
+      await worker.processAvailable(1);
+      expect(
+        (await service.history(owner)).find((row) => row.id === accepted.id),
+      ).toMatchObject({
+        status: "succeeded",
+        providerResult: { canonicalTrackId },
+      });
+    } finally {
+      play.mockRestore();
+    }
+  });
+
   it("queues a playlist in order once and preserves the snapshot when the follow-up read fails", async () => {
     const owner = await user();
     const target = await device(owner);
@@ -384,30 +415,24 @@ describe("delegated device control with PostgreSQL", () => {
     const first = await mappedTrack();
     const second = randomUUID();
     createdTrackIds.push(second);
-    await dataSource
-      .getRepository(CanonicalTrackEntity)
-      .insert({
-        id: second,
-        title: "Second",
-        normalizedTitle: "second",
-        identityKey: second,
-      });
-    await dataSource
-      .getRepository(ProviderTrackMappingEntity)
-      .insert({
-        provider: "demo",
-        providerTrackId: "demo-second-track",
-        canonicalTrackId: second,
-        providerTitle: "Second",
-      });
-    const playlist = await dataSource
-      .getRepository(PlaylistEntity)
-      .save({
-        ownerUserId: owner,
-        title: "Queue mix",
-        visibility: "private",
-        editPolicy: "invited_only",
-      });
+    await dataSource.getRepository(CanonicalTrackEntity).insert({
+      id: second,
+      title: "Second",
+      normalizedTitle: "second",
+      identityKey: second,
+    });
+    await dataSource.getRepository(ProviderTrackMappingEntity).insert({
+      provider: "demo",
+      providerTrackId: "demo-second-track",
+      canonicalTrackId: second,
+      providerTitle: "Second",
+    });
+    const playlist = await dataSource.getRepository(PlaylistEntity).save({
+      ownerUserId: owner,
+      title: "Queue mix",
+      visibility: "private",
+      editPolicy: "invited_only",
+    });
     await dataSource.getRepository(PlaylistItemEntity).insert([
       {
         playlistId: playlist.id,
@@ -423,18 +448,19 @@ describe("delegated device control with PostgreSQL", () => {
       },
     ]);
     const queue = jest.fn(
-      async (
+      (
         context: ProviderContext,
         providerDeviceId: string,
-        _trackId: string,
-      ): Promise<ProviderPlaybackState> => ({
-        connectionId: context.connectionId,
-        providerDeviceId,
-        status: "stopped",
-        providerTrackId: null,
-        positionMs: 0,
-        stateUnavailable: true,
-      }),
+        trackId: string,
+      ): Promise<ProviderPlaybackState> =>
+        Promise.resolve({
+          connectionId: context.connectionId,
+          providerDeviceId,
+          status: "stopped",
+          providerTrackId: trackId,
+          positionMs: 0,
+          stateUnavailable: true,
+        }),
     );
     const registry = app.get(ProviderRegistry);
     const adapter = { type: "spotify", queue } as unknown as MusicProvider;
