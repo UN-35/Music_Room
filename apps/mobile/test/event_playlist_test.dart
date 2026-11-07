@@ -143,7 +143,8 @@ void main() {
         } else {
           await tester.tap(find.byKey(const Key('vote-event-event-1')));
           await tester.pumpAndSettle();
-          expect(find.byKey(const Key('event-suggest-track')), findsNothing);
+          // Suggesting is available even before the queue has tracks.
+          expect(find.byKey(const Key('event-suggest-track')), findsOneWidget);
           await tester.tap(find.byKey(const Key('event-start-playlist')));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Evening mix'));

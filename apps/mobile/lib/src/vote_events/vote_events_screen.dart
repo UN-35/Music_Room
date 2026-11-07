@@ -1542,13 +1542,12 @@ class VoteEventsScreenState extends State<VoteEventsScreen> {
             ),
           ),
         ),
-        if (_hasTracks)
-          IconButton(
-            key: const Key('event-suggest-track'),
-            tooltip: 'Suggest a track',
-            onPressed: () => _openEventSearch(_EventSearchKind.tracks),
-            icon: const Icon(Icons.music_note_rounded),
-          ),
+        IconButton(
+          key: const Key('event-suggest-track'),
+          tooltip: 'Suggest a track',
+          onPressed: () => _openEventSearch(_EventSearchKind.tracks),
+          icon: const Icon(Icons.music_note_rounded),
+        ),
         if (isCurrentUserEventHost)
           IconButton(
             key: const Key('event-advance'),
