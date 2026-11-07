@@ -11,7 +11,7 @@ describe("decideAutoplay", () => {
         positionMs: 192_000,
         elapsedMs: 192_000,
       }),
-    ).toEqual({ kind: "wait", delayMs: 8_500, status: "playing" });
+    ).toEqual({ kind: "wait", delayMs: 5_000, status: "playing" });
     expect(
       decideAutoplay({
         ...song,
@@ -19,7 +19,18 @@ describe("decideAutoplay", () => {
         positionMs: 10_000,
         elapsedMs: 10_000,
       }),
-    ).toEqual({ kind: "wait", delayMs: 15_000, status: "playing" });
+    ).toEqual({ kind: "wait", delayMs: 5_000, status: "playing" });
+  });
+
+  it("looks again just before the end so the next track starts in time", () => {
+    expect(
+      decideAutoplay({
+        ...song,
+        status: "playing",
+        positionMs: 196_000,
+        elapsedMs: 196_000,
+      }),
+    ).toEqual({ kind: "wait", delayMs: 3_000, status: "playing" });
   });
 
   it("ends the song at its end, when stopped, or when the device moved on", () => {

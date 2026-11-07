@@ -20,12 +20,16 @@ const POLL_MS = 2_000;
 const LEASE_MS = 30_000;
 const BATCH = 20;
 /** Check a playing song at least this often (seeks, skips in the Spotify app). */
-const MAX_PLAYING_WAIT_MS = 15_000;
+const MAX_PLAYING_WAIT_MS = 5_000;
 const PAUSED_WAIT_MS = 5_000;
 const EMPTY_QUEUE_WAIT_MS = 5_000;
 const ERROR_WAIT_MS = 10_000;
-/** Treat a song this close to its end as finished. */
+/** Treat a song this close to its end as finished: the next track starts
+ * just before the end, so Spotify never moves on to a song of its own (the
+ * next album track or its recommendations). */
 const END_TOLERANCE_MS = 1_500;
+/** Look this long before the end, landing inside END_TOLERANCE_MS. */
+const EARLY_CHECK_MS = 1_000;
 
 export type AutoplayDecision =
   | { kind: "ended" }
@@ -72,7 +76,10 @@ export function decideAutoplay(input: {
   const delayMs =
     remaining === null
       ? MAX_PLAYING_WAIT_MS
-      : Math.min(MAX_PLAYING_WAIT_MS, Math.max(1_000, remaining + 500));
+      : Math.min(
+          MAX_PLAYING_WAIT_MS,
+          Math.max(500, remaining - EARLY_CHECK_MS),
+        );
   return { kind: "wait", delayMs, status: "playing" };
 }
 
