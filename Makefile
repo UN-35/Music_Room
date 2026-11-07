@@ -15,7 +15,7 @@ endif
 MOBILE_GOOGLE_DEFINE = $(if $(strip $(GOOGLE_SERVER_CLIENT_ID)),--dart-define=GOOGLE_SERVER_CLIENT_ID=$(GOOGLE_SERVER_CLIENT_ID))
 MOBILE_DEVICE ?= R83L402GRVM
 
-.PHONY: help setup bootstrap env install backend-install mobile-install \
+.PHONY: help code setup bootstrap env install backend-install mobile-install \
 	infra-up infra-down infra-logs backend-dev backend-test backend-lint \
 	backend-typecheck backend-format-check backend-build backend-check \
 	migration-run migration-revert migration-show migration-generate \
@@ -29,6 +29,9 @@ MOBILE_DEVICE ?= R83L402GRVM
 
 help: ## Show available commands.
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-24s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+code: ## Open this project in Visual Studio Code.
+	code .
 
 setup: env install ## Create local configuration and install all dependencies.
 
