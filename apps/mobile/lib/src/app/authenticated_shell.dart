@@ -332,6 +332,8 @@ class _AuthenticatedShellState extends ConsumerState<AuthenticatedShell>
                     realtime: _homeControlRealtime,
                     showAppBar: false,
                     playbackOnly: true,
+                    onOpenDevices: () => openTab(3),
+                    loadPlaylists: services.playlists.mine,
                   ),
                   loadMissingProfileFields: _missingProfileFields,
                   onCompleteProfile: _openProfile,

@@ -282,9 +282,13 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
       );
     const provider = this.registry.get(connection.provider);
     const context = this.registry.context(connection);
-    if (command.commandType === "play") {
+    if (command.commandType === "play" || command.commandType === "queue") {
       if (typeof command.payload.playlistId === "string") {
-        if (!provider.playTracks)
+        if (
+          command.commandType === "play"
+            ? !provider.playTracks
+            : !provider.queue
+        )
           throw new ProviderError(
             "unsupported",
             "Playlist playback is unsupported.",
@@ -314,8 +318,25 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
             );
           trackIds.push(mapping.providerTrackId);
         }
-        return provider.playTracks(context, command.providerDeviceId, trackIds);
+        if (command.commandType === "queue" && provider.queue) {
+          let state: ProviderPlaybackState | undefined;
+          for (const trackId of trackIds) {
+            state = await provider.queue(
+              context,
+              command.providerDeviceId,
+              trackId,
+            );
+          }
+          return state!;
+        }
+        return provider.playTracks!(
+          context,
+          command.providerDeviceId,
+          trackIds,
+        );
       }
+    }
+    if (command.commandType === "play") {
       const trackId = command.payload.trackId;
       if (typeof trackId !== "string")
         throw new ProviderError("unsupported", "The play payload is invalid.");
@@ -446,22 +467,26 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
           )?.canonicalTrackId ?? null;
       command.status = "succeeded";
       command.providerErrorCode = null;
-      command.providerResult = {
-        playbackStatus: state.status,
-        canonicalTrackId,
-        positionMs: state.positionMs,
-      };
+      command.providerResult = state.stateUnavailable
+        ? { stateUnavailable: true }
+        : {
+            playbackStatus: state.status,
+            canonicalTrackId,
+            positionMs: state.positionMs,
+          };
       command.completedAt = this.clock.now();
       await manager.getRepository(ControlCommandEntity).save(command);
-      await manager.getRepository(PlaybackDeviceEntity).update(
-        { id: command.deviceId },
-        {
-          playbackStatus: state.status,
-          canonicalTrackId,
-          positionMs: state.positionMs,
-          updatedAt: this.clock.now(),
-        },
-      );
+      if (!state.stateUnavailable) {
+        await manager.getRepository(PlaybackDeviceEntity).update(
+          { id: command.deviceId },
+          {
+            playbackStatus: state.status,
+            canonicalTrackId,
+            positionMs: state.positionMs,
+            updatedAt: this.clock.now(),
+          },
+        );
+      }
       await this.audit.recordStored({
         actorUserId: command.actorUserId,
         action: AUDIT_ACTIONS.ControlCommandExecute,
@@ -481,19 +506,21 @@ export class ControlCommandWorker implements OnModuleInit, OnModuleDestroy {
         command.deviceId,
         this.commandEvent(command),
       );
-      await this.enqueue(
-        manager,
-        "control.device_state_changed",
-        command.deviceId,
-        {
-          deviceId: command.deviceId,
-          playbackStatus: state.status,
-          canonicalTrackId,
-          positionMs: state.positionMs,
-          commandId: command.id,
-          sequence: command.sequence,
-        },
-      );
+      if (!state.stateUnavailable) {
+        await this.enqueue(
+          manager,
+          "control.device_state_changed",
+          command.deviceId,
+          {
+            deviceId: command.deviceId,
+            playbackStatus: state.status,
+            canonicalTrackId,
+            positionMs: state.positionMs,
+            commandId: command.id,
+            sequence: command.sequence,
+          },
+        );
+      }
       await this.releaseQueue(manager, queue);
     });
   }

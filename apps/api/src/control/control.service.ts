@@ -62,6 +62,73 @@ export class ControlService {
   ) {}
 
   async listControllableDevices(userId: string): Promise<Response[]> {
+    const connections = await this.dataSource
+      .getRepository(ProviderConnectionEntity)
+      .findBy({
+        userId,
+        provider: this.registry.activeProvider,
+        status: "connected",
+      });
+    const refresh = new Map(
+      connections.map((connection) => [connection.id, connection.userId]),
+    );
+    const shared = await this.grants.findBy({ granteeUserId: userId });
+    for (const grant of shared) {
+      if (await this.grantCurrentlyAuthorized(this.dataSource.manager, grant)) {
+        const connection = await this.dataSource
+          .getRepository(ProviderConnectionEntity)
+          .findOneBy({
+            id: grant.providerConnectionId,
+            userId: grant.ownerUserId,
+            provider: this.registry.activeProvider,
+            status: "connected",
+          });
+        if (connection) refresh.set(connection.id, connection.userId);
+      }
+    }
+    // Discover new devices and mark missing devices unavailable before reading
+    // stored rows. A failed provider read must not return stale availability.
+    await Promise.all(
+      [...refresh].map(([connectionId, ownerUserId]) =>
+        this.providers.refreshDevices(ownerUserId, connectionId),
+      ),
+    );
+    const devices = await this.listStoredControllableDevices(userId);
+    const groups = new Map<string, Response[]>();
+    for (const device of devices) {
+      // Provider IDs can change between sessions. Keep the underlying records
+      // for grants/history, but do not list old namesakes as additional devices.
+      const key = JSON.stringify([
+        device.providerConnectionId,
+        device.role,
+        device.displayName,
+        device.deviceType,
+      ]);
+      const group = groups.get(key) ?? [];
+      group.push(device);
+      groups.set(key, group);
+    }
+    return [...groups.values()].flatMap((group) => {
+      const available = group.filter((device) => device.isAvailable === true);
+      // Never collapse two devices the provider currently reports available.
+      if (available.length) return available;
+      return group
+        .sort(
+          (a, b) =>
+            (typeof b.lastSyncedAt === "string"
+              ? b.lastSyncedAt
+              : ""
+            ).localeCompare(
+              typeof a.lastSyncedAt === "string" ? a.lastSyncedAt : "",
+            ) || String(a.id).localeCompare(String(b.id)),
+        )
+        .slice(0, 1);
+    });
+  }
+
+  private async listStoredControllableDevices(
+    userId: string,
+  ): Promise<Response[]> {
     const owned = await this.dataSource
       .getRepository(PlaybackDeviceEntity)
       .createQueryBuilder("device")
@@ -140,7 +207,7 @@ export class ControlService {
   }
 
   async currentPlayback(userId: string, deviceId: string): Promise<Response> {
-    const device = (await this.listControllableDevices(userId)).find(
+    const device = (await this.listStoredControllableDevices(userId)).find(
       (row) => row.id === deviceId,
     );
     if (!device) throw this.deviceNotFound();
@@ -490,13 +557,13 @@ export class ControlService {
         }
 
         if (input.playlistId) {
-          if (input.type !== "play" || input.trackId)
+          if (!["play", "queue"].includes(input.type) || input.trackId)
             throw new BadRequestException({
               code: "CONTROL_PLAYLIST_INVALID",
-              message: "Use playlistId with play and without trackId.",
+              message: "Use playlistId with play or queue and without trackId.",
             });
           const provider = this.registry.get(connection.provider);
-          if (!provider.playTracks)
+          if (input.type === "play" ? !provider.playTracks : !provider.queue)
             throw new BadRequestException({
               code: "CONTROL_COMMAND_UNSUPPORTED",
               message: "Playlist playback is not supported by this provider.",
@@ -515,7 +582,7 @@ export class ControlService {
             await this.assertProviderCommand(
               manager,
               connection,
-              "play",
+              input.type,
               item.canonicalTrackId,
             );
           }

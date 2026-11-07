@@ -89,6 +89,7 @@ describe("SpotifyProvider", () => {
           },
         ],
       })
+      .mockResolvedValueOnce({ device: { id: "speaker", is_active: true } })
       .mockResolvedValueOnce(null)
       .mockResolvedValue({
         device: { id: "speaker" },
@@ -119,43 +120,48 @@ describe("SpotifyProvider", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("activates only the selected inactive device before retrying play", async () => {
-    request
-      .mockResolvedValueOnce({
-        devices: [
-          {
-            id: "selected-speaker",
-            name: "Room",
-            type: "Speaker",
-            is_restricted: false,
-          },
-        ],
-      })
-      .mockRejectedValueOnce(
-        new ProviderError("device_unavailable", "Inactive"),
-      )
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValue({
-        device: { id: "selected-speaker" },
-        is_playing: true,
-        item: { id: "track", type: "track" },
+  it.each([
+    null,
+    { device: { id: "selected-speaker", is_active: false } },
+    { device: { id: "other-speaker", is_active: true } },
+  ])(
+    "activates the selected device before play when playback is %j",
+    async (playback) => {
+      request
+        .mockResolvedValueOnce({
+          devices: [
+            {
+              id: "selected-speaker",
+              name: "Room",
+              type: "Speaker",
+              is_restricted: false,
+            },
+          ],
+        })
+        .mockResolvedValueOnce(playback)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({
+          device: { id: "selected-speaker" },
+          is_playing: true,
+          item: { id: "track", type: "track" },
+        });
+      await expect(
+        provider.playTrack(context, "selected-speaker", "track"),
+      ).resolves.toMatchObject({ status: "playing" });
+      expect(request.mock.calls.map((call) => call[1])).toEqual([
+        "/me/player/devices",
+        "/me/player",
+        "/me/player",
+        "/me/player/play?device_id=selected-speaker",
+        "/me/player",
+      ]);
+      expect(request.mock.calls[2]![3]).toEqual({
+        device_ids: ["selected-speaker"],
+        play: true,
       });
-    await expect(
-      provider.playTrack(context, "selected-speaker", "track"),
-    ).resolves.toMatchObject({ status: "playing" });
-    expect(request.mock.calls.map((call) => call[1])).toEqual([
-      "/me/player/devices",
-      "/me/player/play?device_id=selected-speaker",
-      "/me/player",
-      "/me/player/play?device_id=selected-speaker",
-      "/me/player",
-    ]);
-    expect(request.mock.calls[2]![3]).toEqual({
-      device_ids: ["selected-speaker"],
-      play: false,
-    });
-  });
+    },
+  );
 
   it("targets playback to the selected device and sends Spotify URIs", async () => {
     request
@@ -169,6 +175,7 @@ describe("SpotifyProvider", () => {
           },
         ],
       })
+      .mockResolvedValueOnce({ device: { id: "speaker +", is_active: true } })
       .mockResolvedValueOnce(null)
       .mockResolvedValue({
         device: { id: "speaker +" },
@@ -178,6 +185,11 @@ describe("SpotifyProvider", () => {
     await expect(
       provider.playTrack(context, "speaker +", "track"),
     ).resolves.toMatchObject({ status: "playing", providerTrackId: "track" });
+    expect(
+      request.mock.calls.some(
+        (call) => call[1] === "/me/player" && call[2] === "PUT",
+      ),
+    ).toBe(false);
     expect(request).toHaveBeenCalledWith(
       context,
       "/me/player/play?device_id=speaker+%2B",
@@ -265,6 +277,36 @@ describe("SpotifyProvider", () => {
     ).resolves.toMatchObject({ status: "stopped", providerTrackId: null });
   });
 
+  it("keeps an accepted queue command successful if the state refresh fails", async () => {
+    request
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(
+        new ProviderError("unavailable", "State read failed"),
+      );
+    await expect(
+      provider.queue(context, "speaker", "track"),
+    ).resolves.toMatchObject({ stateUnavailable: true });
+    expect(
+      request.mock.calls.map((call) => [call[1], call[2] ?? "GET"]),
+    ).toEqual([
+      [
+        "/me/player/queue?uri=spotify%3Atrack%3Atrack&device_id=speaker",
+        "POST",
+      ],
+      ["/me/player", "GET"],
+    ]);
+  });
+
+  it("still reports a rejected queue write as a command failure", async () => {
+    request.mockRejectedValueOnce(
+      new ProviderError("unavailable", "Write failed"),
+    );
+    await expect(
+      provider.queue(context, "speaker", "track"),
+    ).rejects.toMatchObject({ code: "unavailable" });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it("reads queued music and ignores unsupported episode entries", async () => {
     request.mockResolvedValue({
       queue: [
@@ -307,20 +349,19 @@ describe("SpotifyProvider", () => {
   });
 
   it("maps stop to pause without pretending Spotify has a stop endpoint", async () => {
-    request
-      .mockResolvedValueOnce({
-        device: { id: "speaker" },
-        is_playing: true,
-        item: { id: "track", type: "track" },
-        progress_ms: 42,
-      })
-      .mockResolvedValueOnce(null);
+    request.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      device: { id: "speaker" },
+      is_playing: true,
+      item: { id: "track", type: "track" },
+      progress_ms: 42,
+    });
     await expect(provider.stop(context, "speaker")).resolves.toMatchObject({
       status: "stopped",
       providerTrackId: "track",
       positionMs: 42,
     });
-    expect(request).toHaveBeenLastCalledWith(
+    expect(request).toHaveBeenNthCalledWith(
+      1,
       context,
       "/me/player/pause?device_id=speaker",
       "PUT",

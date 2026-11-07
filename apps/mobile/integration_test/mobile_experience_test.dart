@@ -74,6 +74,7 @@ class _ControlFixture implements ControlClient {
     required String clientMutationId,
     String? grantId,
     String? trackId,
+    String? playlistId,
     int? value,
   }) async {
     submitted.add(type);

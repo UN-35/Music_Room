@@ -3086,8 +3086,8 @@ components:
         playlistId:
           type: string
           format: uuid
-          description: Play all tracks in this Music Room playlist in order; use with type play instead of
-            trackId.
+          description: Play or queue all tracks in this Music Room playlist in order; use with type play or
+            queue instead of trackId.
         value:
           type: number
           minimum: 0

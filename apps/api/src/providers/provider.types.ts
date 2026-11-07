@@ -23,6 +23,7 @@ export interface ProviderPlaybackState {
   status: PlaybackStatus;
   providerTrackId: string | null;
   positionMs: number;
+  stateUnavailable?: boolean;
   track?: ProviderTrack;
   volumePercent?: number;
   shuffleEnabled?: boolean;
