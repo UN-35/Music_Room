@@ -128,6 +128,9 @@ export class CurrentPlaybackResponseDto extends ControllableDeviceResponseDto {
   track!: TrackResponseDto | null;
   @ApiPropertyOptional({ type: () => TrackResponseDto, nullable: true })
   nextTrack?: TrackResponseDto | null;
+  /** Set when a live event on this device chose nextTrack (its current #1). */
+  @ApiPropertyOptional({ type: Object, nullable: true })
+  nextFromEvent?: { id: string; title: string } | null;
   @ApiPropertyOptional({ minimum: 0, maximum: 100 }) volumePercent?: number;
   @ApiPropertyOptional() shuffleEnabled?: boolean;
   @ApiPropertyOptional({ enum: ["off", "track", "context"] })

@@ -716,6 +716,7 @@ class ControlScreenState extends State<ControlScreen> {
 
   Widget _upNextCard(Map<String, Object?> device) {
     final next = device['nextTrack'] as Map<String, Object?>?;
+    final fromEvent = device['nextFromEvent'] as Map<String, Object?>?;
     final action = next == null ? 'queue' : 'next';
     final allowed =
         _deviceAvailable(device) &&
@@ -725,7 +726,9 @@ class ControlScreenState extends State<ControlScreen> {
         );
     final artists = (next?['artists'] as List? ?? []).join(', ');
     final subtitle = next == null
-        ? 'Add a track to the queue'
+        ? fromEvent != null
+              ? 'Suggest a track in ${fromEvent['title']}'
+              : 'Add a track to the queue'
         : '${next['title']}${artists.isEmpty ? '' : ' · $artists'}';
     return Card(
       key: const Key('home-up-next'),
@@ -759,7 +762,11 @@ class ControlScreenState extends State<ControlScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'UP NEXT',
+                    fromEvent == null
+                        ? 'UP NEXT'
+                        : 'UP NEXT · ${fromEvent['title']}'.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w800,

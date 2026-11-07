@@ -665,6 +665,22 @@ export class VoteEventsService {
     }
   }
 
+  /** The event's last queued song is ending: pause instead of letting the
+   * provider pick songs of its own (album continuation, recommendations). */
+  async pauseEventDevice(event: VoteEventEntity): Promise<void> {
+    if (!event.playbackDeviceId) return;
+    try {
+      await this.providers.command(
+        event.hostUserId,
+        event.playbackDeviceId,
+        { action: "pause" },
+        AUTOPLAY_CLIENT,
+      );
+    } catch {
+      // Best effort: the device may already be idle or gone.
+    }
+  }
+
   async disableAutoplayInBackground(eventId: string): Promise<void> {
     await this.dataSource.transaction((manager) =>
       this.disableAutoplay(manager, eventId),
