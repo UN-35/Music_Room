@@ -18,6 +18,7 @@ import {
   ProviderConnectionEntity,
 } from "../providers/entities/provider.entity";
 import { ProviderTrackMappingEntity } from "../providers/entities/catalog.entity";
+import { PlaylistsService } from "../playlists/playlists.service";
 import { ProvidersService } from "../providers/providers.service";
 import { ProviderRegistry } from "../providers/provider.registry";
 import { ProviderError, type MusicProvider } from "../providers/provider.types";
@@ -51,6 +52,7 @@ export class ControlService {
     private readonly audit: AuditService,
     private readonly registry: ProviderRegistry,
     private readonly providers: ProvidersService,
+    private readonly playlists: PlaylistsService,
     private readonly clock: ControlClock,
     private readonly worker: ControlCommandWorker,
     @InjectRepository(DeviceControlGrantEntity)
@@ -156,6 +158,16 @@ export class ControlService {
         context,
         device.providerDeviceId as string,
       );
+      let isAvailable =
+        state.status !== "stopped" || device.isAvailable === true;
+      let canPlay = device.canPlay === true;
+      if (provider.type === "spotify" && state.status === "stopped") {
+        const available = (await provider.listPlaybackDevices(context)).find(
+          (row) => row.providerDeviceId === device.providerDeviceId,
+        );
+        isAvailable = available?.isAvailable ?? false;
+        canPlay = available?.canPlay ?? false;
+      }
       let track: Response | null = null;
       if (state.providerTrackId) {
         const metadata =
@@ -163,13 +175,31 @@ export class ControlService {
           (await provider.resolveTrack(state.providerTrackId, context));
         track = await this.providers.resolveCanonical(provider.type, metadata);
       }
+      let nextTrack: Response | null = null;
+      if (state.status !== "stopped" && provider.getQueue) {
+        try {
+          const queued = (await provider.getQueue(context))[0];
+          if (queued)
+            nextTrack = await this.providers.resolveCanonical(
+              provider.type,
+              queued,
+            );
+        } catch {
+          // Optional queue information must not hide current playback.
+        }
+      }
       return {
         ...device,
         playbackStatus: state.status,
         canonicalTrackId: track?.id ?? null,
         positionMs: state.positionMs,
-        isAvailable: state.status !== "stopped" || device.isAvailable,
+        isAvailable,
+        canPlay,
         track,
+        nextTrack,
+        volumePercent: state.volumePercent,
+        shuffleEnabled: state.shuffleEnabled,
+        repeatMode: state.repeatMode,
       };
     } catch (error) {
       if (!(error instanceof ProviderError)) throw error;
@@ -459,13 +489,45 @@ export class ControlService {
           });
         }
 
-        await this.assertProviderCommand(
-          manager,
-          connection,
-          input.type,
-          input.trackId,
-          input.value,
-        );
+        if (input.playlistId) {
+          if (input.type !== "play" || input.trackId)
+            throw new BadRequestException({
+              code: "CONTROL_PLAYLIST_INVALID",
+              message: "Use playlistId with play and without trackId.",
+            });
+          const provider = this.registry.get(connection.provider);
+          if (!provider.playTracks)
+            throw new BadRequestException({
+              code: "CONTROL_COMMAND_UNSUPPORTED",
+              message: "Playlist playback is not supported by this provider.",
+            });
+          const playlist = await this.playlists.get(
+            actorUserId,
+            input.playlistId,
+          );
+          const items = playlist.items as Array<{ canonicalTrackId: string }>;
+          if (!items.length || items.length > 100)
+            throw new BadRequestException({
+              code: "CONTROL_PLAYLIST_SIZE",
+              message: "Choose a playlist with 1 to 100 tracks.",
+            });
+          for (const item of items) {
+            await this.assertProviderCommand(
+              manager,
+              connection,
+              "play",
+              item.canonicalTrackId,
+            );
+          }
+        }
+        if (!input.playlistId)
+          await this.assertProviderCommand(
+            manager,
+            connection,
+            input.type,
+            input.trackId,
+            input.value,
+          );
         await manager
           .getRepository(ControlDeviceQueueEntity)
           .createQueryBuilder()
@@ -770,6 +832,7 @@ export class ControlService {
   ): Record<string, unknown> {
     return {
       ...(input.trackId ? { trackId: input.trackId } : {}),
+      ...(input.playlistId ? { playlistId: input.playlistId } : {}),
       ...(input.value !== undefined ? { value: input.value } : {}),
     };
   }

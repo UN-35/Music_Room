@@ -139,6 +139,29 @@ function setup(): {
 }
 
 describe("Spotify account authorization", () => {
+  it.each([200, 202, 204])(
+    "accepts an empty successful playback response (%s)",
+    async (status) => {
+      const { service, connection } = setup();
+      connection.tokenExpiresAt = new Date(Date.now() + 3600000);
+      jest
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(new Response(null, { status }));
+      const context: ProviderContext = {
+        connectionId: "connection",
+        userId: "user",
+        provider: "spotify",
+        providerSubject: null,
+        scopes: [],
+        loadCredentials: () => Promise.resolve(null),
+      };
+      await expect(
+        service.request(context, "/me/player/play?device_id=speaker", "PUT", {
+          uris: ["spotify:track:track"],
+        }),
+      ).resolves.toBeNull();
+    },
+  );
   afterEach(() => jest.restoreAllMocks());
 
   it("uses a single-use expiring state and a confidential backend callback", async () => {

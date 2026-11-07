@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:music_room/src/auth/data/client_metadata.dart';
 import 'package:music_room/src/playlists/playlist_api.dart';
 import 'package:music_room/src/playlists/playlist_screen.dart';
+import 'package:music_room/src/social/social_api.dart';
 import 'package:music_room/src/ui/music_room_ui.dart';
 
 class _Metadata implements ClientMetadataProvider {
@@ -42,6 +44,8 @@ void main() {
       ],
     };
     var addRequests = 0;
+    final playing = Completer<void>();
+    String? playedPlaylist;
     final api = PlaylistApi(
       Uri.parse('https://music-room.test'),
       _Metadata(),
@@ -50,7 +54,7 @@ void main() {
       invalidateSession: () async {},
       client: MockClient((request) async {
         if (request.url.path == '/v1/catalog/tracks/search') {
-          expect(request.url.queryParameters['q'], 'Midnight');
+          expectSync(request.url.queryParameters['q'], 'Midnight');
           return http.Response(
             jsonEncode([
               {
@@ -71,9 +75,9 @@ void main() {
             request.url.path == '/v1/playlists/playlist-id/items') {
           final body = jsonDecode(request.body) as Map;
           addRequests++;
-          expect(addRequests, 1);
-          expect(body['baseRevision'], 2);
-          expect(body['canonicalTrackId'], 'new-track');
+          expectSync(addRequests, 1);
+          expectSync(body['baseRevision'], 2);
+          expectSync(body['canonicalTrackId'], 'new-track');
           (playlist['items'] as List).add({
             'id': 'new-item',
             'canonicalTrackId': 'new-track',
@@ -87,11 +91,20 @@ void main() {
             request.url.path ==
                 '/v1/playlists/playlist-id/items/item-id/move') {
           final body = jsonDecode(request.body) as Map;
-          expect(body['baseRevision'], 3);
-          expect(body['position'], 1);
+          expectSync(body['baseRevision'], 3);
+          expectSync(body['position'], 1);
           final items = playlist['items'] as List;
           items.insert(1, items.removeAt(0));
           playlist['currentRevision'] = 4;
+          return http.Response(jsonEncode(playlist), 200);
+        }
+        if (request.method == 'DELETE' &&
+            request.url.path == '/v1/playlists/playlist-id/items/item-id') {
+          expectSync((jsonDecode(request.body) as Map)['baseRevision'], 5);
+          (playlist['items'] as List).removeWhere(
+            (item) => (item as Map)['id'] == 'item-id',
+          );
+          playlist['currentRevision'] = 6;
           return http.Response(jsonEncode(playlist), 200);
         }
         if (request.url.path == '/v1/playlists/mine') {
@@ -103,10 +116,10 @@ void main() {
         if (request.method == 'PATCH' &&
             request.url.path == '/v1/playlists/playlist-id') {
           final body = jsonDecode(request.body) as Map;
-          expect(body['baseRevision'], 4);
-          expect(body['title'], 'Road trip evenings');
-          expect(body['visibility'], 'private');
-          expect(body['editPolicy'], 'invited_only');
+          expectSync(body['baseRevision'], 4);
+          expectSync(body['title'], 'Road trip evenings');
+          expectSync(body['visibility'], 'private');
+          expectSync(body['editPolicy'], 'invited_only');
           for (final field in [
             'title',
             'description',
@@ -122,7 +135,18 @@ void main() {
           return http.Response(jsonEncode(playlist), 200);
         }
         if (request.url.path == '/v1/playlists/playlist-id/invitations') {
-          return http.Response('[]', 200);
+          return http.Response(
+            jsonEncode([
+              {
+                'invitedUserId': 'listener-id',
+                'user': {
+                  'id': 'listener-id',
+                  'public': {'displayName': 'Alex'},
+                },
+              },
+            ]),
+            200,
+          );
         }
         return http.Response('Not found', 404);
       }),
@@ -132,13 +156,49 @@ void main() {
       MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: MusicRoomTheme.dark(),
-        home: PlaylistScreen(api: api, currentUserId: 'owner-id'),
+        home: PlaylistScreen(
+          api: api,
+          onPlayPlaylist: (id) {
+            playedPlaylist = id;
+            return playing.future;
+          },
+          currentUserId: 'owner-id',
+          socialApi: SocialApi(
+            Uri.parse('https://music-room.test'),
+            _Metadata(),
+            accessToken: () => 'token',
+            refreshSession: () async => throw StateError('refresh'),
+            invalidateSession: () async {},
+            client: MockClient(
+              (request) async =>
+                  request.url.path == '/v1/users/listener-id/profile'
+                  ? http.Response(
+                      jsonEncode({
+                        'public': {
+                          'displayName': 'Alex',
+                          'bio': 'Jazz and late-night playlists.',
+                        },
+                        'friends': {'note': 'Always happy to share music.'},
+                      }),
+                      200,
+                    )
+                  : http.Response('[]', 200),
+            ),
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
 
     expect(find.text('Road trip'), findsOneWidget);
     expect(find.text('Signal Bloom'), findsNothing);
+    await tester.tap(find.byKey(const Key('playlist-play-playlist-id')));
+    await tester.pump();
+    expect(playedPlaylist, 'playlist-id');
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Public'), findsNothing);
+    playing.complete();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Road trip'));
     await tester.pumpAndSettle();
 
@@ -149,6 +209,27 @@ void main() {
     expect(find.byTooltip('Create playlist'), findsNothing);
     expect(find.byKey(const Key('playlist-add-track')), findsOneWidget);
     expect(find.text('Demo Artist'), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const Key('playlist-listener-listener-id')),
+    );
+    await tester.tap(find.byKey(const Key('playlist-listener-listener-id')));
+    await tester.pumpAndSettle();
+    expect(find.text('Profile'), findsOneWidget);
+    expect(find.text('Jazz and late-night playlists.'), findsOneWidget);
+    expect(find.text('Always happy to share music.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Road trip'), findsOneWidget);
+    expect(find.text('Add track'), findsNothing);
+    expect(find.text('Invite'), findsNothing);
+    await tester.ensureVisible(
+      find.byKey(const Key('playlist-invite-listener')),
+    );
+    await tester.tap(find.byKey(const Key('playlist-invite-listener')));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tap(find.byTooltip('Close search'));
+    await tester.pumpAndSettle();
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('goldens/playlist_editor.png'),
@@ -194,9 +275,9 @@ void main() {
     expect(addRequests, 1);
     await tester.tap(find.byTooltip('Close search'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Track options').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Move later'));
+    tester
+        .widget<ReorderableListView>(find.byType(ReorderableListView))
+        .onReorderItem!(0, 1);
     await tester.pumpAndSettle();
     expect(playlist['currentRevision'], 4);
     final trackTiles = tester
@@ -254,7 +335,11 @@ void main() {
     expect(find.text('Road trip evenings'), findsOneWidget);
     expect(find.text('Private'), findsOneWidget);
     expect(find.text('Invited can edit'), findsOneWidget);
-    expect(playlist['currentRevision'], 5);
+    expect(find.byTooltip('Track options'), findsNothing);
+    await tester.tap(find.byKey(const Key('playlist-remove-track-item-id')));
+    await tester.pumpAndSettle();
+    expect(find.text('Signal Bloom'), findsNothing);
+    expect(playlist['currentRevision'], 6);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('MY PLAYLISTS'), findsOneWidget);

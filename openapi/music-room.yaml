@@ -1535,6 +1535,25 @@ paths:
       summary: List owned and delegated controllable devices
       tags: &a13
         - control
+  /v1/control/devices/{id}/playback:
+    get:
+      operationId: ControlController_playback_v1
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentPlaybackResponseDto"
+      security: *a12
+      summary: Read live playback for an owned or delegated device
+      tags: *a13
   /v1/control/grants:
     post:
       operationId: ControlController_createGrant_v1
@@ -2841,7 +2860,7 @@ components:
           format: date-time
         playbackStatus:
           type: string
-          enum:
+          enum: &a16
             - stopped
             - playing
             - paused
@@ -2852,14 +2871,14 @@ components:
           type: number
         role:
           type: string
-          enum:
+          enum: &a17
             - owner
             - grantee
         permissions:
           type: array
-          items:
+          items: &a18
             type: string
-            enum: &a16
+            enum: &a19
               - play
               - pause
               - resume
@@ -2888,6 +2907,88 @@ components:
         - positionMs
         - role
         - permissions
+    CurrentPlaybackResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerUserId:
+          type: string
+        providerConnectionId:
+          type: string
+        provider:
+          type: string
+        displayName:
+          type: string
+        providerDeviceId:
+          type: string
+        deviceType:
+          type: string
+        isAvailable:
+          type: boolean
+        canPlay:
+          type: boolean
+        lastSyncError:
+          type: object
+          nullable: true
+        lastSyncedAt:
+          type: object
+          nullable: true
+          format: date-time
+        playbackStatus:
+          type: string
+          enum: *a16
+        canonicalTrackId:
+          type: string
+          nullable: true
+        positionMs:
+          type: number
+        role:
+          type: string
+          enum: *a17
+        permissions:
+          type: array
+          items: *a18
+        grantId:
+          type: string
+        track:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/TrackResponseDto"
+        nextTrack:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/TrackResponseDto"
+        volumePercent:
+          type: number
+          minimum: 0
+          maximum: 100
+        shuffleEnabled:
+          type: boolean
+        repeatMode:
+          type: string
+          enum:
+            - off
+            - track
+            - context
+      required:
+        - id
+        - ownerUserId
+        - providerConnectionId
+        - provider
+        - displayName
+        - providerDeviceId
+        - deviceType
+        - isAvailable
+        - canPlay
+        - playbackStatus
+        - canonicalTrackId
+        - positionMs
+        - role
+        - permissions
+        - track
     CreateControlGrantDto:
       type: object
       properties:
@@ -2901,7 +3002,7 @@ components:
           type: array
           items:
             type: string
-            enum: *a16
+            enum: *a19
         expiresAt:
           type: string
           format: date-time
@@ -2929,7 +3030,7 @@ components:
           type: array
           items:
             type: string
-            enum: *a16
+            enum: *a19
         expiresAt:
           type: string
           nullable: true
@@ -2962,7 +3063,7 @@ components:
           type: array
           items:
             type: string
-            enum: *a16
+            enum: *a19
         expiresAt:
           type: string
           format: date-time
@@ -2978,10 +3079,15 @@ components:
           format: uuid
         type:
           type: string
-          enum: *a16
+          enum: *a19
         trackId:
           type: string
           format: uuid
+        playlistId:
+          type: string
+          format: uuid
+          description: Play all tracks in this Music Room playlist in order; use with type play instead of
+            trackId.
         value:
           type: number
           minimum: 0
@@ -3007,7 +3113,7 @@ components:
           type: string
         commandType:
           type: string
-          enum: *a16
+          enum: *a19
         payload:
           type: object
         sequence:

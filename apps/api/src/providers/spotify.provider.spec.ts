@@ -1,6 +1,6 @@
 import { SpotifyProvider } from "./spotify.provider";
 import { SpotifyAccountsService } from "./spotify-accounts.service";
-import type { ProviderContext } from "./provider.types";
+import { ProviderError, type ProviderContext } from "./provider.types";
 
 const context: ProviderContext = {
   connectionId: "connection",
@@ -77,8 +77,104 @@ describe("SpotifyProvider", () => {
     ]);
   });
 
+  it("starts all playlist tracks in order on the selected device", async () => {
+    request
+      .mockResolvedValueOnce({
+        devices: [
+          {
+            id: "speaker",
+            name: "Room",
+            type: "Speaker",
+            is_restricted: false,
+          },
+        ],
+      })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({
+        device: { id: "speaker" },
+        is_playing: true,
+        item: { id: "first", type: "track" },
+      });
+    await expect(
+      provider.playTracks(context, "speaker", ["first", "second", "third"]),
+    ).resolves.toMatchObject({ status: "playing", providerTrackId: "first" });
+    expect(request).toHaveBeenCalledWith(
+      context,
+      "/me/player/play?device_id=speaker",
+      "PUT",
+      {
+        uris: [
+          "spotify:track:first",
+          "spotify:track:second",
+          "spotify:track:third",
+        ],
+        offset: { position: 0 },
+        position_ms: 0,
+      },
+    );
+    request.mockClear();
+    await expect(
+      provider.playTracks(context, "speaker", []),
+    ).rejects.toMatchObject({ code: "unsupported" });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("activates only the selected inactive device before retrying play", async () => {
+    request
+      .mockResolvedValueOnce({
+        devices: [
+          {
+            id: "selected-speaker",
+            name: "Room",
+            type: "Speaker",
+            is_restricted: false,
+          },
+        ],
+      })
+      .mockRejectedValueOnce(
+        new ProviderError("device_unavailable", "Inactive"),
+      )
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({
+        device: { id: "selected-speaker" },
+        is_playing: true,
+        item: { id: "track", type: "track" },
+      });
+    await expect(
+      provider.playTrack(context, "selected-speaker", "track"),
+    ).resolves.toMatchObject({ status: "playing" });
+    expect(request.mock.calls.map((call) => call[1])).toEqual([
+      "/me/player/devices",
+      "/me/player/play?device_id=selected-speaker",
+      "/me/player",
+      "/me/player/play?device_id=selected-speaker",
+      "/me/player",
+    ]);
+    expect(request.mock.calls[2]![3]).toEqual({
+      device_ids: ["selected-speaker"],
+      play: false,
+    });
+  });
+
   it("targets playback to the selected device and sends Spotify URIs", async () => {
-    request.mockResolvedValue(null);
+    request
+      .mockResolvedValueOnce({
+        devices: [
+          {
+            id: "speaker +",
+            name: "Room",
+            type: "Speaker",
+            is_restricted: false,
+          },
+        ],
+      })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({
+        device: { id: "speaker +" },
+        is_playing: true,
+        item: { id: "track", type: "track" },
+      });
     await expect(
       provider.playTrack(context, "speaker +", "track"),
     ).resolves.toMatchObject({ status: "playing", providerTrackId: "track" });
@@ -90,9 +186,51 @@ describe("SpotifyProvider", () => {
     );
   });
 
+  it("rejects a stale selected device before sending playback", async () => {
+    request.mockResolvedValue({ devices: [] });
+    await expect(
+      provider.playTrack(context, "stale-device", "track"),
+    ).rejects.toMatchObject({ code: "device_unavailable" });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(context, "/me/player/devices");
+  });
+
+  it("does not call an accepted request successful when Spotify never starts it", async () => {
+    jest.useFakeTimers();
+    try {
+      request.mockImplementation((_context, path, method) =>
+        Promise.resolve(
+          path === "/me/player/devices"
+            ? {
+                devices: [
+                  {
+                    id: "speaker",
+                    name: "Room",
+                    type: "Speaker",
+                    is_restricted: false,
+                  },
+                ],
+              }
+            : method === "PUT"
+              ? null
+              : { device: { id: "speaker" }, is_playing: false, item: null },
+        ),
+      );
+      const assertion = expect(
+        provider.playTrack(context, "speaker", "track"),
+      ).rejects.toMatchObject({ code: "playback_not_started" });
+      await jest.runAllTimersAsync();
+      await assertion;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("reads live metadata and progress for a song started directly in Spotify", async () => {
     request.mockResolvedValue({
-      device: { id: "speaker" },
+      device: { id: "speaker", volume_percent: 58 },
+      shuffle_state: true,
+      repeat_state: "track",
       is_playing: true,
       progress_ms: 42000,
       item: {
@@ -110,6 +248,9 @@ describe("SpotifyProvider", () => {
       status: "playing",
       providerTrackId: "external-track",
       positionMs: 42000,
+      volumePercent: 58,
+      shuffleEnabled: true,
+      repeatMode: "track",
       track: {
         providerTrackId: "external-track",
         title: "External song",
@@ -122,6 +263,31 @@ describe("SpotifyProvider", () => {
     await expect(
       provider.getPlaybackState(context, "speaker"),
     ).resolves.toMatchObject({ status: "stopped", providerTrackId: null });
+  });
+
+  it("reads queued music and ignores unsupported episode entries", async () => {
+    request.mockResolvedValue({
+      queue: [
+        { id: "episode", type: "episode" },
+        {
+          id: "next-song",
+          type: "track",
+          name: "Next song",
+          artists: [{ name: "Artist" }],
+          duration_ms: 192000,
+        },
+      ],
+    });
+    await expect(provider.getQueue(context)).resolves.toEqual([
+      {
+        providerTrackId: "next-song",
+        title: "Next song",
+        artists: ["Artist"],
+        durationMs: 192000,
+        explicit: null,
+      },
+    ]);
+    expect(request).toHaveBeenCalledWith(context, "/me/player/queue");
   });
 
   it("does not report another device's playback as the selected device", async () => {

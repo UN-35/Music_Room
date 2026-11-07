@@ -325,7 +325,8 @@ export class SpotifyAccountsService {
           "Spotify could not complete the request.",
         );
       if (response.status === 204) return null;
-      return (await response.json()) as T;
+      const text = await response.text();
+      return text.trim() ? (JSON.parse(text) as T) : null;
     } catch (error) {
       if (error instanceof ProviderError) throw error;
       throw new ProviderError(

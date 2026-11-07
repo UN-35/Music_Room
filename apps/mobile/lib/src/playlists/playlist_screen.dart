@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../auth/domain/auth_models.dart';
+import '../social/listener_profile_screen.dart';
 import '../social/social_api.dart';
 import '../ui/app_colors.dart';
 import '../ui/music_room_ui.dart';
@@ -18,9 +19,11 @@ class PlaylistScreen extends StatefulWidget {
     this.showAppBar = true,
     this.onCreateViewChanged,
     this.onDetailViewChanged,
+    this.onPlayPlaylist,
     super.key,
   });
 
+  final Future<void> Function(String playlistId)? onPlayPlaylist;
   final PlaylistApi api;
   final String currentUserId;
   final SocialClient? socialApi;
@@ -34,6 +37,7 @@ class PlaylistScreen extends StatefulWidget {
 }
 
 class PlaylistScreenState extends State<PlaylistScreen> {
+  String? _playingId;
   List<Map<String, Object?>> _mine = <Map<String, Object?>>[];
   List<Map<String, Object?>> _discover = <Map<String, Object?>>[];
   List<Map<String, Object?>> _invitations = <Map<String, Object?>>[];
@@ -554,7 +558,10 @@ class PlaylistScreenState extends State<PlaylistScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
           child: _loading
-              ? const AppLoadingState(label: 'Loading playlists…')
+              ? const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: MusicRoomSkeleton(key: Key('playlists-skeleton')),
+                )
               : selected == null
               ? _playlistList()
               : _editor(items),
@@ -601,8 +608,11 @@ class PlaylistScreenState extends State<PlaylistScreen> {
     );
   }
 
-  Widget _listHeading(String label) => Padding(
-    padding: const EdgeInsets.only(top: 20, bottom: 12),
+  Widget _listHeading(
+    String label, {
+    EdgeInsets padding = const EdgeInsets.only(top: 20, bottom: 12),
+  }) => Padding(
+    padding: padding,
     child: Text(
       label,
       style: TextStyle(
@@ -614,9 +624,30 @@ class PlaylistScreenState extends State<PlaylistScreen> {
     ),
   );
 
+  Future<void> _playPlaylist(String id) async {
+    if (_playingId != null) return;
+    setState(() => _playingId = id);
+    try {
+      await widget.onPlayPlaylist!(id);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is ApiFailure
+                  ? error.message
+                  : 'Could not start this playlist. Try again.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _playingId = null);
+    }
+  }
+
   Widget _playlistTile(Map<String, Object?> playlist, {required bool mine}) {
     final count = (playlist['items'] as List? ?? []).length;
-    final isPublic = playlist['visibility'] == 'public';
     final overlap = playlist['tasteOverlap'] as Map?;
     final score = overlap?['score'];
     final detail = mine
@@ -677,11 +708,32 @@ class PlaylistScreenState extends State<PlaylistScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                _metadataPill(
-                  isPublic ? 'Public' : 'Private',
-                  accent: isPublic,
-                ),
+                if (widget.onPlayPlaylist != null)
+                  IconButton(
+                    key: Key('playlist-play-${playlist['id']}'),
+                    tooltip: 'Play playlist',
+                    iconSize: 18,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.all(6),
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    style: IconButton.styleFrom(
+                      shape: const CircleBorder(),
+                      side: BorderSide(color: AppColors.accent),
+                      foregroundColor: AppColors.accent,
+                    ),
+                    onPressed: _playingId == null
+                        ? () => _playPlaylist(playlist['id'] as String)
+                        : null,
+                    icon: _playingId == playlist['id']
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.play_arrow_rounded),
+                  ),
               ],
             ),
           ),
@@ -803,36 +855,13 @@ class PlaylistScreenState extends State<PlaylistScreen> {
                 style: TextStyle(color: AppColors.textMuted),
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        Row(
-          children: [
             if (canEdit)
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const Key('playlist-add-track'),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: AppColors.surface,
-                  ),
-                  onPressed: _pendingTrackIds.isEmpty ? _addTrack : null,
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('Add track'),
-                ),
+              IconButton(
+                key: const Key('playlist-add-track'),
+                tooltip: 'Add track',
+                onPressed: _pendingTrackIds.isEmpty ? _addTrack : null,
+                icon: const Icon(Icons.add_rounded),
               ),
-            if (owner && widget.socialApi != null) ...[
-              if (canEdit) const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: AppColors.surface,
-                  ),
-                  onPressed: _inviteUser,
-                  icon: const Icon(Icons.person_add_outlined),
-                  label: const Text('Invite'),
-                ),
-              ),
-            ],
           ],
         ),
         if (_error != null) AppErrorState(message: _error!),
@@ -870,10 +899,42 @@ class PlaylistScreenState extends State<PlaylistScreen> {
         else
           for (var index = 0; index < items.length; index++)
             _trackRow(items[index], index, items.length, canEdit: false),
-        if (owner && _invitations.isNotEmpty) ...[
-          _listHeading('INVITED LISTENERS'),
+        if (owner) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 20, bottom: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _listHeading(
+                    'INVITED LISTENERS',
+                    padding: EdgeInsets.zero,
+                  ),
+                ),
+                if (widget.socialApi != null)
+                  IconButton(
+                    key: const Key('playlist-invite-listener'),
+                    tooltip: 'Invite a listener',
+                    onPressed: _inviteUser,
+                    icon: const Icon(Icons.add_rounded),
+                  ),
+              ],
+            ),
+          ),
+          if (_invitations.isEmpty)
+            Text(
+              'No listeners invited yet.',
+              style: TextStyle(color: AppColors.textMuted),
+            ),
           for (final invite in _invitations)
             ListTile(
+              key: Key('playlist-listener-${invite['invitedUserId']}'),
+              onTap: widget.socialApi == null
+                  ? null
+                  : () => openListenerProfile(
+                      context,
+                      widget.socialApi!,
+                      invite['invitedUserId'] as String,
+                    ),
               contentPadding: EdgeInsets.zero,
               leading: CircleAvatar(
                 backgroundColor: AppColors.surfaceHighlight,
@@ -885,6 +946,10 @@ class PlaylistScreenState extends State<PlaylistScreen> {
               title: Text(_inviteeName(invite)),
               trailing: IconButton(
                 tooltip: 'Remove invitation',
+                iconSize: 16,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.all(6),
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 icon: const Icon(Icons.close_rounded),
                 onPressed: () => _mutate(
                   (revision) => widget.api.removeInvitation(
@@ -977,39 +1042,21 @@ class PlaylistScreenState extends State<PlaylistScreen> {
             ),
           ),
           if (canEdit)
-            PopupMenuButton<String>(
-              color: AppColors.surface,
-              surfaceTintColor: Colors.transparent,
-              tooltip: 'Track options',
-              onSelected: (value) {
-                if (value == 'up') _moveTrack(item, index - 1);
-                if (value == 'down') _moveTrack(item, index + 1);
-                if (value == 'remove') {
-                  _mutate(
-                    (revision) => widget.api.removeItem(
-                      _selected!['id'] as String,
-                      item['id'] as String,
-                      baseRevision: revision,
-                    ),
-                  );
-                }
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'up',
-                  enabled: index > 0,
-                  child: const Text('Move earlier'),
+            IconButton(
+              key: Key('playlist-remove-track-${item['id']}'),
+              tooltip: 'Remove track',
+              iconSize: 16,
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.all(6),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () => _mutate(
+                (revision) => widget.api.removeItem(
+                  _selected!['id'] as String,
+                  item['id'] as String,
+                  baseRevision: revision,
                 ),
-                PopupMenuItem(
-                  value: 'down',
-                  enabled: index < count - 1,
-                  child: const Text('Move later'),
-                ),
-                const PopupMenuItem(
-                  value: 'remove',
-                  child: Text('Remove track'),
-                ),
-              ],
+              ),
             ),
         ],
       ),

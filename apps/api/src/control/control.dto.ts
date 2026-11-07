@@ -60,6 +60,14 @@ export class SubmitControlCommandDto {
   @IsOptional()
   @IsUUID()
   trackId?: string;
+  @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "Play all tracks in this Music Room playlist in order; use with type play instead of trackId.",
+  })
+  @IsOptional()
+  @IsUUID()
+  playlistId?: string;
   @ApiPropertyOptional({ minimum: 0, maximum: 2147483647 })
   @IsOptional()
   @IsInt()
@@ -118,6 +126,12 @@ export class ControllableDeviceResponseDto {
 export class CurrentPlaybackResponseDto extends ControllableDeviceResponseDto {
   @ApiProperty({ type: () => TrackResponseDto, nullable: true })
   track!: TrackResponseDto | null;
+  @ApiPropertyOptional({ type: () => TrackResponseDto, nullable: true })
+  nextTrack?: TrackResponseDto | null;
+  @ApiPropertyOptional({ minimum: 0, maximum: 100 }) volumePercent?: number;
+  @ApiPropertyOptional() shuffleEnabled?: boolean;
+  @ApiPropertyOptional({ enum: ["off", "track", "context"] })
+  repeatMode?: string;
 }
 
 export class ControlCommandResponseDto {
