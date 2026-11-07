@@ -45,6 +45,7 @@ abstract interface class ControlClient {
     required String clientMutationId,
     String? grantId,
     String? trackId,
+    String? playlistId,
     int? value,
   });
 }
@@ -165,12 +166,14 @@ class ControlApi implements ControlClient {
     required String clientMutationId,
     String? grantId,
     String? trackId,
+    String? playlistId,
     int? value,
   }) => _json('POST', '/v1/control/devices/$deviceId/commands', {
     'clientMutationId': clientMutationId,
     'type': type,
     'grantId': grantId,
     'trackId': trackId,
+    'playlistId': ?playlistId,
     'value': value,
   });
 

@@ -63,7 +63,7 @@ export class SubmitControlCommandDto {
   @ApiPropertyOptional({
     format: "uuid",
     description:
-      "Play all tracks in this Music Room playlist in order; use with type play instead of trackId.",
+      "Play or queue all tracks in this Music Room playlist in order; use with type play or queue instead of trackId.",
   })
   @IsOptional()
   @IsUUID()

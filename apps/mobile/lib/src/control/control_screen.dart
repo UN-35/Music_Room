@@ -20,6 +20,8 @@ class ControlScreen extends StatefulWidget {
     this.realtime,
     this.selectedDevice,
     this.restoreSelection,
+    this.onOpenDevices,
+    this.loadPlaylists,
     this.showAppBar = true,
     this.playbackOnly = false,
     super.key,
@@ -33,13 +35,19 @@ class ControlScreen extends StatefulWidget {
   final ControlRealtimeClient? realtime;
   final bool showAppBar;
   final bool playbackOnly;
+  final VoidCallback? onOpenDevices;
+  final AcceptedFriendsLoader? loadPlaylists;
 
   @override
   State<ControlScreen> createState() => ControlScreenState();
 }
 
 class ControlScreenState extends State<ControlScreen> {
-  Future<void> refresh() => _activeLoads == 0 ? _load() : Future<void>.value();
+  Future<void> refresh() {
+    if (!widget.playbackOnly) setState(() => loading = true);
+    return _load();
+  }
+
   List<Map<String, Object?>> devices = <Map<String, Object?>>[];
   List<Map<String, Object?>> issued = <Map<String, Object?>>[];
   List<Map<String, Object?>> shared = <Map<String, Object?>>[];
@@ -178,14 +186,20 @@ class ControlScreenState extends State<ControlScreen> {
         shared = values[2] as List<Map<String, Object?>>;
         commands = values[3] as List<Map<String, Object?>>;
         friends = values[4] as List<Map<String, Object?>>;
-        _playbackUnavailable = playbackError != null;
         // Only commands submitted by this view can produce a new command error.
         // Historical failures do not describe the current live provider state.
         if (widget.playbackOnly && playbackError == null) {
           _failedPlaybackDevice = null;
         }
         final commandError = _reconcilePendingCommands();
-        error = playbackError == null ? commandError : _message(playbackError);
+        final updating =
+            _pendingCommands.isNotEmpty &&
+            playbackError is ApiFailure &&
+            playbackError.code == 'CONTROL_PLAYBACK_UNAVAILABLE';
+        _playbackUnavailable = playbackError != null && !updating;
+        error = playbackError == null || updating
+            ? commandError
+            : _message(playbackError);
         loading = false;
       });
       if (widget.playbackOnly && !_playbackUnavailable) {
@@ -199,6 +213,7 @@ class ControlScreenState extends State<ControlScreen> {
       setState(() {
         error = _message(value);
         _playbackUnavailable = widget.playbackOnly;
+        if (!widget.playbackOnly) devices = [];
         loading = false;
       });
     } finally {
@@ -360,10 +375,10 @@ class ControlScreenState extends State<ControlScreen> {
                   _deviceSection('Shared with me', 'grantee'),
                   const SizedBox(height: 20),
                 ],
-                if (!widget.playbackOnly && selected != null) ...[
+                if (!loading && !widget.playbackOnly && selected != null) ...[
                   _deviceGrants(selected),
                 ],
-                if (!loading && devices.isEmpty) ...[
+                if (!loading && error == null && devices.isEmpty) ...[
                   const Icon(Icons.speaker_group_outlined, size: 40),
                   const Text(
                     'No controllable devices are currently available.',
@@ -490,7 +505,7 @@ class ControlScreenState extends State<ControlScreen> {
                 ),
                 IconButton(
                   key: Key('control-queue-$id'),
-                  tooltip: 'Add a track to the queue',
+                  tooltip: 'Add songs or a playlist to the queue',
                   visualDensity: VisualDensity.compact,
                   onPressed:
                       _deviceAvailable(device) &&
@@ -797,7 +812,20 @@ class ControlScreenState extends State<ControlScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(title, style: Theme.of(context).textTheme.titleLarge),
+        Row(
+          children: [
+            Expanded(
+              child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+            ),
+            if (role == 'owner')
+              IconButton(
+                key: const Key('refresh-devices'),
+                tooltip: 'Refresh devices',
+                icon: const Icon(Icons.refresh_rounded),
+                onPressed: refresh,
+              ),
+          ],
+        ),
         if (rows.isEmpty)
           Text(
             role == 'owner' ? 'No owned devices.' : 'No active shared devices.',
@@ -1207,7 +1235,7 @@ class ControlScreenState extends State<ControlScreen> {
     Map<String, Object?>? device, {
     String command = 'play',
   }) async {
-    final trackId = await showModalBottomSheet<String>(
+    final selection = await showModalBottomSheet<({String id, bool playlist})>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -1216,9 +1244,15 @@ class ControlScreenState extends State<ControlScreen> {
         api: widget.api,
         deviceName: device?['displayName'] as String? ?? 'your device',
         queue: command == 'queue',
+        deviceAvailable: device != null && _deviceAvailable(device),
+        loadPlaylists: widget.loadPlaylists,
+        onSelectDevice: () {
+          Navigator.pop(context);
+          widget.onOpenDevices?.call();
+        },
       ),
     );
-    if (!mounted || trackId == null) return;
+    if (!mounted || selection == null) return;
     if (device == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1229,13 +1263,19 @@ class ControlScreenState extends State<ControlScreen> {
       );
       return;
     }
-    await _submit(device, command, trackId: trackId);
+    await _submit(
+      device,
+      command,
+      trackId: selection.playlist ? null : selection.id,
+      playlistId: selection.playlist ? selection.id : null,
+    );
   }
 
   Future<void> _submit(
     Map<String, Object?> device,
     String type, {
     String? trackId,
+    String? playlistId,
     int? value,
   }) {
     final retry = _RetryCommand(
@@ -1244,6 +1284,7 @@ class ControlScreenState extends State<ControlScreen> {
       clientMutationId: const Uuid().v4(),
       grantId: device['grantId'] as String?,
       trackId: trackId,
+      playlistId: playlistId,
       value: value,
     );
     return _submitRetry(retry);
@@ -1278,6 +1319,7 @@ class ControlScreenState extends State<ControlScreen> {
         clientMutationId: command.clientMutationId,
         grantId: command.grantId,
         trackId: command.trackId,
+        playlistId: command.playlistId,
         value: command.value,
       );
       if (!mounted) return;
@@ -1339,6 +1381,8 @@ class ControlScreenState extends State<ControlScreen> {
       : 'The control service is unavailable. You can retry safely.';
 
   String _failureMessage(String code) => switch (code) {
+    'CONTROL_PLAYBACK_UNAVAILABLE' =>
+      'Playback status could not be refreshed. Try refreshing again.',
     'CONTROL_COMMAND_DENIED' =>
       'Control access changed. Refreshing this device and grant.',
     _ => providerFailureMessage(code),
@@ -1350,11 +1394,17 @@ class _TrackSearchSheet extends StatefulWidget {
     required this.api,
     required this.deviceName,
     required this.queue,
+    required this.deviceAvailable,
+    required this.onSelectDevice,
+    this.loadPlaylists,
   });
 
   final ControlClient api;
   final String deviceName;
   final bool queue;
+  final bool deviceAvailable;
+  final VoidCallback onSelectDevice;
+  final AcceptedFriendsLoader? loadPlaylists;
 
   @override
   State<_TrackSearchSheet> createState() => _TrackSearchSheetState();
@@ -1366,6 +1416,34 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
   List<Map<String, Object?>> _tracks = const [];
   bool _searching = false;
   String? _error;
+  bool _showPlaylists = false;
+  List<Map<String, Object?>> _playlists = const [];
+
+  Future<void> _selectMode(bool playlists) async {
+    _debounce?.cancel();
+    _query.clear();
+    setState(() {
+      _showPlaylists = playlists;
+      _error = null;
+      _searching = playlists;
+      _tracks = const [];
+    });
+    if (!playlists) return;
+    try {
+      final rows = await widget.loadPlaylists!();
+      if (!mounted || !_showPlaylists) return;
+      setState(() {
+        _playlists = rows;
+        _searching = false;
+      });
+    } catch (_) {
+      if (!mounted || !_showPlaylists) return;
+      setState(() {
+        _searching = false;
+        _error = 'Could not load playlists. Try again.';
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -1375,7 +1453,12 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
   }
 
   void _onQueryChanged(String value) {
+    if (!widget.deviceAvailable) return;
     _debounce?.cancel();
+    if (_showPlaylists) {
+      setState(() {});
+      return;
+    }
     final query = value.trim();
     if (query.isEmpty) {
       setState(() {
@@ -1395,13 +1478,13 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
   Future<void> _search(String query) async {
     try {
       final results = await widget.api.searchTracks(query);
-      if (!mounted || _query.text.trim() != query) return;
+      if (!mounted || _showPlaylists || _query.text.trim() != query) return;
       setState(() {
         _tracks = results;
         _searching = false;
       });
     } on Object catch (value) {
-      if (!mounted || _query.text.trim() != query) return;
+      if (!mounted || _showPlaylists || _query.text.trim() != query) return;
       setState(() {
         _searching = false;
         _error = value is ApiFailure
@@ -1414,6 +1497,13 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final playlistRows = _playlists
+        .where(
+          (row) => (row['title'] as String? ?? '').toLowerCase().contains(
+            _query.text.trim().toLowerCase(),
+          ),
+        )
+        .toList();
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final availableHeight = MediaQuery.sizeOf(context).height - keyboard;
     return Padding(
@@ -1450,14 +1540,38 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
                   ?.copyWith(color: colors.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
+            if (widget.queue && widget.loadPlaylists != null) ...[
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    label: Text('Songs'),
+                    icon: Icon(Icons.music_note_rounded),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    label: Text('Playlists'),
+                    icon: Icon(Icons.playlist_play_rounded),
+                  ),
+                ],
+                selected: {_showPlaylists},
+                onSelectionChanged: widget.deviceAvailable
+                    ? (selection) => _selectMode(selection.first)
+                    : null,
+              ),
+              const SizedBox(height: 16),
+            ],
             TextField(
               key: const Key('control-track-query'),
               controller: _query,
-              autofocus: true,
+              enabled: widget.deviceAvailable,
+              autofocus: widget.deviceAvailable,
               onChanged: _onQueryChanged,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: widget.queue
+                hintText: _showPlaylists
+                    ? 'Find a playlist to queue'
+                    : widget.queue
                     ? 'Find a track to queue'
                     : 'What do you want to play?',
                 prefixIcon: const Icon(Icons.search_rounded),
@@ -1487,7 +1601,73 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
                 child: Text(_error!, style: TextStyle(color: colors.error)),
               ),
             Expanded(
-              child: _tracks.isEmpty && !_searching && _error == null
+              child: !widget.deviceAvailable
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.speaker_notes_off_rounded,
+                            size: 48,
+                            color: colors.error,
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Current device unavailable',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(color: colors.error),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Select an available device to search and play music.',
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 20),
+                          FilledButton.icon(
+                            key: const Key('search-select-device'),
+                            onPressed: widget.onSelectDevice,
+                            icon: const Icon(Icons.devices_rounded),
+                            label: const Text('Go to Devices'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : _showPlaylists
+                  ? _searching
+                        ? const Center(child: CircularProgressIndicator())
+                        : _error != null
+                        ? Center(
+                            child: TextButton(
+                              onPressed: () => _selectMode(true),
+                              child: const Text('Retry loading playlists'),
+                            ),
+                          )
+                        : playlistRows.isEmpty
+                        ? const Center(child: Text('No playlists found'))
+                        : ListView.builder(
+                            itemCount: playlistRows.length,
+                            itemBuilder: (context, index) {
+                              final playlist = playlistRows[index];
+                              return ListTile(
+                                key: Key('queue-playlist-${playlist['id']}'),
+                                leading: const Icon(
+                                  Icons.playlist_play_rounded,
+                                ),
+                                title: Text(
+                                  playlist['title'] as String? ?? 'Playlist',
+                                ),
+                                subtitle: const Text(
+                                  'Add all songs to the queue',
+                                ),
+                                onTap: () => Navigator.pop(context, (
+                                  id: playlist['id']! as String,
+                                  playlist: true,
+                                )),
+                              );
+                            },
+                          )
+                  : _tracks.isEmpty && !_searching && _error == null
                   ? Center(
                       child: Text(
                         _query.text.isEmpty
@@ -1515,13 +1695,13 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
                           ),
                           title: Text(track['title'] as String? ?? 'Track'),
                           subtitle: Text(artists),
-                          trailing: Icon(
-                            widget.queue
-                                ? Icons.queue_music_rounded
-                                : Icons.play_circle_outline,
-                          ),
-                          onTap: () =>
-                              Navigator.pop(context, track['id'] as String?),
+                          trailing: widget.queue
+                              ? const Icon(Icons.queue_music_rounded)
+                              : null,
+                          onTap: () => Navigator.pop(context, (
+                            id: track['id']! as String,
+                            playlist: false,
+                          )),
                         );
                       },
                     ),
@@ -1546,6 +1726,7 @@ class _RetryCommand {
     required this.clientMutationId,
     this.grantId,
     this.trackId,
+    this.playlistId,
     this.value,
   });
 
@@ -1554,6 +1735,7 @@ class _RetryCommand {
   final String clientMutationId;
   final String? grantId;
   final String? trackId;
+  final String? playlistId;
   final int? value;
 }
 

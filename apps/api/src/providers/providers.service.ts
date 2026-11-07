@@ -234,6 +234,19 @@ export class ProvidersService {
     client: ClientMetadata,
   ): Promise<Record<string, unknown>[]> {
     const connection = await this.ownedConnection(userId, connectionId);
+    await this.refreshDevices(userId, connectionId);
+    await this.audit.record({
+      actorUserId: userId,
+      action: AUDIT_ACTIONS.PlaybackDeviceSync,
+      outcome: "success",
+      client,
+      metadata: { provider: connection.provider },
+    });
+    return this.listDevices(userId);
+  }
+
+  async refreshDevices(userId: string, connectionId: string): Promise<void> {
+    const connection = await this.ownedConnection(userId, connectionId);
     if (connection.status !== "connected")
       throw new UnauthorizedException({
         code: "PROVIDER_NOT_CONNECTED",
@@ -299,14 +312,6 @@ export class ProvidersService {
           .execute();
       }
     });
-    await this.audit.record({
-      actorUserId: userId,
-      action: AUDIT_ACTIONS.PlaybackDeviceSync,
-      outcome: "success",
-      client,
-      metadata: { provider: connection.provider },
-    });
-    return this.listDevices(userId);
   }
 
   async listDevices(userId: string): Promise<Record<string, unknown>[]> {

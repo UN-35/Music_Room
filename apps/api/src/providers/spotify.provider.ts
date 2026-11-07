@@ -18,7 +18,7 @@ interface SpotifyTrack {
   type?: string;
 }
 interface SpotifyPlayback {
-  device?: { id: string; volume_percent?: number };
+  device?: { id: string; is_active?: boolean; volume_percent?: number };
   shuffle_state?: boolean;
   repeat_state?: "off" | "track" | "context";
   is_playing: boolean;
@@ -148,6 +148,13 @@ export class SpotifyProvider implements MusicProvider {
         "device_unavailable",
         "Spotify no longer lists the selected device. Open Spotify on it, resync devices, and try again.",
       );
+    const playback = await this.accounts.request<SpotifyPlayback>(
+      context,
+      "/me/player",
+    );
+    if (playback?.device?.id !== deviceId || !playback.device.is_active) {
+      await this.activateDevice(context, deviceId);
+    }
     try {
       await this.accounts.request(
         context,
@@ -161,11 +168,8 @@ export class SpotifyProvider implements MusicProvider {
         error.code !== "device_unavailable"
       )
         throw error;
-      // Explicit play may target a visible but inactive Spotify Connect device.
-      await this.accounts.request(context, "/me/player", "PUT", {
-        device_ids: [deviceId],
-        play: false,
-      });
+      // The device can become inactive between the preflight read and play.
+      await this.activateDevice(context, deviceId);
       await this.accounts.request(
         context,
         this.target("play", deviceId),
@@ -173,6 +177,17 @@ export class SpotifyProvider implements MusicProvider {
         body,
       );
     }
+  }
+
+  private async activateDevice(
+    context: ProviderContext,
+    deviceId: string,
+  ): Promise<void> {
+    await this.accounts.request(context, "/me/player", "PUT", {
+      device_ids: [deviceId],
+      play: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 750));
   }
 
   private async confirmPlayback(
@@ -235,17 +250,15 @@ export class SpotifyProvider implements MusicProvider {
     context: ProviderContext,
     deviceId: string,
   ): Promise<ProviderPlaybackState> {
-    const previous = await this.getPlaybackState(context, deviceId);
     await this.accounts.request(context, this.target("pause", deviceId), "PUT");
-    return { ...previous, status: "paused" };
+    return this.readAfterCommand(context, deviceId);
   }
   async resume(
     context: ProviderContext,
     deviceId: string,
   ): Promise<ProviderPlaybackState> {
-    const previous = await this.getPlaybackState(context, deviceId);
     await this.accounts.request(context, this.target("play", deviceId), "PUT");
-    return { ...previous, status: "playing" };
+    return this.readAfterCommand(context, deviceId);
   }
   async stop(
     context: ProviderContext,
@@ -260,7 +273,7 @@ export class SpotifyProvider implements MusicProvider {
     deviceId: string,
   ): Promise<ProviderPlaybackState> {
     await this.accounts.request(context, this.target("next", deviceId), "POST");
-    return this.getPlaybackState(context, deviceId);
+    return this.readAfterCommand(context, deviceId);
   }
   async previous(
     context: ProviderContext,
@@ -271,7 +284,7 @@ export class SpotifyProvider implements MusicProvider {
       this.target("previous", deviceId),
       "POST",
     );
-    return this.getPlaybackState(context, deviceId);
+    return this.readAfterCommand(context, deviceId);
   }
   async setShuffle(
     context: ProviderContext,
@@ -283,7 +296,7 @@ export class SpotifyProvider implements MusicProvider {
       `/me/player/shuffle?${new URLSearchParams({ state: String(enabled), device_id: deviceId })}`,
       "PUT",
     );
-    return this.getPlaybackState(context, deviceId);
+    return this.readAfterCommand(context, deviceId);
   }
   async setRepeat(
     context: ProviderContext,
@@ -295,7 +308,7 @@ export class SpotifyProvider implements MusicProvider {
       `/me/player/repeat?${new URLSearchParams({ state: mode, device_id: deviceId })}`,
       "PUT",
     );
-    return this.getPlaybackState(context, deviceId);
+    return this.readAfterCommand(context, deviceId);
   }
   async setVolume(
     context: ProviderContext,
@@ -307,7 +320,7 @@ export class SpotifyProvider implements MusicProvider {
       `/me/player/volume?${new URLSearchParams({ volume_percent: String(percent), device_id: deviceId })}`,
       "PUT",
     );
-    return this.getPlaybackState(context, deviceId);
+    return this.readAfterCommand(context, deviceId);
   }
   async seek(
     context: ProviderContext,
@@ -319,7 +332,7 @@ export class SpotifyProvider implements MusicProvider {
       `/me/player/seek?${new URLSearchParams({ position_ms: String(positionMs), device_id: deviceId })}`,
       "PUT",
     );
-    return this.getPlaybackState(context, deviceId);
+    return this.readAfterCommand(context, deviceId);
   }
   async queue(
     context: ProviderContext,
@@ -331,8 +344,25 @@ export class SpotifyProvider implements MusicProvider {
       `/me/player/queue?${new URLSearchParams({ uri: `spotify:track:${trackId}`, device_id: deviceId })}`,
       "POST",
     );
-    return this.getPlaybackState(context, deviceId);
+    return this.readAfterCommand(context, deviceId);
   }
+  private async readAfterCommand(
+    context: ProviderContext,
+    deviceId: string,
+  ): Promise<ProviderPlaybackState> {
+    try {
+      return await this.getPlaybackState(context, deviceId);
+    } catch (error) {
+      if (!(error instanceof ProviderError)) throw error;
+      // The write was accepted. A separate state read must not turn it into a
+      // failed command or encourage replaying a queue/skip operation.
+      return {
+        ...this.state(context, deviceId, "stopped"),
+        stateUnavailable: true,
+      };
+    }
+  }
+
   private target(action: string, deviceId: string): string {
     return `/me/player/${action}?${new URLSearchParams({ device_id: deviceId })}`;
   }

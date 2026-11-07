@@ -1,4 +1,8 @@
-import type { ProviderContext } from "../../src/providers/provider.types";
+import type {
+  MusicProvider,
+  ProviderContext,
+  ProviderPlaybackState,
+} from "../../src/providers/provider.types";
 import {
   PlaylistEntity,
   PlaylistItemEntity,
@@ -110,6 +114,128 @@ describe("delegated device control with PostgreSQL", () => {
         "DELETE FROM canonical_tracks WHERE id = ANY($1::uuid[])",
         [createdTrackIds],
       );
+  });
+
+  it("refreshes availability and discovers devices before returning owned devices", async () => {
+    const owner = await user();
+    const stored = await device(owner);
+    const discover = jest.spyOn(provider, "listPlaybackDevices");
+    discover.mockResolvedValueOnce([]);
+    const offline = await service.listControllableDevices(owner);
+    expect(offline.find((row) => row.id === stored.id)?.isAvailable).toBe(
+      false,
+    );
+
+    discover.mockResolvedValueOnce([
+      {
+        providerDeviceId: stored.providerDeviceId,
+        name: "Renamed speaker",
+        type: "speaker",
+        isAvailable: true,
+        canPlay: false,
+      },
+      {
+        providerDeviceId: "new-device",
+        name: "New device",
+        type: "computer",
+        isAvailable: true,
+        canPlay: true,
+      },
+    ]);
+    const online = await service.listControllableDevices(owner);
+    expect(online.find((row) => row.id === stored.id)).toMatchObject({
+      displayName: "Renamed speaker",
+      isAvailable: true,
+      canPlay: false,
+    });
+    expect(online.some((row) => row.providerDeviceId === "new-device")).toBe(
+      true,
+    );
+    discover.mockRestore();
+  });
+
+  it("refreshes authorized shared devices once per connection and excludes revoked access", async () => {
+    const owner = await user();
+    const listener = await user();
+    await friend(owner, listener);
+    const first = await device(owner);
+    const second = await device(owner, "second-device");
+    const third = await device(owner, "third-device");
+    await grant(owner, listener, first.id);
+    await grant(owner, listener, second.id);
+    const revoked = await grant(owner, listener, third.id);
+    await service.revokeGrant(owner, revoked.id, client);
+    const discover = jest
+      .spyOn(provider, "listPlaybackDevices")
+      .mockResolvedValue([]);
+    const rows = await service.listControllableDevices(listener);
+    expect(discover).toHaveBeenCalledTimes(1);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: first.id,
+          isAvailable: false,
+          role: "grantee",
+        }),
+        expect.objectContaining({
+          id: second.id,
+          isAvailable: false,
+          role: "grantee",
+        }),
+      ]),
+    );
+    discover.mockRestore();
+  });
+
+  it("reports provider refresh failure instead of returning saved availability", async () => {
+    const owner = await user();
+    await device(owner);
+    provider.setFailure("unavailable");
+    await expect(service.listControllableDevices(owner)).rejects.toBeInstanceOf(
+      HttpException,
+    );
+  });
+
+  it("hides obsolete device IDs while retaining distinct live devices with the same name", async () => {
+    const owner = await user();
+    const old = await device(owner, "old-phone-id");
+    await dataSource.getRepository(PlaybackDeviceEntity).update(old.id, {
+      displayName: "My phone",
+      deviceType: "smartphone",
+    });
+    const live = {
+      providerDeviceId: "current-phone-id",
+      name: "My phone",
+      type: "smartphone",
+      isAvailable: true,
+      canPlay: true,
+    };
+    const discover = jest
+      .spyOn(provider, "listPlaybackDevices")
+      .mockResolvedValue([live]);
+    const current = await service.listControllableDevices(owner);
+    expect(current).toHaveLength(1);
+    expect(current[0]).toMatchObject({
+      providerDeviceId: live.providerDeviceId,
+      isAvailable: true,
+    });
+    expect(
+      await dataSource
+        .getRepository(PlaybackDeviceEntity)
+        .existsBy({ id: old.id }),
+    ).toBe(true);
+
+    discover.mockResolvedValue([
+      live,
+      { ...live, providerDeviceId: "another-live-phone" },
+    ]);
+    expect(await service.listControllableDevices(owner)).toHaveLength(2);
+    discover.mockResolvedValue([]);
+    const offline = await service.listControllableDevices(owner);
+    expect(offline).toHaveLength(1);
+    expect(offline[0]?.isAvailable).toBe(false);
+    discover.mockRestore();
   });
 
   async function user(): Promise<string> {
@@ -248,6 +374,111 @@ describe("delegated device control with PostgreSQL", () => {
     const error = await errorOf(operation);
     expect(error.getResponse()).toMatchObject({ code });
   }
+
+  it("queues a playlist in order once and preserves the snapshot when the follow-up read fails", async () => {
+    const owner = await user();
+    const target = await device(owner);
+    await dataSource
+      .getRepository(PlaybackDeviceEntity)
+      .update(target.id, { playbackStatus: "playing", positionMs: 1234 });
+    const first = await mappedTrack();
+    const second = randomUUID();
+    createdTrackIds.push(second);
+    await dataSource
+      .getRepository(CanonicalTrackEntity)
+      .insert({
+        id: second,
+        title: "Second",
+        normalizedTitle: "second",
+        identityKey: second,
+      });
+    await dataSource
+      .getRepository(ProviderTrackMappingEntity)
+      .insert({
+        provider: "demo",
+        providerTrackId: "demo-second-track",
+        canonicalTrackId: second,
+        providerTitle: "Second",
+      });
+    const playlist = await dataSource
+      .getRepository(PlaylistEntity)
+      .save({
+        ownerUserId: owner,
+        title: "Queue mix",
+        visibility: "private",
+        editPolicy: "invited_only",
+      });
+    await dataSource.getRepository(PlaylistItemEntity).insert([
+      {
+        playlistId: playlist.id,
+        canonicalTrackId: second,
+        position: 1,
+        addedByUserId: owner,
+      },
+      {
+        playlistId: playlist.id,
+        canonicalTrackId: first,
+        position: 0,
+        addedByUserId: owner,
+      },
+    ]);
+    const queue = jest.fn(
+      async (
+        context: ProviderContext,
+        providerDeviceId: string,
+        _trackId: string,
+      ): Promise<ProviderPlaybackState> => ({
+        connectionId: context.connectionId,
+        providerDeviceId,
+        status: "stopped",
+        providerTrackId: null,
+        positionMs: 0,
+        stateUnavailable: true,
+      }),
+    );
+    const registry = app.get(ProviderRegistry);
+    const adapter = { type: "spotify", queue } as unknown as MusicProvider;
+    const get = jest.spyOn(registry, "get").mockReturnValue(adapter);
+    try {
+      const input = command("queue", { playlistId: playlist.id });
+      const accepted = await service.submitCommand(
+        owner,
+        target.id,
+        input,
+        client,
+      );
+      await worker.processAvailable(1);
+      expect(queue.mock.calls.map((call) => call[2])).toEqual([
+        "demo-track-blue-hour",
+        "demo-second-track",
+      ]);
+      expect(
+        (await service.history(owner)).find((row) => row.id === accepted.id),
+      ).toMatchObject({
+        status: "succeeded",
+        providerResult: { stateUnavailable: true },
+      });
+      expect(
+        await dataSource
+          .getRepository(PlaybackDeviceEntity)
+          .findOneByOrFail({ id: target.id }),
+      ).toMatchObject({ playbackStatus: "playing", positionMs: 1234 });
+      await service.submitCommand(owner, target.id, input, client);
+      await worker.processAvailable(1);
+      expect(queue).toHaveBeenCalledTimes(2);
+      await expectCode(
+        service.submitCommand(
+          owner,
+          target.id,
+          command("queue", { playlistId: playlist.id, trackId: first }),
+          client,
+        ),
+        "CONTROL_PLAYLIST_INVALID",
+      );
+    } finally {
+      get.mockRestore();
+    }
+  });
 
   it("plays an accessible playlist with play permission and rejects private or empty playlists", async () => {
     const owner = await user(),
