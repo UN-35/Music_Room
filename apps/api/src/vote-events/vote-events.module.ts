@@ -19,6 +19,7 @@ import { VoteEventsController } from "./vote-events.controller";
 import { VoteEventsService } from "./vote-events.service";
 import { VoteEventsGateway } from "./vote-events.gateway";
 import { OutboxDispatcher } from "./outbox-dispatcher.service";
+import { AutoplayWorker } from "./autoplay.worker";
 import {
   PlaylistEntity,
   PlaylistInvitationEntity,
@@ -44,7 +45,12 @@ import {
     ProvidersModule,
   ],
   controllers: [VoteEventsController],
-  providers: [VoteEventsService, VoteEventsGateway, OutboxDispatcher],
+  providers: [
+    VoteEventsService,
+    VoteEventsGateway,
+    OutboxDispatcher,
+    AutoplayWorker,
+  ],
   exports: [VoteEventsService],
 })
 export class VoteEventsModule {}

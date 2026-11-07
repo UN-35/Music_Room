@@ -44,6 +44,7 @@ export const AUDIT_ACTIONS = {
   VoteEventSuggest: "vote_event.suggest",
   VoteEventVote: "vote_event.vote",
   VoteEventAdvance: "vote_event.advance",
+  VoteEventAutoplay: "vote_event.autoplay",
   PlaylistCreate: "playlist.create",
   PlaylistUpdate: "playlist.update",
   PlaylistDelete: "playlist.delete",

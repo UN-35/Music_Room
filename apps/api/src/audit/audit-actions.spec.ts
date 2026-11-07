@@ -8,7 +8,7 @@ describe("audit action catalog", () => {
   it("contains unique stable action codes", () => {
     const actions = Object.values(AUDIT_ACTIONS);
     expect(new Set(actions).size).toBe(actions.length);
-    expect(actions).toHaveLength(63);
+    expect(actions).toHaveLength(65);
   });
 
   it("requires a declared audit mapping for every HTTP mutation workflow", () => {

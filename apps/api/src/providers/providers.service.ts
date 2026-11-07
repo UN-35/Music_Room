@@ -433,6 +433,47 @@ export class ProvidersService {
     return this.device(userId, id);
   }
 
+  /**
+   * Read what the owner's device is playing right now, and whether it is still
+   * the given canonical track. Used by event autoplay to detect a finished song.
+   */
+  async playbackProgress(
+    userId: string,
+    deviceId: string,
+    canonicalTrackId: string,
+  ): Promise<{
+    status: ProviderPlaybackState["status"];
+    positionMs: number;
+    onExpectedTrack: boolean;
+  }> {
+    const device = await this.ownedDevice(userId, deviceId);
+    const connection = await this.connections.findOneByOrFail({
+      id: device.connectionId,
+    });
+    if (connection.status !== "connected")
+      throw new UnauthorizedException({
+        code: "PROVIDER_NOT_CONNECTED",
+        message: "Provider is not connected.",
+      });
+    const provider = this.registry.get(connection.provider);
+    const state = await provider.getPlaybackState(
+      this.registry.context(connection),
+      device.providerDeviceId,
+    );
+    const mapping = await this.dataSource
+      .getRepository(ProviderTrackMappingEntity)
+      .findOneBy({ provider: connection.provider, canonicalTrackId });
+    const expected = mapping?.providerTrackId;
+    return {
+      status: state.status,
+      positionMs: state.positionMs,
+      onExpectedTrack:
+        expected !== undefined &&
+        (state.providerTrackId === expected ||
+          state.linkedFromProviderTrackId === expected),
+    };
+  }
+
   async resolveCanonical(
     providerType: string,
     track: ProviderTrack,
