@@ -165,8 +165,9 @@ export class AutoplayWorker implements OnModuleInit, OnModuleDestroy {
       await this.events.disableAutoplayInBackground(event.id);
       return;
     }
+    let endedOnOurSong = false;
     if (event.autoplayAdvanceId) {
-      const decision = await this.decide(event, now);
+      const { decision, onExpectedTrack } = await this.decide(event, now);
       if (decision.kind === "wait") {
         await this.events.setNowPlayingStatus(
           event.id,
@@ -182,22 +183,28 @@ export class AutoplayWorker implements OnModuleInit, OnModuleDestroy {
         return;
       }
       await this.events.clearNowPlaying(event.id, event.autoplayAdvanceId);
+      endedOnOurSong = onExpectedTrack;
     }
     if (!event.autoplayEnabled) return;
     // Song over (or nothing watched yet): play the current #1. advance()
     // watches the new song, or disables autoplay if playback failed.
-    if (!(await this.events.autoplayAdvance(event)))
+    if (!(await this.events.autoplayAdvance(event))) {
+      // Queue empty as our song ends: stop rather than let Spotify continue
+      // with songs nobody suggested. A song someone picked is left alone.
+      if (endedOnOurSong) await this.events.pauseEventDevice(event);
       await this.reschedule(event.id, now, EMPTY_QUEUE_WAIT_MS);
+    }
   }
 
   private async decide(
     event: VoteEventEntity,
     now: Date,
-  ): Promise<AutoplayDecision> {
+  ): Promise<{ decision: AutoplayDecision; onExpectedTrack: boolean }> {
     const advance = await this.dataSource
       .getRepository(VoteAdvanceEntity)
       .findOneBy({ id: event.autoplayAdvanceId! });
-    if (!advance) return { kind: "ended" };
+    if (!advance)
+      return { decision: { kind: "ended" }, onExpectedTrack: false };
     const suggestion = await this.dataSource
       .getRepository(VoteSuggestionEntity)
       .findOneByOrFail({ id: advance.suggestionId });
@@ -225,8 +232,11 @@ export class AutoplayWorker implements OnModuleInit, OnModuleDestroy {
         progress.providerTrackId,
       ))
     )
-      return { kind: "taken_over" };
-    return decision;
+      return {
+        decision: { kind: "taken_over" },
+        onExpectedTrack: progress.onExpectedTrack,
+      };
+    return { decision, onExpectedTrack: progress.onExpectedTrack };
   }
 
   /**

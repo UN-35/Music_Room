@@ -206,6 +206,44 @@ export class ControlService {
     return result;
   }
 
+  /** The live (autoplay) event on this physical device and its current #1. */
+  private async liveEventNext(providerDeviceId: string): Promise<{
+    eventId: string;
+    title: string;
+    canonicalTrackId: string | null;
+  } | null> {
+    const rows: Array<{
+      id: string;
+      title: string;
+      canonical_track_id: string | null;
+    }> = await this.dataSource.query(
+      `SELECT e.id, e.title,
+              (SELECT s.canonical_track_id
+                 FROM vote_suggestions s
+                 LEFT JOIN vote_event_votes v ON v.suggestion_id = s.id
+                WHERE s.event_id = e.id AND s.status = 'queued'
+                GROUP BY s.id
+                ORDER BY count(v.suggestion_id) DESC, s.created_at ASC, s.id ASC
+                LIMIT 1) AS canonical_track_id
+         FROM vote_events e
+         JOIN playback_devices d ON d.id = e.playback_device_id
+        WHERE d.provider_device_id = $1
+          AND e.status = 'active'
+          AND e.autoplay_enabled
+        ORDER BY e.autoplay_track_started_at DESC NULLS LAST
+        LIMIT 1`,
+      [providerDeviceId],
+    );
+    const row = rows[0];
+    return row
+      ? {
+          eventId: row.id,
+          title: row.title,
+          canonicalTrackId: row.canonical_track_id,
+        }
+      : null;
+  }
+
   async currentPlayback(userId: string, deviceId: string): Promise<Response> {
     const device = (await this.listStoredControllableDevices(userId)).find(
       (row) => row.id === deviceId,
@@ -243,7 +281,18 @@ export class ControlService {
         track = await this.providers.resolveCanonical(provider.type, metadata);
       }
       let nextTrack: Response | null = null;
-      if (state.status !== "stopped" && provider.getQueue) {
+      // A live event on this device decides the next song by votes when the
+      // current one ends: show its #1, not Spotify's own queue (which holds
+      // whatever Spotify would play next by itself, e.g. the album's next
+      // track).
+      const liveEvent = await this.liveEventNext(
+        device.providerDeviceId as string,
+      );
+      if (liveEvent) {
+        nextTrack = liveEvent.canonicalTrackId
+          ? await this.providers.track(liveEvent.canonicalTrackId)
+          : null;
+      } else if (state.status !== "stopped" && provider.getQueue) {
         try {
           const queued = (await provider.getQueue(context))[0];
           if (queued)
@@ -264,6 +313,9 @@ export class ControlService {
         canPlay,
         track,
         nextTrack,
+        nextFromEvent: liveEvent
+          ? { id: liveEvent.eventId, title: liveEvent.title }
+          : null,
         volumePercent: state.volumePercent,
         shuffleEnabled: state.shuffleEnabled,
         repeatMode: state.repeatMode,

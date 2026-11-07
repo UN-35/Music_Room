@@ -3026,6 +3026,9 @@ components:
           type: object
           allOf:
             - $ref: "#/components/schemas/TrackResponseDto"
+        nextFromEvent:
+          type: object
+          nullable: true
         volumePercent:
           type: number
           minimum: 0
