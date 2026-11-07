@@ -575,6 +575,7 @@ String safeFailureMessage(Object error) {
 }
 
 String providerFailureMessage(String? code) => switch (code) {
+  'queue_partially_added' => 'Some songs were added before queuing stopped. Check the queue before trying again.',
   'playback_not_started' => 'Spotify accepted the request but did not start the music. Open Spotify on the selected device and try again.',
   'unavailable' ||
   'PROVIDER_UNAVAILABLE' => 'The music provider is temporarily unavailable.',

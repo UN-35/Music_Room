@@ -22,6 +22,8 @@ export interface ProviderPlaybackState {
   providerDeviceId: string;
   status: PlaybackStatus;
   providerTrackId: string | null;
+  linkedFromProviderTrackId?: string;
+  playbackContextUri?: string;
   positionMs: number;
   stateUnavailable?: boolean;
   track?: ProviderTrack;
@@ -60,6 +62,7 @@ export type ProviderFailureCode =
   | "timeout"
   | "unsupported"
   | "playback_not_started"
+  | "queue_partially_added"
   | "playback_forbidden"
   | "device_unavailable";
 
@@ -100,6 +103,7 @@ export interface MusicProvider {
     context: ProviderContext,
     providerDeviceId: string,
     providerTrackId: string,
+    nextProviderTrackId?: string,
   ): Promise<ProviderPlaybackState>;
   pause(
     context: ProviderContext,
@@ -140,6 +144,11 @@ export interface MusicProvider {
     context: ProviderContext,
     providerDeviceId: string,
     positionMs: number,
+  ): Promise<ProviderPlaybackState>;
+  queueTracks?(
+    context: ProviderContext,
+    providerDeviceId: string,
+    providerTrackIds: string[],
   ): Promise<ProviderPlaybackState>;
   queue?(
     context: ProviderContext,

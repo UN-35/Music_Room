@@ -1381,6 +1381,8 @@ class ControlScreenState extends State<ControlScreen> {
       : 'The control service is unavailable. You can retry safely.';
 
   String _failureMessage(String code) => switch (code) {
+    'CONTROL_PLAYLIST_SIZE' => 'Choose a playlist with 1 to 100 songs.',
+    'PLAYLIST_NOT_FOUND' => 'This playlist is no longer available to you.',
     'CONTROL_PLAYBACK_UNAVAILABLE' =>
       'Playback status could not be refreshed. Try refreshing again.',
     'CONTROL_COMMAND_DENIED' =>
@@ -1535,7 +1537,9 @@ class _TrackSearchSheetState extends State<_TrackSearchSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Search for a song or artist',
+              _showPlaylists
+                  ? 'Choose one of your playlists'
+                  : 'Search for a song or artist',
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: colors.onSurfaceVariant),
             ),

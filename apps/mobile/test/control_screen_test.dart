@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:music_room/src/app/authenticated_scaffold.dart';
 import 'package:music_room/src/app/home_dashboard.dart';
 import 'package:music_room/src/app/music_room_bottom_bar.dart';
+import 'package:music_room/src/auth/domain/auth_models.dart';
 import 'package:music_room/src/control/control_api.dart';
 import 'package:music_room/src/control/control_realtime.dart';
 import 'package:music_room/src/control/control_screen.dart';
@@ -43,11 +44,13 @@ class _FakeControlApi implements ControlClient {
 
   Map<String, Object?>? livePlayback;
   bool failPlayback = false;
+  Object? playbackFailure;
   final List<String> playbackLoads = [];
 
   @override
   Future<Map<String, Object?>> playback(String deviceId) async {
     playbackLoads.add(deviceId);
+    if (playbackFailure != null) throw playbackFailure!;
     if (failPlayback) throw StateError('Provider unavailable');
     return livePlayback ??
         deviceRows.firstWhere((row) => row['id'] == deviceId);
@@ -379,12 +382,59 @@ void main() {
     );
   }
 
+  testWidgets(
+    'a pending command does not flash a transient playback refresh error',
+    (tester) async {
+      final api = _FakeControlApi()
+        ..submittedStatus = 'pending'
+        ..deviceRows = [
+          {
+            ..._device(permissions: ['next']),
+            'playbackStatus': 'paused',
+          },
+        ];
+      await _pump(tester, api, playbackOnly: true);
+      api.playbackFailure = const ApiFailure(
+        code: 'CONTROL_PLAYBACK_UNAVAILABLE',
+        message: 'State refresh failed',
+        statusCode: 503,
+      );
+      await tester.tap(find.byKey(const Key('control-next-device-id')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('control-error')), findsNothing);
+      expect(
+        find.byKey(const Key('control-loading-next-device-id')),
+        findsOneWidget,
+      );
+      api.commandRows = [
+        {
+          ...api.submitted.single,
+          'status': 'failed',
+          'providerErrorCode': 'unavailable',
+        },
+      ];
+      api.playbackFailure = null;
+      await tester
+          .state<ControlScreenState>(find.byType(ControlScreen))
+          .refresh();
+      await tester.pump();
+      expect(
+        find.text('The music provider is temporarily unavailable.'),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets('Home queues a saved playlist with one queue command', (
     tester,
   ) async {
     final api = _FakeControlApi()
       ..deviceRows = [
-        {..._device(permissions: ['queue']), 'playbackStatus': 'paused'},
+        {
+          ..._device(permissions: ['queue']),
+          'playbackStatus': 'paused',
+        },
       ];
     await _pump(
       tester,
