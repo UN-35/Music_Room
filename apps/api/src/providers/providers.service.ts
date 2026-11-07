@@ -445,6 +445,8 @@ export class ProvidersService {
     status: ProviderPlaybackState["status"];
     positionMs: number;
     onExpectedTrack: boolean;
+    providerTrackId: string | null;
+    providerDeviceId: string;
   }> {
     const device = await this.ownedDevice(userId, deviceId);
     const connection = await this.connections.findOneByOrFail({
@@ -471,6 +473,8 @@ export class ProvidersService {
         expected !== undefined &&
         (state.providerTrackId === expected ||
           state.linkedFromProviderTrackId === expected),
+      providerTrackId: state.providerTrackId,
+      providerDeviceId: device.providerDeviceId,
     };
   }
 

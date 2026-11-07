@@ -369,8 +369,8 @@ describe("Track Vote PostgreSQL integration", () => {
       autoplayEnabled: true,
     });
 
-    // A new suggestion starts playing; then another app takes the device
-    // mid-song: the event lets go instead of fighting for it.
+    // A new suggestion starts playing; then it is skipped in the Spotify
+    // app mid-song: that counts as the song ending (nothing left to play).
     const fire = (await app.get(DemoProvider).searchTracks("fire"))[0]!;
     const fireTrackId = String(
       (await app.get(ProvidersService).resolveCanonical("demo", fire)).id,
@@ -402,7 +402,7 @@ describe("Track Vote PostgreSQL integration", () => {
     expect(await worker.tick(later(30_000))).toBe(1);
     expect(await nowPlaying()).toMatchObject({
       nowPlaying: null,
-      autoplayEnabled: false,
+      autoplayEnabled: true,
     });
     expect(await db.getRepository(VoteAdvanceEntity).countBy({ eventId })).toBe(
       advancesBefore,

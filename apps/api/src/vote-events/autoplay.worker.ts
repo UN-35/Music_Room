@@ -33,9 +33,8 @@ export type AutoplayDecision =
   | { kind: "wait"; delayMs: number; status: "playing" | "paused" };
 
 /**
- * Decide, from what the device reports, whether the watched song is still on,
- * ended naturally, or was replaced before its end (another event or app took
- * the device, someone skipped in Spotify). Pure so edge cases are unit tested.
+ * Decide, from what the device reports, whether the watched song is still on
+ * or is over. Pure so edge cases are unit tested.
  */
 export function decideAutoplay(input: {
   status: "playing" | "paused" | "stopped";
@@ -45,14 +44,10 @@ export function decideAutoplay(input: {
   elapsedMs: number;
 }): AutoplayDecision {
   const { status, positionMs, onExpectedTrack, durationMs, elapsedMs } = input;
-  if (status === "stopped" || !onExpectedTrack) {
-    // After the song's full length the device moving on is the natural end
-    // (Spotify's own autoplay). Earlier, someone else took the device: never
-    // fight them by playing over it.
-    const songOver =
-      durationMs === null || elapsedMs >= durationMs - END_TOLERANCE_MS;
-    return songOver ? { kind: "ended" } : { kind: "taken_over" };
-  }
+  // The device left the watched song: it ended, was skipped (Next or a seek to
+  // the end in Spotify), or Spotify moved on through the album. The worker
+  // still checks whether another event owns the new song (a takeover).
+  if (status === "stopped" || !onExpectedTrack) return { kind: "ended" };
   const remaining =
     durationMs === null ? null : Math.max(0, durationMs - positionMs);
   if (remaining !== null && remaining <= END_TOLERANCE_MS)
@@ -207,12 +202,50 @@ export class AutoplayWorker implements OnModuleInit, OnModuleDestroy {
       event.playbackDeviceId!,
       suggestion.canonicalTrackId,
     );
-    return decideAutoplay({
+    const decision = decideAutoplay({
       ...progress,
       durationMs: track?.durationMs ?? null,
       elapsedMs:
         now.getTime() - (event.autoplayTrackStartedAt ?? now).getTime(),
     });
+    if (
+      decision.kind === "ended" &&
+      !progress.onExpectedTrack &&
+      progress.providerTrackId &&
+      (await this.ownedByAnotherEvent(
+        event.id,
+        progress.providerDeviceId,
+        progress.providerTrackId,
+      ))
+    )
+      return { kind: "taken_over" };
+    return decision;
+  }
+
+  /**
+   * Is the device's current song the one another event is playing on the same
+   * physical device (two events sharing one Spotify account)? Then this event
+   * must let go rather than skip it.
+   */
+  private async ownedByAnotherEvent(
+    eventId: string,
+    providerDeviceId: string,
+    providerTrackId: string,
+  ): Promise<boolean> {
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1
+         FROM vote_events other
+         JOIN vote_advances a ON a.id = other.autoplay_advance_id
+         JOIN vote_suggestions s ON s.id = a.suggestion_id
+         JOIN provider_track_mappings m ON m.canonical_track_id = s.canonical_track_id
+         JOIN playback_devices d ON d.id = other.playback_device_id
+        WHERE other.id <> $1
+          AND d.provider_device_id = $2
+          AND m.provider_track_id = $3
+        LIMIT 1`,
+      [eventId, providerDeviceId, providerTrackId],
+    );
+    return rows.length > 0;
   }
 
   private async reschedule(
